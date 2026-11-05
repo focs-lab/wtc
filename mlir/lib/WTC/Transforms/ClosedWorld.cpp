@@ -274,14 +274,14 @@ bool ClosedWorld::confineStruct(cir::RecordType rec, const llvm::DenseSet<Operat
                 if (auto call = dyn_cast<cir::CallOp>(user)) {
                     cir::FuncOp callee = lookupCallee(call);
                     if (callee && ops.count(callee)) continue;
-                    if (callee && callee.getSymName() == "free") continue;
+                    if (deallocationKind(callee) == AllocKind::Malloc) continue;
                 }
                 if (auto cast = dyn_cast<cir::CastOp>(user)) {
                     if (cast.getKind() == cir::CastKind::ptr_to_bool) continue;
                     bool toFree = llvm::all_of(cast->getUses(), [](OpOperand &cu) {
                         auto call = dyn_cast<cir::CallOp>(cu.getOwner());
                         cir::FuncOp callee = call ? lookupCallee(call) : cir::FuncOp();
-                        return callee && callee.getSymName() == "free";
+                        return deallocationKind(callee) == AllocKind::Malloc;
                     });
                     if (toFree) continue;
                 }
@@ -311,7 +311,7 @@ bool ClosedWorld::confineStruct(cir::RecordType rec, const llvm::DenseSet<Operat
         return llvm::all_of(x.getUses(), [](OpOperand &cu) {
             auto call = dyn_cast<cir::CallOp>(cu.getOwner());
             cir::FuncOp callee = call ? lookupCallee(call) : cir::FuncOp();
-            return callee && callee.getSymName() == "free";
+            return deallocationKind(callee) == AllocKind::Malloc;
         });
     };
     module.walk([&](Operation *op) {
@@ -361,7 +361,7 @@ bool ClosedWorld::confineStruct(cir::RecordType rec, const llvm::DenseSet<Operat
         }
         if (auto call = dyn_cast<cir::CallOp>(op)) {
             cir::FuncOp callee = call.isIndirect() ? cir::FuncOp() : lookupCallee(call);
-            if (callee && callee.getSymName() == "free") return;
+            if (deallocationKind(callee) == AllocKind::Malloc) return;
             if ((!callee || callee.isDeclaration()) &&
                 llvm::any_of(call.getArgOperands(), [&](Value a) { return toHolder(a.getType()); }))
                 bad = "(a) " + at + " passes a pointer to a struct that holds the queue to " +
