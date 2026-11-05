@@ -21,6 +21,7 @@ namespace mlir::wtc {
     void registerWTCPointsToPass();
     void registerWTCPathReportPass();
     void registerWTCFusePass();
+    void registerWTCAllocationKindsPass();
 }
 
 #endif
