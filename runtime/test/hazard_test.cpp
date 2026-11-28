@@ -9,7 +9,13 @@
 //             most four) pushes to and pops from queues, after the
 //             hazard key's destructor gave their records back: those
 //             operations borrow a record each and give it back, so fifty
-//             such threads, one at a time, leave no record taken.
+//             such threads, one at a time, leave no record taken. Every
+//             operation that takes a record does so there: a push to and
+//             a pop from the general-purpose queue, a push to the
+//             single-consumer queue the main thread drains, a pop from an
+//             spmc queue the main thread filled, and pushes and pops on a
+//             single-consumer queue of the thread's own, through several
+//             segments (as hazard_jiffy_test, with the one-counter push).
 //   late_two  one such thread makes two operations in its last round, and
 //             between them another thread takes a record and holds it:
 //             the second operation borrows a record of its own, never the
@@ -81,6 +87,7 @@
 
 #include "hazard.hpp"
 #include "segment_queue.hpp"
+#include "spmc_queue.hpp"
 
 #ifdef WTC_TEST_POISON_FREED
 // Freed memory overwritten, so that a read of a freed segment shows, with
@@ -210,6 +217,9 @@ pthread_key_t g_late_key;
 long g_late_round = 4;
 wtc::rt::segment_queue<std::uint64_t, true, 8>* g_late_g = nullptr;
 wtc::rt::segment_queue<std::uint64_t, false, 8, 64, wtc::rt::no_hooks, kOne>* g_late_m = nullptr;
+wtc::rt::spmc_queue<std::uint64_t, 8>* g_late_s = nullptr;
+// What the late operations found; the threads run one at a time.
+long g_late_spmc_got = 0, g_late_own_in_order = 0;
 void late_dtor(void* p) {
   const long round = reinterpret_cast<long>(p);
   if (round == g_late_round) {
@@ -217,6 +227,14 @@ void late_dtor(void* p) {
     std::uint64_t v;
     g_late_g->try_pop(v);
     g_late_m->push(std::uint64_t{2});
+    if (g_late_s->try_pop(v)) ++g_late_spmc_got;
+    // A queue whose one consumer is this thread, popped through three
+    // segments, so that the pops retire segments into the borrowed record.
+    wtc::rt::segment_queue<std::uint64_t, false, 8, 64, wtc::rt::no_hooks, kOne> local;
+    for (std::uint64_t i = 0; i < 20; ++i) local.push(i);
+    bool in_order = true;
+    for (std::uint64_t i = 0; i < 20; ++i) in_order = in_order && local.try_pop(v) && v == i;
+    if (in_order && !local.try_pop(v)) ++g_late_own_in_order;
   }
   if (round < 4) pthread_setspecific(g_late_key, reinterpret_cast<void*>(round + 1));
 }
@@ -224,8 +242,11 @@ void late_dtor(void* p) {
 void late() {
   wtc::rt::segment_queue<std::uint64_t, true, 8> g;
   wtc::rt::segment_queue<std::uint64_t, false, 8, 64, wtc::rt::no_hooks, kOne> m;
+  wtc::rt::spmc_queue<std::uint64_t, 8> s;
+  for (std::uint64_t i = 0; i < 50; ++i) s.push(i);
   g_late_g = &g;
   g_late_m = &m;
+  g_late_s = &s;
   EXPECT(pthread_key_create(&g_late_key, late_dtor) == 0);
   for (int t = 0; t < 50; ++t)
     std::thread([] {
@@ -239,8 +260,12 @@ void late() {
   while (m.try_pop(v)) ++got;
   const unsigned made = wtc::rt::hazard::records_made();
   std::printf("late: 50 threads operating in their last key-destructor round: %ld pushes arrived, "
-              "%u records made\n", got, made);
+              "%ld spmc pops, %ld own queues in order, %u records made\n",
+              got, g_late_spmc_got, g_late_own_in_order, made);
   EXPECT(got == 50);
+  EXPECT(g_late_spmc_got == 50);
+  EXPECT(g_late_own_in_order == 50);
+  EXPECT(!s.try_pop(v));
   // Each thread's own record and the borrowed one, reused by the next
   // thread, and the main thread's.
   EXPECT(made <= 3);

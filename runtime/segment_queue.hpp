@@ -270,8 +270,14 @@ class segment_queue {
             push_one(first, n);
             return;
         }
+        if (hazard::record* own = hazard::own(); __builtin_expect(own != nullptr, 1)) {
+            push_run_in(*own, first, n);
+            return;
+        }
         const hazard::use rec;
-        hazard::record& hp = rec;
+        push_run_in(rec, first, n);
+    }
+    [[gnu::always_inline]] void push_run_in(hazard::record& hp, Slot* first, std::size_t n) {
         const hazard::push_slot_for<Slot> tail_slot(hp);
         std::size_t k = 0;
         while (k < n) {
@@ -386,8 +392,12 @@ class segment_queue {
 #ifdef WTC_CHECK
         if constexpr (!kManyConsumers) claim_consumer();
 #endif
+        if (hazard::record* own = hazard::own(); __builtin_expect(own != nullptr, 1)) return pop_with(*own, f);
         const hazard::use rec;
-        hazard::record& hp = rec;
+        return pop_with(rec, f);
+    }
+    template <class F>
+    [[gnu::always_inline]] bool pop_with(hazard::record& hp, F& f) {
         bool got;
         if constexpr (kManyConsumers)
             got = pop_many(hp, f);
@@ -444,8 +454,14 @@ class segment_queue {
     // constructor, which may stop or push) never runs with the mark or a
     // protection held.
     void push_one(Slot* first, std::size_t n) {
+        if (hazard::record* own = hazard::own(); __builtin_expect(own != nullptr, 1)) {
+            push_one_in(*own, first, n);
+            return;
+        }
         const hazard::use rec;
-        hazard::record& hp = rec;
+        push_one_in(rec, first, n);
+    }
+    void push_one_in(hazard::record& hp, Slot* first, std::size_t n) {
         const hazard::push_slot_for<Slot> tail_slot(hp);
         segment* t = hazard::try_protect(hp, tail_slot, tail_, kProtectTries);
         const std::uint64_t i = counters_.enq.fetch_add(n, std::memory_order_seq_cst);
@@ -569,7 +585,7 @@ class segment_queue {
     }
 
     template <class F>
-    bool pop_many(hazard::record& hp, F& f) {
+    [[gnu::always_inline]] bool pop_many(hazard::record& hp, F& f) {
         for (;;) {
             segment* h = hazard::protect(hp, kHead, head_);
             if (h->deq.load(std::memory_order_relaxed) >= h->enq.load(std::memory_order_acquire) &&

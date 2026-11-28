@@ -172,6 +172,7 @@ class spmc_queue {
         static_assert(std::is_nothrow_invocable_v<F, Slot&&>,
                       "the taker runs with the element still in its cell, which is released after "
                       "it returns; it must not throw");
+        if (hazard::record* own = hazard::own(); __builtin_expect(own != nullptr, 1)) return pop(*own, f);
         const hazard::use rec;
         return pop(rec, f);
     }
@@ -195,7 +196,7 @@ class spmc_queue {
     }
 
     template <class F>
-    bool pop(hazard::record& hp, F& f) {
+    [[gnu::always_inline]] bool pop(hazard::record& hp, F& f) {
         for (;;) {
             segment* h = held_head(hp);
             std::uint64_t d = h->deq.load(std::memory_order_relaxed);
