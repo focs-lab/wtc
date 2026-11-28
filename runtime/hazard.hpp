@@ -463,6 +463,28 @@ private:
     record* r_;
 };
 
+// The calling thread's own record, or nullptr when it has none tied to its
+// exit (none yet, or untied, see the top) or its exit has run. A thread
+// with its own record has not exited (release clears t_record before it
+// sets t_exiting, and no operation ties a record after that: use and
+// tied_record test t_exiting first), so use's destructor would test the
+// flag for nothing. The queues call an operation's body with this record
+// directly and take a use only when there is none.
+//
+// Where the body is inlined (always_inline), each path has a copy of its
+// own and the common one carries no test. With the one copy behind a use,
+// the compiler joined the body's exits to test t_exiting once, branched on
+// the result again and spilled the record to the stack: W11's pool with
+// one worker ran at 0.976 (cell_spmc) and 0.967 (cell_mpmc) of its rate
+// before use came in, and runs at 0.986 and 0.990 with this (timed,
+// benchmarks/results/2026-11-29-hazard-own-layout). The single-consumer
+// queue's pop_one and push_one_in stay out of line, called from both
+// paths: inlined into their callers, they put W9's single-consumer list
+// with one producer at 0.951 of its rate without this, and the same under
+// two other code layouts, so the code, not its placement; out of line it
+// runs at 0.983.
+inline record* own() { return t_record; }
+
 // Records handed out at least once, over all chunks; for tests.
 inline unsigned records_made() {
     unsigned n = 0;

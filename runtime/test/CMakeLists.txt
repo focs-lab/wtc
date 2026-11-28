@@ -678,6 +678,11 @@ foreach(v eager jiffy all)
 endforeach()
 target_compile_definitions(hazard_jiffy_test PRIVATE WTC_TEST_ONE_COUNTER=1)
 target_compile_definitions(hazard_all_test PRIVATE WTC_TEST_PROTECT_TRIES=0 WTC_TEST_ONE_COUNTER=1)
+# The late operations again with the one-counter push, which takes its
+# record on a path of its own.
+if(NOT WTC_RT_SANITIZE STREQUAL "thread")
+  add_test(NAME hazard_jiffy_late COMMAND hazard_jiffy_test late)
+endif()
 # A push nested in an element's move, with freed memory zeroed: a push
 # that went on through a segment freed under it would lose elements.
 add_executable(hazard_zero_test hazard_test.cpp)
