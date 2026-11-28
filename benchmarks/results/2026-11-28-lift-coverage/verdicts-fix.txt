@@ -1,0 +1,13 @@
+== spdlog-lifted rc=0 98s
+      1 locked queue q_ in spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> not lifted: (f) an object of spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> may be reached by code the pass does not see: wtc_bench::perf_session::perf_session hands a value that may point to it to syscall, which has no body here
+== sigdemo rc=0 73s
+      1 locked queue q_ in spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> not lifted: (f) an object of spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> may be reached by code the pass does not see: (anonymous namespace)::on_term, whose address may reach code the pass does not see (main hands a value that may point to it to sigemptyset, which has no body here), may be handed it or hand it back
+== ctpl-compiler rc=0 12s
+      1 locked queue q in ctpl::detail::Queue<std::function<void (int)> *> not lifted: (f) an object of ctpl::detail::Queue<std::function<void (int)> *> may be reached by code the pass does not see: main hands a value that may point to it to getrusage, which has no body here
+== g3log-compiler rc=0 28s
+      1 locked queue queue_ in shared_queue<std::function<void ()>> not lifted: (f) an object of shared_queue<std::function<void ()>> may be reached by code the pass does not see: the global _ZSt4cerr, which is only declared here, may hold it
+== ferret-lifted rc=0 3s
+      1 C queue struct queue lifted
+== dedup-lifted rc=0 3s
+      1 C queue struct _queue_t not lifted: (a) a queue may be reached by code the pass does not see: the global conf, which a file linked with this one names, may hold it
+      1 C queue struct _queue_t not lifted: (d) queue_terminate ends the program when (q->nProducers < (1 + q->nTerminated)), a check the substitute does not make

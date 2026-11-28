@@ -1,0 +1,139 @@
+--- a/mlir/lib/WTC/Transforms/EscapeAnalysis.cpp
++++ b/mlir/lib/WTC/Transforms/EscapeAnalysis.cpp
+@@ -46,6 +46,7 @@
+         vpt.push_back(kNone);
+         size.push_back(1);
+         funcs.emplace_back();
++        mem.emplace_back();
+         return parent.size() - 1;
+     }
+     unsigned find(unsigned x) {
+@@ -82,6 +83,20 @@
+             opq[x] = opq[x] || opq[y];
+             for (Operation *f : funcs[y]) funcs[x].insert(f);
+             funcs[y].clear();
++            if (!mem[y].empty()) {
++                auto my = std::move(mem[y]);
++                mem[y].clear();
++                for (auto &[i, c] : my) {
++                    auto it = mem[x].find(i);
++                    if (it == mem[x].end()) mem[x][i] = c;
++                    else work.push_back({it->second, c});
++                }
++            }
++            if (x == find(outside)) {
++                auto mx = std::move(mem[x]);
++                mem[x].clear();
++                for (auto &[i, c] : mx) work.push_back({x, c});
++            }
+             const unsigned px = pts[x], py = pts[y];
+             if (px == kNone) pts[x] = py;
+             else if (py != kNone) work.push_back({px, py});
+@@ -99,6 +114,15 @@
+         }
+         return find(pts[r]);
+     }
++    unsigned member(unsigned x, unsigned i) {
++        unsigned r = find(x);
++        if (r == find(outside) || getenv("WTC_ESCAPE_NO_FIELDS")) return r;
++        auto it = mem[r].find(i);
++        if (it != mem[r].end()) return find(it->second);
++        unsigned c = fresh();
++        mem[r][i] = c;
++        return c;
++    }
+     llvm::SmallVector<Operation *, 4> functions(unsigned x) {
+         auto &s = funcs[find(x)];
+         return llvm::SmallVector<Operation *, 4>(s.begin(), s.end());
+@@ -127,6 +151,7 @@
+     std::vector<unsigned> parent, pts, vpt, size;
+     std::vector<bool> ext, opq;
+     std::vector<llvm::SmallSetVector<Operation *, 2>> funcs;
++    std::vector<llvm::SmallDenseMap<unsigned, unsigned, 4>> mem;
+ };
+ 
+ // What a library function with no body here does with the pointers it is
+@@ -406,6 +431,52 @@
+         if (objects.empty()) return std::nullopt;
+         settle("");
+         if (auto w = escaped()) return w;
++        if (getenv("WTC_ESCAPE_CLASS") && !objects.empty()) {
++            const unsigned o = cls.find(objects.front());
++            llvm::errs() << "escape-class: self-loop " << (cls.pointee(o) == o) << "\n";
++            unsigned depth = 0;
++            for (unsigned x = o, k = 0; x != kNone && k < 6; x = cls.pointee(x), ++k) {
++                llvm::StringMap<unsigned> types, fns;
++                unsigned n = 0;
++                for (auto &[v, id] : nodes) {
++                    if (cls.find(id) != x) continue;
++                    ++n;
++                    std::string t;
++                    llvm::raw_string_ostream os(t);
++                    if (auto pt = dyn_cast<cir::PointerType>(v.getType())) {
++                        if (auto r = dyn_cast<cir::RecordType>(pt.getPointee()); r && r.getName()) os << r.getName().getValue();
++                        else os << "ptr";
++                    } else os << "nonptr";
++                    ++types[t];
++                    Operation *owner = v.getDefiningOp() ? v.getDefiningOp() : v.getParentBlock()->getParentOp();
++                    auto f = owner ? (isa<cir::FuncOp>(owner) ? cast<cir::FuncOp>(owner) : owner->getParentOfType<cir::FuncOp>()) : cir::FuncOp();
++                    if (f) ++fns[f.getSymName()];
++                }
++                llvm::errs() << "escape-class: depth " << k << " class " << x << " values " << n << " types " << types.size() << " fns " << fns.size() << "\n";
++                std::vector<std::pair<unsigned, std::string>> tv, fv;
++                for (auto &e : types) tv.push_back({e.second, e.first().str()});
++                for (auto &e : fns) fv.push_back({e.second, e.first().str()});
++                llvm::sort(tv, [](auto &a, auto &b) { return a.first > b.first; });
++                for (size_t i = 0; i < tv.size() && i < 60; ++i) llvm::errs() << "escape-type " << k << " " << tv[i].first << " " << tv[i].second << "\n";
++                for (auto &e : fv) llvm::errs() << "escape-fn " << k << " " << e.first << " " << e.second << "\n";
++                ++depth;
++                if (cls.pointee(x) == x) break;
++            }
++        }
++        if (getenv("WTC_ESCAPE_ROOTS")) {
++            llvm::DenseSet<unsigned> goal;
++            for (unsigned o : objects) goal.insert(cls.find(o));
++            for (const Root &r : roots) {
++                unsigned x = cls.find(r.node);
++                llvm::DenseSet<unsigned> seen;
++                bool hit = false;
++                while (x != kNone && seen.insert(x).second) {
++                    if (goal.contains(x)) { hit = true; break; }
++                    x = cls.pointee(x);
++                }
++                if (hit) llvm::errs() << "escape-root: " << r.why << "\n";
++            }
++        }
+         for (size_t i = 0; i < roots.size(); ++i) {
+             const Root r = roots[i];  // settle may add roots
+             if (auto w = expose(r.node, r.why)) return w;
+@@ -685,9 +756,15 @@
+         if (auto st = dyn_cast<cir::StoreOp>(op)) return cls.join(cls.content(node(st.getAddr())), node(st.getValue()));
+         if (auto cp = dyn_cast<cir::CopyOp>(op))
+             return cls.join(cls.content(node(cp.getDst())), cls.content(node(cp.getSrc())));
+-        if (auto gm = dyn_cast<cir::GetMemberOp>(op))
++        if (auto gm = dyn_cast<cir::GetMemberOp>(op)) {
++            bool uni = false;
+             if (auto pt = dyn_cast<cir::PointerType>(gm.getAddr().getType()))
+-                if (auto r = dyn_cast<cir::RecordType>(pt.getPointee()); r && r.isUnion()) unionSteps.push_back({gm, f});
++                if (auto r = dyn_cast<cir::RecordType>(pt.getPointee()); r && r.isUnion()) {
++                    unionSteps.push_back({gm, f});
++                    uni = true;
++                }
++            if (!uni) return cls.join(node(gm.getResult()), cls.member(node(gm.getAddr()), gm.getIndex()));
++        }
+         if (isa<cir::MemCpyOp, cir::MemMoveOp>(op) && op->getNumOperands() >= 2)
+             copies.push_back({op->getOperand(0), op->getOperand(1), f, op});
+         if (isa<cir::MemCpyOp, cir::MemMoveOp>(op)) {
+@@ -900,6 +977,12 @@
+             }
+             return;
+         case Lib::Structure: {
++            if (getenv("WTC_ESCAPE_STRINGS") && g.getSymName().contains("basic_string")) {
++                llvm::SmallVector<unsigned, 8> all(args.begin(), args.end());
++                all.append(results.begin(), results.end());
++                for (unsigned a : all) cls.join(cls.content(all.front()), cls.content(a));
++                return;
++            }
+             llvm::SmallVector<unsigned, 8> all(args.begin(), args.end());
+             all.append(results.begin(), results.end());
+             for (unsigned a : all) {
