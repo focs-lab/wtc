@@ -112,7 +112,7 @@ version lifted unfaithfully:
 | (f) a file linked with this one names C | an object file, archive or shared object linked by `wtc-cc` defines or references a member function of C, or a function that takes or returns C | as above: the linker keeps one copy of each inline member function for the program, the lifted one or the original |
 | (f) the module has no main | a unit that is not the program | as above |
 | (f) C::f has no body here | a member function defined in another unit | as above |
-| (f) an object of C may be reached by code the pass does not see: the global G, which a file linked with this one names, may hold it | with any file linked, a global that file names, or one only declared here, that may hold the object's address | the other file's copy of a member function, inlined at `-O2`, left no symbol naming C, and read the substitute's pointer as the container (31 Oct; a type-based rule until 6 Nov) |
+| (f) an object of C may be reached by code the pass does not see: the global G, which a file linked with this one names, may hold it | with any file linked, a global that file names, or one only declared here (but five of the C library's and libstdc++'s, since 28 Nov 2026, "Assumptions"), that may hold the object's address | the other file's copy of a member function, inlined at `-O2`, left no symbol naming C, and read the substitute's pointer as the container (31 Oct; a type-based rule until 6 Nov) |
 | (f) ... F hands a value that may point to it to G, which has no body here; ... F takes a value that may point to it from G | with any file linked, the object's address, in whatever type (`void *`, an integer, the bits of a pointer slot, a base class, a field of a struct), handed to a function with no body here, or the object built in storage such a function returns | as above, the object handed to the other file as `void *` (31 Oct), and the findings of 1 Nov |
 | (f) ... a file linked with this one names F, which may be handed it or hand it back; ... F, whose address may reach code the pass does not see, ... | with any file linked, a function of this module the other file calls, or may call through a pointer it can reach, whose parameters or result may carry the object's address | as above (31 Oct, 1 Nov) |
 | (e) the container allocates with an allocator other than std::allocator of its element | `std::deque<T, A>`, `std::list<T, A>` or a `std::queue` over one, with A the program's own | the allocator bounded the queue (it threw after so many blocks, and the program counted the pushes refused) or counted what it allocated; the substitute allocates with neither, and refused nothing (31 Oct) |
@@ -306,12 +306,14 @@ prefixed by the condition it fails.
   in one class, and a load, a store or a copy relate a class to what its
   values point to. The code the pass does not see is one more class, the
   outside, and its roots are the globals a linked file names, those only
-  declared here (but the C++ ABI's vtables and type_info) and those in a
-  section of their own or kept by `llvm.used`; the parameters and results
-  of the functions a linked file names, aliases included; the arguments
-  and results of calls of functions with no body here; the indirect calls
-  whose callee may be the outside's; the parameters and results of a
-  function whose address reaches it; inline assembly; and a thrown
+  declared here (but the C++ ABI's vtables and type_info, and the C
+  library's and libstdc++'s globals on a short list, "Assumptions",
+  below) and those in a section of their own or kept by `llvm.used`; the
+  parameters and results of the functions a linked file names, aliases
+  included; the arguments and results of calls of functions with no body
+  here; the indirect calls whose callee may be the outside's; the
+  parameters and results of a function whose address reaches it; inline
+  assembly; and a thrown
   exception. The library models are deny-by-default (in main since 23 Nov
   2026, PR #67): a short, audited list of the C library's and libstdc++'s
   functions says what each does with its pointers (allocation,
@@ -403,6 +405,34 @@ pass decides that a program is inside that contract.
   `type_info` and its name, a VTT, declared here and defined in a
   library, are no root: they are read-only tables of functions and
   strings. A program breaks it only by writing into one.
+- **A short list of the system's globals holds nothing for code the pass
+  does not see.** A global the module only declares is defined by
+  another file, which may keep in it, or read from it, what the program
+  stores there; so it is a root. Five are not, when the system's headers
+  declare them and no linked file defines or names them: `stdin`,
+  `stdout` and `stderr`, each a `FILE *` the C library made, as `fopen`'s
+  result is, which its functions use only as their own stream; and
+  libstdc++'s `std::__once_callable` and `std::__once_call`, where
+  `std::call_once` keeps the address of its closure and of a trampoline
+  that its header defines here, and which libstdc++'s `__once_proxy`
+  only calls, with no argument (the closure's address is read only by
+  the trampoline, which has no parameter and no result). The contract
+  takes a library `-l` finds in the system's directories to hold no code
+  compiled from the class; this takes the C library's and libstdc++'s
+  code to do nothing with these globals but what the module's own code,
+  which the analysis walks, does: what the program stores in one, the
+  program reads back, and the analysis follows both, as for a global of
+  the module. Until 28 Nov 2026 each was a root, and an object whose
+  address the analysis put in one class with a `FILE *` read from
+  `stdout` (a struct that holds the stream next to a pointer to the
+  queue), or with a closure handed to `std::call_once`, reached the
+  outside. A program breaks the assumption by storing in one of them a
+  pointer that is not what the library takes it to be (its own object
+  made a `FILE *` and printed through), which is undefined behaviour. A
+  file linked with the program that defines one (the program's own
+  `stdout`, which the C library's yields to) or names one keeps it a
+  root, and so does any other global only declared here, of the system's
+  libraries or not (`environ`, `std::cout`).
 - **The audited list, and deny-by-default for everything else.** A
   function with no body here is modelled only if it is on this list, and
   only by what the C library or libstdc++ documents it to do with its
@@ -611,7 +641,9 @@ these shapes is expected, not a finding:
   2026, its model (`Lifted/ctpl.cpp`, "main prints a value that may point
   to it") and the library with the leg's driver ("the global
   `__once_callable`, which is only declared here, may hold it", from
-  `std::call_once` inside `std::packaged_task`). Diagnosed on 23 Nov 2026:
+  `std::call_once` inside `std::packaged_task`; since 28 Nov 2026, with
+  that global no longer a root, "main hands a value that may point to it
+  to getrusage"). Diagnosed on 23 Nov 2026:
   a lambda's captures are one class (the worker's `[this, i, flag]` makes
   the thread index one class with the pool, the driver's `[&]` every local
   of `main`); a small function of the system's headers that calls another

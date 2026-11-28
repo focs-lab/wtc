@@ -24,7 +24,12 @@
 //
 //   - a global another file names (named-elsewhere), one only declared
 //     here (but the C++ ABI's vtables and type_info, which hold no object
-//     of the program's), one in a section of its own, and llvm.used;
+//     of the program's, and a short, audited list of the C library's and
+//     libstdc++'s globals, the standard streams and std::call_once's
+//     slots, whose library code does nothing with what the program
+//     stores in them: declared by the system's headers and defined by no
+//     linked file, each is one more global of the module), one in a
+//     section of its own, and llvm.used;
 //   - the parameters and result of a function another file names, or of
 //     the aliasee of an alias it names;
 //   - the arguments and the result of a call of a function with no body

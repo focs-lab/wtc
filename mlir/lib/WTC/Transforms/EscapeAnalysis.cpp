@@ -291,6 +291,24 @@ bool systemCode(Location loc) {
            file.starts_with("/usr/local/include/") || file.contains("/include/c++/") || file.contains("/lib/clang/");
 }
 
+// A global of the C library or libstdc++, declared here by the system's
+// headers, whose library code does nothing with what it holds but what
+// the module's own code, which the analysis walks, does: the standard
+// streams, a FILE * the C library made, as fopen's result is, which its
+// functions use only as their own stream; and libstdc++'s slots of
+// std::call_once, the callable's address, read only by the trampoline the
+// header defines here, and the trampoline, which libstdc++'s __once_proxy
+// calls with no argument. Deny-by-default, as the functions are: any
+// other global only declared here, one of these that a linked file
+// defines or names, or one declared outside the system's headers, may
+// hold what the program stores in it.
+bool libraryGlobal(cir::GlobalOp g) {
+    const StringRef n = g.getSymName();
+    return (n == "stdin" || n == "stdout" || n == "stderr" || n == "_ZSt15__once_callable" ||
+            n == "_ZSt11__once_call") &&
+           systemCode(g.getLoc());
+}
+
 // The string a format argument names, when it is a literal of the module.
 std::optional<std::string> literalString(Value v) {
     v = traceToLocalRoot(v);
@@ -586,7 +604,13 @@ private:
         const bool abiData = sym.starts_with("_ZTV") || sym.starts_with("_ZTI") || sym.starts_with("_ZTS") ||
                              sym.starts_with("_ZTT");
         if (g.isDeclaration() && sym.starts_with("_ZTV")) cls.setOpaque(cls.content(at));
-        if (g.isDeclaration() && !abiData)
+        // A global of the system's libraries (libraryGlobal) is one more
+        // global of the module's: what the program stores in it, the
+        // program reads back, and the analysis follows both. A linked
+        // file that names it is a root below.
+        const bool library =
+            g.isDeclaration() && libraryGlobal(g) && !(q.definedElsewhere && q.definedElsewhere(sym));
+        if (g.isDeclaration() && !abiData && !library)
             roots.push_back({at, "the global " + g.getSymName().str() + ", which is only declared here, may hold it"});
         else if (!cir::isLocalLinkage(g.getLinkage()) && q.namesSymbol(g.getSymName()))
             roots.push_back({at, "the global " + g.getSymName().str() +
