@@ -13,9 +13,11 @@
 // waits for a location to appear. An object of no known layout has one
 // location. A location is found by its offset, rounded down to the field
 // that holds the byte, after the client's normalisation (an array's
-// elements are one, say). An object collapses to one location when the
-// client asks, or when a step or a copy leaves it: every location's
-// contents become one node.
+// elements are one, say). Some arrays keep their elements apart (storage
+// of bytes in which objects are built, a vtable's slots); the client names,
+// for an offset in one, the bytes a pointer moved along it may reach. An
+// object collapses to one location when the client asks, or when a step or
+// a copy leaves it: every location's contents become one node.
 //
 // A node is a set of locations: a value's, or a location's contents.
 // Constraints are inclusions between them, in the direction of the flow:
@@ -26,6 +28,11 @@
 //   store(p, s)           every location p holds holds what s holds
 //   field(p, d, k)        d holds the location k bytes past each one p holds
 //   fieldAnywhere(p, d)   d holds each object p holds, collapsed
+//   stride(p, d, bytes)   a pointer moved along an array: where the array
+//                         keeps its elements apart, d holds every location
+//                         a move may reach; elsewhere a typed pointer stays
+//                         at its element (the client adds the copy p -> d),
+//                         and a byte pointer collapses the object
 //   loadRange(p, d, n)    d holds what the locations of the n bytes from each
 //                         location p holds hold (0: to the object's end)
 //   storeRange(p, s, n)   those locations hold what s holds
@@ -77,6 +84,15 @@ struct Options {
     unsigned cycleSearchSteps = 20000;
 };
 
+// How the client lays out an object: which offset a byte offset stands for
+// (an array's elements are one, say), and, for an offset in an array whose
+// elements are apart, the bytes [begin, end) a pointer moved along it may
+// reach. Both may be left empty.
+struct Layout {
+    std::function<int64_t(int64_t)> normalize;
+    std::function<std::pair<uint64_t, uint64_t>(uint64_t)> spread;
+};
+
 struct Stats {
     unsigned long nodes = 0, objects = 0, locations = 0, constraints = 0;
     unsigned long merged = 0;        // nodes merged into others by cycle detection
@@ -92,13 +108,12 @@ public:
     explicit Solver(Options o = {});
 
     // An object with locations at the given byte offsets (offset 0 is
-    // always one) within `size` bytes (0: no known extent). `normalize`,
-    // when given, maps a byte offset to the one the object's layout stands
-    // it for (an element of an array to the first), or kNoOffset when the
-    // offset is outside the object.
+    // always one) within `size` bytes (0: no known extent). The layout's
+    // `normalize`, when given, maps a byte offset to the one the object's
+    // layout stands it for (an element of an array to the first), or
+    // kNoOffset when the offset is outside the object.
     static constexpr int64_t kNoOffset = INT64_MIN;
-    Object addObject(llvm::ArrayRef<uint64_t> fieldOffsets, uint64_t size, std::string name,
-                     std::function<int64_t(int64_t)> normalize = {});
+    Object addObject(llvm::ArrayRef<uint64_t> fieldOffsets, uint64_t size, std::string name, Layout layout = {});
     // An object of one location (a function, storage of no known layout).
     Object addOpaqueObject(std::string name) { return addObject({0}, 0, std::move(name)); }
     // The location that holds the byte at `offset` of the object, or kNone
@@ -116,6 +131,7 @@ public:
     void store(Node ptr, Node src);
     void field(Node ptr, Node dst, int64_t offset);
     void fieldAnywhere(Node ptr, Node dst);
+    void stride(Node ptr, Node dst, bool bytes);
     void loadRange(Node ptr, Node dst, uint64_t length);
     void storeRange(Node ptr, Node src, uint64_t length);
     void copyBytes(Node dstPtr, Node srcPtr, uint64_t length);
@@ -147,14 +163,16 @@ private:
         uint64_t size = 0;
         bool collapsed = false;
         std::vector<std::pair<uint64_t, Loc>> fields;  // by offset, ascending
-        std::function<int64_t(int64_t)> normalize;
+        Layout layout;
     };
     struct LocationData {
         Object object;
         uint64_t offset;
         Node contents;
     };
-    enum class Kind : uint8_t { Load, Store, Field, FieldAnywhere, LoadRange, StoreRange, CopyDst, CopySrc, Callback };
+    enum class Kind : uint8_t {
+        Load, Store, Field, FieldAnywhere, Stride, ByteStride, LoadRange, StoreRange, CopyDst, CopySrc, Callback
+    };
     struct Constraint {
         Kind kind;
         Node ptr, other;  // the node whose locations trigger it, and the other end

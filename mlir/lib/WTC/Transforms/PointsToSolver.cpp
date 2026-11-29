@@ -13,12 +13,11 @@ Solver::Solver(Options o) : options(o) {
     anything = firstLocation(any);
 }
 
-Object Solver::addObject(llvm::ArrayRef<uint64_t> fieldOffsets, uint64_t size, std::string name,
-                         std::function<int64_t(int64_t)> normalize) {
+Object Solver::addObject(llvm::ArrayRef<uint64_t> fieldOffsets, uint64_t size, std::string name, Layout layout) {
     ObjectData o;
     o.name = std::move(name);
     o.size = size;
-    o.normalize = std::move(normalize);
+    o.layout = std::move(layout);
     std::vector<uint64_t> offs(fieldOffsets.begin(), fieldOffsets.end());
     offs.push_back(0);
     llvm::sort(offs);
@@ -38,7 +37,7 @@ Object Solver::addObject(llvm::ArrayRef<uint64_t> fieldOffsets, uint64_t size, s
 Loc Solver::location(Object o, int64_t offset) {
     ObjectData &ob = objects[o];
     if (ob.collapsed) return ob.fields.front().second;
-    if (ob.normalize) offset = ob.normalize(offset);
+    if (ob.layout.normalize) offset = ob.layout.normalize(offset);
     if (offset == kNoOffset || offset < 0 || (ob.size && uint64_t(offset) >= ob.size)) return kNone;
     // The field that holds the byte: the last one at or before it.
     auto it = std::upper_bound(ob.fields.begin(), ob.fields.end(), uint64_t(offset),
@@ -148,6 +147,10 @@ void Solver::field(Node ptr, Node dst, int64_t offset) {
 }
 
 void Solver::fieldAnywhere(Node ptr, Node dst) { addConstraint(ptr, {Kind::FieldAnywhere, ptr, dst}); }
+
+void Solver::stride(Node ptr, Node dst, bool bytes) {
+    addConstraint(ptr, {bytes ? Kind::ByteStride : Kind::Stride, ptr, dst});
+}
 
 void Solver::loadRange(Node ptr, Node dst, uint64_t length) {
     loads.push_back(dst);
@@ -332,6 +335,26 @@ void Solver::apply(const Constraint &c, Loc l) {
         if (l == anything) return add(c.other, anything);
         collapse(objectOf(l));
         return add(c.other, firstLocation(objectOf(l)));
+    case Kind::Stride:
+    case Kind::ByteStride: {
+        if (l == anything) return add(c.other, anything);
+        const Object o = objectOf(l);
+        const ObjectData &ob = objects[o];
+        if (ob.collapsed) return add(c.other, firstLocation(o));
+        auto [begin, end] = ob.layout.spread ? ob.layout.spread(offsetOf(l)) : std::pair<uint64_t, uint64_t>{0, 0};
+        if (begin < end) {
+            // An array whose elements are apart: anywhere a move along it
+            // reaches.
+            for (Loc x : fieldsIn(o, begin, end)) add(c.other, x);
+            return;
+        }
+        // An array whose elements are one: a typed pointer stays at its
+        // element, which the copy edge carries; a byte pointer may be at any
+        // byte of the object.
+        if (c.kind == Kind::Stride) return;
+        collapse(o);
+        return add(c.other, firstLocation(o));
+    }
     case Kind::LoadRange:
         if (l == anything) return add(c.other, anything);
         for (Loc x : bytesFrom(l, c.length)) edge(contents(x), c.other);

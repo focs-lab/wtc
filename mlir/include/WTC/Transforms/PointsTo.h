@@ -8,19 +8,32 @@
 // What the module's operations do with addresses becomes constraints:
 //
 //   - an alloca, a global, a function and a call of an allocator (one
-//     heap object per call site, of no known layout) are objects; a typed
-//     object has one location per scalar field, an array's elements being
-//     one, at the first element's offsets;
-//   - a load and a store of a scalar move it between a value and a field;
-//     of a record, they move the record's fields' contents together into,
-//     or out of, the one value (record values have no fields of their own
-//     here);
+//     heap object per call site) are objects; a typed object has one
+//     location per scalar field. An array's elements are one, at the first
+//     element's offsets, except in two kinds of array that keep them apart:
+//     storage of bytes (up to 4096 bytes, cut into cells of a pointer's
+//     size), in which the program may build objects whose members must
+//     stay apart (std::function's buffer, an aligned buffer, an optional),
+//     and a vtable's slots. A heap object is typed by the one pointer type
+//     its result is cast to, as an array of that type; storage cast to
+//     several types, or to none, has one location. A union's bytes are
+//     one location, its members overlapping each in its own layout;
+//   - a load and a store of a scalar move it between a value and a field.
+//     A record value (a struct loaded, passed or returned whole) is the
+//     address of a temporary of its own type, written where the value is
+//     made: loading one copies the fields into it, storing one copies them
+//     out, extracting a member reads that field, and copies of the value
+//     alias the one temporary, which is never written again;
 //   - a member step, a base or derived class step, and a vptr's slot are
-//     steps by their byte offsets (a vtable is an array of slots, and so,
-//     like any array here, one location); a stride of a typed pointer
-//     stays at the location (the elements are one); a stride of a byte
-//     pointer, an integer made a pointer, and a step into an incomplete
-//     record collapse the object (it may be any byte of it);
+//     steps by their byte offsets; a stride of a typed pointer stays at its
+//     element where the elements are one. A stride in an array that keeps
+//     its elements apart may reach any of them, and, when the array begins
+//     where an enclosing subobject does, any field of the largest such
+//     subobject (a pointer to its first byte may have been formed from
+//     it). A stride of a byte pointer anywhere else, an integer made a
+//     pointer, and a step into an incomplete record collapse the object (it
+//     may be any byte of it); a step out of an object collapses it too, an
+//     object being a whole allocation;
 //   - an integer made a pointer may be any byte of what the integer was
 //     made from, and of any object whose address the module converts to an
 //     integer anywhere (exposed, as C's provenance model has it): the
@@ -30,7 +43,7 @@
 //     offset the source and the destination stand for (a pointer to an
 //     element of unknown index may run on to the end of the object);
 //   - an atomic update of a pointer in memory (fetch_add, fetch_and)
-//     leaves it at any byte of its object;
+//     moves it as a byte pointer's stride does;
 //   - casts, block arguments, yields, returns and the other operations
 //     pass what their operands hold to their results;
 //   - a call of a function with a body links arguments to parameters and
