@@ -17,6 +17,7 @@ namespace mlir::wtc {
     void registerWTCCensusPass();
     void registerWTCCriticalSectionsPass();
     void registerWTCDelegateSectionsPass();
+    void registerWTCPointsToPass();
 }
 
 #endif

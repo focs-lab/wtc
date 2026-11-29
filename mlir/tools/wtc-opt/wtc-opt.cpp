@@ -32,6 +32,7 @@ int main(int argc, char **argv) {
   mlir::wtc::registerWTCCensusPass();
   mlir::wtc::registerWTCCriticalSectionsPass();
   mlir::wtc::registerWTCDelegateSectionsPass();
+  mlir::wtc::registerWTCPointsToPass();
 
   return mlir::asMainReturnCode(
       mlir::MlirOptMain(argc, argv, "wtc-opt: the Well-tempered Compiler optimizer driver\n", registry));

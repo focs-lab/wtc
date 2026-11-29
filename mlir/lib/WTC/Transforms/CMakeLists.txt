@@ -10,6 +10,8 @@ add_mlir_library(MLIRWTCTransforms
   LiftWaits.cpp
   LiftedBounded.cpp
   LowerWTCToCIR.cpp
+  PointsTo.cpp
+  PointsToSolver.cpp
   ProgressPaths.cpp
   ProgressRequirements.cpp
   QueueOwnershipAnalysis.cpp

@@ -1,0 +1,468 @@
+#include "WTC/Transforms/PointsToSolver.h"
+
+#include <algorithm>
+
+using namespace mlir::wtc::pointsto;
+
+Solver::Solver(Options o) : options(o) {
+    // "anything": one location, standing for every location. What is
+    // stored through it is its contents, which every load reads once
+    // something has been.
+    const Object any = addOpaqueObject("anything");
+    objects[any].collapsed = true;
+    anything = firstLocation(any);
+}
+
+Object Solver::addObject(llvm::ArrayRef<uint64_t> fieldOffsets, uint64_t size, std::string name,
+                         std::function<int64_t(int64_t)> normalize) {
+    ObjectData o;
+    o.name = std::move(name);
+    o.size = size;
+    o.normalize = std::move(normalize);
+    std::vector<uint64_t> offs(fieldOffsets.begin(), fieldOffsets.end());
+    offs.push_back(0);
+    llvm::sort(offs);
+    offs.erase(std::unique(offs.begin(), offs.end()), offs.end());
+    const Object id = objects.size();
+    for (uint64_t off : offs) {
+        if (size && off >= size) continue;
+        const Loc l = locations.size();
+        locations.push_back({id, off, addNode()});
+        o.fields.push_back({off, l});
+    }
+    objects.push_back(std::move(o));
+    ++counts.objects;
+    return id;
+}
+
+Loc Solver::location(Object o, int64_t offset) {
+    ObjectData &ob = objects[o];
+    if (ob.collapsed) return ob.fields.front().second;
+    if (ob.normalize) offset = ob.normalize(offset);
+    if (offset == kNoOffset || offset < 0 || (ob.size && uint64_t(offset) >= ob.size)) return kNone;
+    // The field that holds the byte: the last one at or before it.
+    auto it = std::upper_bound(ob.fields.begin(), ob.fields.end(), uint64_t(offset),
+                               [](uint64_t v, const std::pair<uint64_t, Loc> &f) { return v < f.first; });
+    if (it == ob.fields.begin()) return ob.fields.front().second;
+    return std::prev(it)->second;
+}
+
+void Solver::collapse(Object o) {
+    ObjectData &ob = objects[o];
+    if (ob.collapsed) return;
+    ob.collapsed = true;
+    ++counts.collapsed;
+    // One location: every field's contents become the first's.
+    const Node keep = locations[ob.fields.front().second].contents;
+    for (auto &[off, l] : ob.fields) merge(keep, locations[l].contents);
+}
+
+void Solver::stepOut(Object o) {
+    // An object is a whole allocation (an alloca, a global, a heap site):
+    // past its bounds there is no other object of the program's to reach.
+    ++counts.outOfBounds;
+    collapse(o);
+}
+
+Node Solver::addNode() {
+    pts.emplace_back();
+    done.emplace_back();
+    succ.emplace_back();
+    succSet.emplace_back();
+    cons.emplace_back();
+    queued.push_back(false);
+    rep.push_back(rep.size());
+    ++counts.nodes;
+    return rep.size() - 1;
+}
+
+Node Solver::find(Node n) {
+    while (rep[n] != n) n = rep[n] = rep[rep[n]];
+    return n;
+}
+
+void Solver::push(Node n) {
+    n = find(n);
+    if (queued[n]) return;
+    queued[n] = true;
+    work.push_back(n);
+}
+
+void Solver::add(Node n, Loc l) {
+    n = find(n);
+    if (pts[n].test(anything)) return;  // it holds every location already
+    if (l == anything) return widen(n);
+    if (pts[n].test_and_set(l)) push(n);
+}
+
+void Solver::widen(Node n, bool byBound) {
+    n = find(n);
+    if (pts[n].test(anything) && pts[n].count() == 1) return;
+    pts[n].clear();
+    pts[n].set(anything);
+    // Its constraints apply again, to "anything", which covers what they
+    // applied to before.
+    done[n].clear();
+    if (byBound) ++counts.widened;
+    push(n);
+}
+
+void Solver::edge(Node a, Node b) {
+    a = find(a);
+    b = find(b);
+    if (a == b || !succSet[a].insert(b).second) return;
+    succ[a].push_back(b);
+    if (pts[a].test(anything)) return widen(b);
+    if (pts[b].test(anything)) return;
+    if (pts[b] |= pts[a]) push(b);
+}
+
+void Solver::addConstraint(Node n, Constraint c) {
+    n = find(n);
+    const unsigned id = constraints.size();
+    constraints.push_back(c);
+    cons[n].push_back(id);
+    ++counts.constraints;
+    // What n has already passed on gets the new constraint now; the rest
+    // when n is next taken from the work list.
+    llvm::SmallVector<Loc, 16> old;
+    for (Loc l : done[n]) old.push_back(l);
+    for (Loc l : old) apply(constraints[id], l);
+}
+
+void Solver::addressOf(Node n, Loc l) { add(n, l); }
+void Solver::copy(Node from, Node to) { edge(from, to); }
+
+void Solver::load(Node ptr, Node dst) {
+    loads.push_back(dst);
+    if (storedAnywhere) edge(contents(anything), dst);
+    addConstraint(ptr, {Kind::Load, ptr, dst});
+}
+
+void Solver::store(Node ptr, Node src) { addConstraint(ptr, {Kind::Store, ptr, src}); }
+
+void Solver::field(Node ptr, Node dst, int64_t offset) {
+    Constraint c{Kind::Field, ptr, dst};
+    c.offset = offset;
+    addConstraint(ptr, c);
+}
+
+void Solver::fieldAnywhere(Node ptr, Node dst) { addConstraint(ptr, {Kind::FieldAnywhere, ptr, dst}); }
+
+void Solver::loadRange(Node ptr, Node dst, uint64_t length) {
+    loads.push_back(dst);
+    if (storedAnywhere) edge(contents(anything), dst);
+    Constraint c{Kind::LoadRange, ptr, dst};
+    c.length = length;
+    addConstraint(ptr, c);
+}
+
+void Solver::storeRange(Node ptr, Node src, uint64_t length) {
+    Constraint c{Kind::StoreRange, ptr, src};
+    c.length = length;
+    addConstraint(ptr, c);
+}
+
+void Solver::copyBytes(Node dstPtr, Node srcPtr, uint64_t length) {
+    // One constraint at each end, so that a location that reaches either
+    // pairs with what the other already holds. Both carry the same
+    // number, which keys the pairs already copied.
+    const unsigned pair = constraints.size();
+    Constraint d{Kind::CopyDst, dstPtr, srcPtr};
+    d.length = length;
+    d.callback = pair;
+    Constraint s{Kind::CopySrc, srcPtr, dstPtr};
+    s.length = length;
+    s.callback = pair;
+    addConstraint(dstPtr, d);
+    addConstraint(srcPtr, s);
+}
+
+void Solver::onLocation(Node ptr, std::function<void(Loc)> f) {
+    Constraint c{Kind::Callback, ptr, kNone};
+    c.callback = callbacks.size();
+    callbacks.push_back(std::move(f));
+    addConstraint(ptr, c);
+}
+
+llvm::SmallVector<Loc, 8> Solver::fieldsIn(Object o, uint64_t from, uint64_t to) {
+    llvm::SmallVector<Loc, 8> out;
+    const ObjectData &ob = objects[o];
+    if (ob.collapsed) {
+        out.push_back(ob.fields.front().second);
+        return out;
+    }
+    auto it = std::lower_bound(ob.fields.begin(), ob.fields.end(), from,
+                               [](const std::pair<uint64_t, Loc> &f, uint64_t v) { return f.first < v; });
+    // The field that holds the first byte, when the range starts inside it.
+    if (it != ob.fields.begin() && (it == ob.fields.end() || it->first > from)) --it;
+    for (; it != ob.fields.end() && it->first < to; ++it) out.push_back(it->second);
+    return out;
+}
+
+llvm::SmallVector<uint64_t, 4> Solver::startsOf(Loc l) {
+    // The offsets at which the bytes a location stands for begin: one per
+    // element of an array whose elements are one. An object of no known
+    // extent repeats its offsets, so the location's own one stands for all;
+    // a large object is not scanned (empty: unknown).
+    const Object o = objectOf(l);
+    const uint64_t size = objects[o].size;
+    if (!size || isCollapsed(o)) return {offsetOf(l)};
+    if (size > kScanBytes) return {};
+    auto [it, fresh] = starts.try_emplace(l);
+    if (!fresh) return it->second;
+    llvm::SmallVector<uint64_t, 4> out;
+    for (uint64_t r = 0; r < size; ++r)
+        if (location(o, int64_t(r)) == l && (r == 0 || location(o, int64_t(r) - 1) != l)) out.push_back(r);
+    return starts[l] = out;
+}
+
+llvm::SmallVector<Loc, 8> Solver::bytesFrom(Loc l, uint64_t length) {
+    // Each byte by its offset, after the layout's normalisation, so that a
+    // location standing for several offsets (an array's elements) is found
+    // at each, from each of the offsets the location itself stands for (a
+    // pointer to an element of unknown index); a long run, or one to the
+    // end of an object of no known extent, is every location of the object.
+    const Object o = objectOf(l);
+    const uint64_t size = objects[o].size;
+    llvm::SmallVector<uint64_t, 4> from = startsOf(l);
+    if (from.empty() || isCollapsed(o)) return fieldsIn(o, 0, UINT64_MAX);
+    llvm::SmallVector<Loc, 8> out;
+    uint64_t steps = 0;
+    for (uint64_t off : from) {
+        const uint64_t n = length ? length : (size > off ? size - off : 0);
+        if (!n || n > 4096 || (steps += n) > kScanBytes) return fieldsIn(o, 0, UINT64_MAX);
+        for (uint64_t k = 0; k < n; ++k) {
+            const Loc x = location(o, int64_t(off + k));
+            if (x == kNone) break;
+            if (!llvm::is_contained(out, x)) out.push_back(x);
+        }
+    }
+    return out;
+}
+
+void Solver::copyPair(Loc dst, Loc src, uint64_t length) {
+    const Object od = objectOf(dst), os = objectOf(src);
+    if (src == anything) {
+        // Bytes from anywhere: the destination's fields may hold anything.
+        for (Loc t : bytesFrom(dst, length)) add(contents(t), anything);
+        return;
+    }
+    if (dst == anything) {
+        storedAnywhere = true;
+        for (Loc x : bytesFrom(src, length)) edge(contents(x), contents(anything));
+        for (Node l : loads) edge(contents(anything), l);
+        return;
+    }
+    if (isCollapsed(os) || (objects[os].fields.size() == 1 && !objects[os].size)) {
+        // One location: any of its bytes may land in any location copied
+        // into.
+        const Loc x = firstLocation(os);
+        for (Loc t : bytesFrom(dst, length)) edge(contents(x), contents(t));
+        return;
+    }
+    // Each byte copied, s + k of the source to d + k of the destination,
+    // goes from the location that holds it to the one that receives it.
+    // Both are found by their offsets, after the layouts' normalisation, so
+    // that a location standing for several offsets (an array's elements, a
+    // heap object's) gives and receives at each one, whatever the two
+    // layouts are; and the copy starts at each offset either end stands for
+    // (a pointer to an element of unknown index), so that it may run on
+    // from any element to the end of the object. A run of more than 4096
+    // bytes, one to the end of a source of no known extent, or one too long
+    // to follow takes every location of the source to every one of the
+    // destination.
+    const uint64_t size = objects[os].size;
+    llvm::SmallVector<uint64_t, 4> from = startsOf(src), to = startsOf(dst);
+    auto everything = [&]() {
+        for (Loc x : fieldsIn(os, 0, UINT64_MAX))
+            for (Loc t : fieldsIn(od, 0, UINT64_MAX)) edge(contents(x), contents(t));
+    };
+    if (from.empty() || to.empty()) return everything();
+    uint64_t steps = 0;
+    for (uint64_t s0 : from) {
+        const uint64_t n = length ? length : (size > s0 ? size - s0 : 0);
+        if (!n || n > 4096 || (steps += n * to.size()) > kScanBytes) return everything();
+    }
+    for (uint64_t s0 : from)
+        for (uint64_t d0 : to) {
+            const uint64_t n = length ? length : size - s0;
+            Loc lastFrom = kNone, lastTo = kNone;
+            for (uint64_t k = 0; k < n; ++k) {
+                const Loc x = location(os, int64_t(s0 + k));
+                if (x == kNone) break;  // past the source's end
+                Loc t = location(od, int64_t(d0 + k));
+                if (t == kNone) {
+                    stepOut(od);
+                    t = firstLocation(od);
+                }
+                if (x == lastFrom && t == lastTo) continue;
+                lastFrom = x;
+                lastTo = t;
+                edge(contents(x), contents(t));
+            }
+        }
+}
+
+void Solver::apply(const Constraint &c, Loc l) {
+    switch (c.kind) {
+    case Kind::Load:
+        if (l == anything) return add(c.other, anything);
+        return edge(contents(l), c.other);
+    case Kind::Store:
+        if (l == anything) {
+            storedAnywhere = true;
+            edge(c.other, contents(anything));
+            for (Node d : loads) edge(contents(anything), d);
+            return;
+        }
+        return edge(c.other, contents(l));
+    case Kind::Field: {
+        if (l == anything) return add(c.other, anything);
+        const Object o = objectOf(l);
+        if (isCollapsed(o)) return add(c.other, firstLocation(o));
+        Loc t = location(o, int64_t(offsetOf(l)) + c.offset);
+        if (t == kNone) {
+            stepOut(o);
+            t = firstLocation(o);
+        }
+        return add(c.other, t);
+    }
+    case Kind::FieldAnywhere:
+        if (l == anything) return add(c.other, anything);
+        collapse(objectOf(l));
+        return add(c.other, firstLocation(objectOf(l)));
+    case Kind::LoadRange:
+        if (l == anything) return add(c.other, anything);
+        for (Loc x : bytesFrom(l, c.length)) edge(contents(x), c.other);
+        return;
+    case Kind::StoreRange:
+        if (l == anything) {
+            storedAnywhere = true;
+            edge(c.other, contents(anything));
+            for (Node d : loads) edge(contents(anything), d);
+            return;
+        }
+        for (Loc x : bytesFrom(l, c.length)) edge(c.other, contents(x));
+        return;
+    case Kind::CopyDst:
+    case Kind::CopySrc: {
+        // The other end's current set, copied: applying a pair may add to it.
+        llvm::SmallVector<Loc, 16> others;
+        for (Loc o : pts[find(c.other)]) others.push_back(o);
+        for (Loc o : others) {
+            const Loc dst = c.kind == Kind::CopyDst ? l : o, src = c.kind == Kind::CopyDst ? o : l;
+            if (!copiedPairs.insert({c.callback, (uint64_t(dst) << 32) | src}).second) continue;
+            copyPair(dst, src, c.length);
+        }
+        return;
+    }
+    case Kind::Callback:
+        return callbacks[c.callback](l);
+    }
+}
+
+void Solver::merge(Node keep, Node gone) {
+    keep = find(keep);
+    gone = find(gone);
+    if (keep == gone) return;
+    rep[gone] = keep;
+    ++counts.merged;
+    pts[keep] |= pts[gone];
+    if (pts[keep].test(anything)) {
+        pts[keep].clear();
+        pts[keep].set(anything);
+    }
+    // What either has not yet passed on, the merged node passes on.
+    done[keep] &= done[gone];
+    done[keep] &= pts[keep];
+    for (Node s : succ[gone])
+        if (succSet[keep].insert(s).second) succ[keep].push_back(s);
+    cons[keep].append(cons[gone].begin(), cons[gone].end());
+    pts[gone].clear();
+    done[gone].clear();
+    succ[gone].clear();
+    succSet[gone].clear();
+    cons[gone].clear();
+    push(keep);
+}
+
+// Lazy cycle detection: the edge n -> s left both with the same set, which
+// a cycle of copy edges through them would; a depth-first search from s
+// for n finds one, and its nodes are merged into n. Each edge is searched
+// from once.
+void Solver::detectCycle(Node n, Node s) {
+    if (!cycleChecked.insert({n, s}).second) return;
+    ++counts.cycleSearches;
+    llvm::DenseMap<Node, Node> parent;
+    llvm::SmallVector<Node, 64> stack{s};
+    parent[s] = s;
+    unsigned steps = 0;
+    while (!stack.empty() && steps < options.cycleSearchSteps) {
+        const Node x = stack.pop_back_val();
+        ++steps;
+        for (Node y0 : llvm::SmallVector<Node, 4>(succ[x].begin(), succ[x].end())) {
+            const Node y = find(y0);
+            if (y == n) {
+                llvm::SmallVector<Node, 16> cycle;
+                for (Node z = x;; z = parent[z]) {
+                    cycle.push_back(z);
+                    if (z == s) break;
+                }
+                for (Node z : cycle) merge(n, z);
+                return;
+            }
+            if (parent.try_emplace(y, x).second) stack.push_back(y);
+        }
+    }
+}
+
+void Solver::solve() {
+    while (!work.empty()) {
+        const Node n0 = work.back();
+        work.pop_back();
+        queued[n0] = false;
+        const Node n = find(n0);
+        if (n != n0) {
+            push(n);
+            continue;
+        }
+        if (options.maxSetSize && !pts[n].test(anything) && pts[n].count() > options.maxSetSize) widen(n, true);
+        LocSet delta = pts[n];
+        delta.intersectWithComplement(done[n]);
+        if (delta.empty()) continue;
+        done[n] |= delta;
+        for (unsigned id : llvm::SmallVector<unsigned, 4>(cons[n].begin(), cons[n].end())) {
+            const Constraint c = constraints[id];
+            for (Loc l : delta) apply(c, l);
+        }
+        for (Node s0 : llvm::SmallVector<Node, 4>(succ[n].begin(), succ[n].end())) {
+            if (find(n) != n) break;  // merged into another meanwhile, which goes on
+            const Node s = find(s0);
+            if (s == n) continue;
+            if (delta.test(anything)) {
+                widen(s);
+                continue;
+            }
+            if (pts[s].test(anything)) continue;
+            // Only an edge that brought s nothing new may close a cycle with
+            // n's set: the full comparison is made for those alone.
+            if (pts[s] |= delta) push(s);
+            else if (pts[s] == pts[n]) detectCycle(n, s);
+        }
+    }
+}
+
+LocSet Solver::holds(Loc l) {
+    LocSet out = pts[find(contents(l))];
+    if (storedAnywhere) out |= pts[find(contents(anything))];
+    return out;
+}
+
+Stats Solver::stats() const {
+    Stats s = counts;
+    s.locations = locations.size();
+    for (Node n = 0; n < rep.size(); ++n)
+        if (rep[n] == n && pts[n].test(anything)) ++s.anywhere;
+    return s;
+}
