@@ -478,23 +478,34 @@ reports ratios within a round
 ([`2026-10-28-pool-libs`](benchmarks/results/2026-10-28-pool-libs/NOTE.md)).
 
 The programs' own queues lifted without a source edit (docs/lifting.md)
-got their ports' verdicts on 30 October: spdlog's queue was chosen when
-its pool builds it, CTPL's is spmc with one submitter, each of ferret's
-five is chosen from the counts main passes to PARSEC's thread pool, and
-dedup's, whose batched pops several refine threads share, was spmc and
-mpsc where its port built as one unit is. Since 31 October, after a
-review of the lifting's faithfulness, the real spdlog's queue is
-general-purpose (its overflow policy is read through `std::make_shared`'s
-control block, which the analysis does not follow) and dedup's is
-refused for its assertions; the legs below are of the builds before.
-Since 23 November CTPL's queue class is refused as well, a false refusal
-of the escape analysis, which is field-insensitive (docs/lifting.md, "Known
-limitations"). Its pool's own wait lifts instead: a condition variable and
+got their ports' verdicts on 30 October, in builds of eb2e7e8 (ferret and
+dedup of 9bee652): spdlog's queue was chosen when its pool builds it,
+CTPL's was spmc with one submitter, each of ferret's five was chosen from
+the counts main passes to PARSEC's thread pool, and dedup's, whose
+batched pops several refine threads share, was spmc and mpsc where its
+port built as one unit is. Since 31 October, after a review of the
+lifting's faithfulness, dedup's is refused for its assertions, and until
+23 November the real spdlog's queue lifted as the general-purpose one
+(its overflow policy is read through `std::make_shared`'s control block,
+which the analysis does not follow); the legs below are of the builds
+before. **Since 23 November (f6c1200, the closed world decided by an
+escape analysis) only ferret's queue lifts among the real
+applications.** spdlog's, CTPL's and g3log's queue classes are false
+refusals of that analysis, which puts the address of spdlog's queue in
+one class with some 42,000 to 48,000 of the program's values
+(docs/lifting.md, "Known limitations"; untimed,
+[`2026-11-28-lift-coverage`](benchmarks/results/2026-11-28-lift-coverage/NOTE.md)).
+Lifting them again needs a directional, field-sensitive analysis, which
+is planned; keeping an object's members apart alone did not separate
+spdlog's queue in an experiment. CTPL's pool's own wait still lifts on
+main (untimed, 28 November): a condition variable and
 mutex that serve only a wait for "a task, or stop" become the runtime's
 eventcount, which the waiting thread takes without the mutex and a push
 wakes only when a worker sleeps, with a policy chosen per wait from the
 threads at its two ends (docs/lifting.md, "Lifting a wait"). Timed on
-focs (24 Nov 2026), the lifted wait is 1.28–1.51× CTPL as released with
+focs (24 Nov 2026, built at 7c74233, in which the escape analysis
+already refused CTPL's queue class and only the wait lifted), the lifted
+wait is 1.28–1.51× CTPL as released with
 one submitter and 2 to 16 workers, 1.02–1.66× with four submitters, and
 cuts a single task's round trip from 9 µs to 5 µs
 ([`2026-11-24-d5-wait`](benchmarks/results/2026-11-24-d5-wait/NOTE.md)).
@@ -506,16 +517,19 @@ there and 1.7–3.1× the 16 ms build from eight workers on
 ([`2026-11-24-d5-wait-releg`](benchmarks/results/2026-11-24-d5-wait-releg/NOTE.md)).
 Parking at once wins by 1.06–1.37× where the queue never empties and
 loses a single task's round trip by 1.5–2.6×, so the pause stays.
-Against the same lifted source
-on the general-purpose queue, the compiler's choice adds 1.08–1.20× to
-CTPL with tasks of up to 1 µs and nothing at 10 µs, and nothing
-measurable to spdlog, whose lifted queue is the bounded ring with the
-original's exact capacity, where one consumer saves only an uncontended
+On the 30 October builds above
+(eb2e7e8; ferret and dedup 9bee652), the lifted spdlog ran at 1.4–2.6×
+spdlog as released, and against the same lifted source on the
+general-purpose queue the compiler's choice added 1.08–1.20× to CTPL
+with tasks of up to 1 µs and nothing at 10 µs, and nothing measurable to
+spdlog, whose lifted queue was the bounded ring with the original's
+exact capacity, where one consumer saves only an uncontended
 compare-and-swap, or to ferret and dedup, which are coarse-grained
 (0.97–1.03×; untimed, five rounds,
 [`2026-10-30-lift-attribution`](benchmarks/results/2026-10-30-lift-attribution/NOTE.md)).
-g3log's lifts, but its queue class serves one object per sink and is
-many to many, and ClangIR's build of it fails at run time.
+None of these builds can be made on main except ferret's. g3log's queue
+lifted on 30 October too, but its queue class serves one object per sink
+and is many to many, and ClangIR's build of it fails at run time.
 
 ### Delegating a hot mutex
 
@@ -604,7 +618,7 @@ a thread pool with one worker is 0.97–0.98×, which is not explained
 | --- | --- |
 | `wtc` dialect: `mutex` and `queue<T>` types, eleven operations (lock and unlock, push and pop, three batch operations each for the mutex and for pushes, and a critical section run on its mutex's delegation server), topology and implementation attributes; a pop may wait for an element (`pop_wait`, `pop_wait_for`, until the queue is closed), which blocks on every implementation | each operation is verified against the call it lowers to, carries the contract of `decisions/0003`, and answers what it guarantees about progress under its implementation (`decisions/0004`); no memory-ordering attribute yet |
 | Lifting CIR calls into the dialect | reads operands through the calling convention, including calls with a hidden return slot; driven from C++ source by the tests |
-| Lifting the program's own locked queues | a class that wraps a `std::queue`, `std::deque` or `std::list` under a `std::mutex`, with condition variables, is recognised from its member functions and replaced by `wtc::lifted<C>` over `wtc::queue`, so that the analyses and the specialisation apply to code never ported to the shim; the legality proof is conservative and names the reason for every refusal ([`docs/lifting.md`](docs/lifting.md)). A class whose container is a bounded ring of its own, read from the ring's member functions, becomes a queue with the ring's exact capacity and its answers to a full queue (wait, decline, overrun the oldest), and an overrun that cannot run, by the values the overflow policy can take, is left out of the topology. Of six real queue classes modelled in the tests, g3log's and spdlog's lift (CTPL's matched too, and is refused since 23 Nov 2026, a false refusal of the escape analysis' field insensitivity) (spdlog's also as the real program, from its own headers); BS::thread_pool, Bitcoin's CCheckQueue and cpp-httplib's ThreadPool are refused, each for state its mutex guards besides the queue, a count or a time-out. A C struct that keeps a ring of pointers under a pthread mutex is read by evaluating its functions symbolically, the program's own ring helpers included, and becomes the runtime of `shim/c_queue.h`: the ring's exact capacity, the counted close (finished once as many producers as its initialisation names have terminated) and batches moved at one step, a batch's size and its place in the queue decided by one compare-and-swap, so that several consumers' batches are disjoint adjacent runs, as under the mutex. PARSEC's ferret lifts from its unedited sources (`wtc-cc` with several source files, each compiled apart and linked as CIR modules); dedup's queue is refused for its assertions, checks the substitute does not make. The lifted real programs get their hand ports' verdicts (30 Oct 2026): each of ferret's five queues is chosen when built, from the stage's thread count, read through PARSEC's own thread pool, through ferret's recursive loader and one call from the loop (`docs/lifting.md`, "Reading the threads of real programs"), and spdlog's model's from the pool's; CTPL's, with one submitter, is proved spmc; the real spdlog's queue is general-purpose since 31 Oct, its overflow policy read through `std::make_shared`'s control block, which the analysis does not follow; g3log's is many to many, since one queue class serves one `Active` object per sink. Off by default: `wtc-cc --lift` asks for it. Soundy under the assumptions in [`docs/lifting.md`](docs/lifting.md) ("Assumptions"): an escape analysis that follows the object's address through casts, integers, memory, calls and pointers to functions, on every build, with deny-by-default models of library functions, decides that code the compiler does not see cannot reach the queue and that the program does not read it as another type; it replaced a type-based rule in which reviews kept finding holes |
+| Lifting the program's own locked queues | a class that wraps a `std::queue`, `std::deque` or `std::list` under a `std::mutex`, with condition variables, is recognised from its member functions and replaced by `wtc::lifted<C>` over `wtc::queue`, so that the analyses and the specialisation apply to code never ported to the shim; the legality proof is conservative and names the reason for every refusal ([`docs/lifting.md`](docs/lifting.md)). A class whose container is a bounded ring of its own, read from the ring's member functions, becomes a queue with the ring's exact capacity and its answers to a full queue (wait, decline, overrun the oldest), and an overrun that cannot run, by the values the overflow policy can take, is left out of the topology. Of six real queue classes modelled in the tests, g3log's and spdlog's lift (CTPL's matched too, and is refused since 23 Nov 2026, a false refusal of the escape analysis); the real programs of all three, read from their own sources, are refused since 23 Nov 2026 the same way, so that among the real applications only ferret lifts on main, and lifting them again needs a directional, field-sensitive analysis, which is planned ([`2026-11-28-lift-coverage`](benchmarks/results/2026-11-28-lift-coverage/NOTE.md)); BS::thread_pool, Bitcoin's CCheckQueue and cpp-httplib's ThreadPool are refused, each for state its mutex guards besides the queue, a count or a time-out. A C struct that keeps a ring of pointers under a pthread mutex is read by evaluating its functions symbolically, the program's own ring helpers included, and becomes the runtime of `shim/c_queue.h`: the ring's exact capacity, the counted close (finished once as many producers as its initialisation names have terminated) and batches moved at one step, a batch's size and its place in the queue decided by one compare-and-swap, so that several consumers' batches are disjoint adjacent runs, as under the mutex. PARSEC's ferret lifts from its unedited sources (`wtc-cc` with several source files, each compiled apart and linked as CIR modules); dedup's queue is refused for its assertions, checks the substitute does not make. The lifted real programs got their hand ports' verdicts on 30 Oct 2026, and ferret's still does: each of ferret's five queues is chosen when built, from the stage's thread count, read through PARSEC's own thread pool, through ferret's recursive loader and one call from the loop (`docs/lifting.md`, "Reading the threads of real programs"), and spdlog's model's from the pool's; on 30 Oct the real CTPL's, with one submitter, was proved spmc, and from 31 Oct to 23 Nov the real spdlog's queue lifted as the general-purpose one, its overflow policy read through `std::make_shared`'s control block, which the analysis does not follow; g3log's was many to many, since one queue class serves one `Active` object per sink. Off by default: `wtc-cc --lift` asks for it. Soundy under the assumptions in [`docs/lifting.md`](docs/lifting.md) ("Assumptions"): an escape analysis that follows the object's address through casts, integers, memory, calls and pointers to functions, on every build, with deny-by-default models of library functions, decides that code the compiler does not see cannot reach the queue and that the program does not read it as another type; it replaced a type-based rule in which reviews kept finding holes |
 | Lifting a program's own wait | a class whose `std::mutex` and `std::condition_variable` serve one wait with a predicate that pops a queue atomic on its own and reads atomic flags (CTPL's pool) has the wait replaced by the runtime's eventcount: the waiter leaves the mutex, a notification is a futex wake only for a sleeper, and the spin-or-park policy follows the threads at the wait's two ends and the affinity mask; every condition the proof relies on refuses with a remark ([`docs/lifting.md`](docs/lifting.md), "Lifting a wait"); timed on CTPL, 1.28–1.51× the original with one submitter, 1.02–1.66× with four, and, where the threads outnumber the processors, 1.18–1.72× once that case parks after the pause instead of yielding for a 16 ms budget that did not hold ([`2026-11-24-d5-wait`](benchmarks/results/2026-11-24-d5-wait/NOTE.md), [`2026-11-24-d5-wait-releg`](benchmarks/results/2026-11-24-d5-wait-releg/NOTE.md)) |
 | Queue ownership analysis | thread instances by call string; a spawn in a loop is many threads, and a counted loop's are recorded as one per iteration, `main` is a thread, parameters resolve by index; a queue pointer loaded from a field, or from a slot or global written more than once, is resolved from every write of it, and an operation that may act on one of several queues counts on each; a queue may be a global, a local, a member of a struct or a heap object, whose verdict is kept on the one constructor call that builds it, or a member of an object the walk cannot place, identified by its record type and offset as that member of every object the one constructor call builds; a thread started with `std::thread` runs the function the constructor was handed, a lambda, a function or a member function, found through the state object the constructor builds, and a thread started below a counted loop through calls that each start exactly one (a vector's `emplace_back`) is one per iteration; an array of queues is one queue, every element together; a record built field by field and copied whole (a compound literal) keeps its fields' values; threads started on the two arms of one branch, never both alive, count as one, unless the function or one of its callers can return twice (`setjmp` and its kind) or jumps with `goto`; whatever it cannot resolve is `unknown`. A topology the program declares is checked: certainly broken fails the build, naming the threads. Declarations are read from the shim's tag, from a DPDK ring's flags and its `sp`/`sc` calls, from a DPDK mempool's flags or ops (an mbuf's free counted on its pool when its allocation is in sight, and on every pool that may hold mbufs when not), and from the type of four libraries' single-producer single-consumer queues |
 | Borrow analysis | proves, for each pop of an spsc queue, that the program keeps neither the returned `shared_ptr` nor a pointer into the element past its next pop |

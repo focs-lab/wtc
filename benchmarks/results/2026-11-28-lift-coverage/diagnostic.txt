@@ -1,0 +1,233 @@
+# Printed by diagnostic.patch on 760c912 (archive/lift-system-globals-v1); see NOTE.md.
+== class-bench.out
+escape-class: self-loop 1
+escape-class: depth 0 class 1831 values 48429 types 514 fns 4606
+escape-type 0 20377 nonptr
+escape-type 0 10495 ptr
+escape-type 0 736 std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>
+escape-type 0 703 spdlog::details::flag_formatter
+escape-type 0 502 fmt::v10::appender
+escape-type 0 422 std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 311 spdlog::details::log_msg_buffer
+escape-type 0 270 fmt::v10::detail::buffer<char>
+escape-type 0 266 std::__uniq_ptr_impl<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 263 std::_Tuple_impl<0UL, spdlog::details::flag_formatter *, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 263 std::tuple<spdlog::details::flag_formatter *, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 260 std::__uniq_ptr_data<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>, true, true>
+escape-type 0 257 std::_Tuple_impl<1UL, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 253 std::_Head_base<1UL, std::default_delete<spdlog::details::flag_formatter>, true>
+escape-type 0 232 fmt::v10::basic_string_view<char>
+escape-type 0 202 std::thread
+escape-type 0 201 fmt::v10::format_specs<char>
+escape-type 0 197 std::shared_ptr<spdlog::sinks::sink>
+escape-type 0 181 std::allocator<char>
+escape-type 0 166 fmt::v10::basic_memory_buffer<char, 250UL, std::allocator<char>>
+escape-type 0 152 std::_Rb_tree_node<std::pair<const std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>>>
+escape-type 0 151 std::_Rb_tree_node_base
+escape-type 0 151 fmt::v10::detail::fill_t<char>
+escape-type 0 140 std::__detail::_Hash_node_base
+escape-type 0 136 spdlog::details::log_msg
+== class-sigdemo_spd.out
+escape-class: self-loop 1
+escape-class: depth 0 class 1919 values 41798 types 465 fns 4011
+escape-type 0 18466 nonptr
+escape-type 0 8640 ptr
+escape-type 0 703 spdlog::details::flag_formatter
+escape-type 0 502 fmt::v10::appender
+escape-type 0 422 std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 349 std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>
+escape-type 0 285 spdlog::details::log_msg_buffer
+escape-type 0 266 std::__uniq_ptr_impl<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 265 fmt::v10::detail::buffer<char>
+escape-type 0 263 std::tuple<spdlog::details::flag_formatter *, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 263 std::_Tuple_impl<0UL, spdlog::details::flag_formatter *, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 260 std::__uniq_ptr_data<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>, true, true>
+escape-type 0 257 std::_Tuple_impl<1UL, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 253 std::_Head_base<1UL, std::default_delete<spdlog::details::flag_formatter>, true>
+escape-type 0 224 fmt::v10::basic_string_view<char>
+escape-type 0 202 std::thread
+escape-type 0 201 fmt::v10::format_specs<char>
+escape-type 0 190 std::shared_ptr<spdlog::sinks::sink>
+escape-type 0 163 fmt::v10::basic_memory_buffer<char, 250UL, std::allocator<char>>
+escape-type 0 151 fmt::v10::detail::fill_t<char>
+escape-type 0 135 spdlog::details::log_msg
+escape-type 0 126 std::vector<std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>, std::allocator<std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>>>
+escape-type 0 123 std::__detail::_Hash_node_base
+escape-type 0 121 spdlog::details::padding_info
+escape-type 0 118 std::allocator<char>
+== fs-fs-bench.out
+escape-class: self-loop 1
+escape-class: depth 0 class 1851 values 39580 types 356 fns 4168
+escape-type 0 16837 nonptr
+escape-type 0 8366 ptr
+escape-type 0 736 std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>
+escape-type 0 685 spdlog::details::flag_formatter
+escape-type 0 495 fmt::v10::appender
+escape-type 0 408 std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 307 spdlog::details::log_msg_buffer
+escape-type 0 270 fmt::v10::detail::buffer<char>
+escape-type 0 263 std::__uniq_ptr_impl<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 261 std::tuple<spdlog::details::flag_formatter *, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 260 std::_Tuple_impl<0UL, spdlog::details::flag_formatter *, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 259 std::__uniq_ptr_data<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>, true, true>
+escape-type 0 257 std::_Tuple_impl<1UL, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 253 std::_Head_base<1UL, std::default_delete<spdlog::details::flag_formatter>, true>
+escape-type 0 232 fmt::v10::basic_string_view<char>
+escape-type 0 188 std::thread
+escape-type 0 185 std::shared_ptr<spdlog::sinks::sink>
+escape-type 0 177 std::allocator<char>
+escape-type 0 166 fmt::v10::basic_memory_buffer<char, 250UL, std::allocator<char>>
+escape-type 0 151 fmt::v10::detail::fill_t<char>
+escape-type 0 140 std::__detail::_Hash_node_base
+escape-type 0 136 spdlog::details::log_msg
+escape-type 0 132 fmt::v10::format_specs<char>
+escape-type 0 130 spdlog::logger
+escape-type 0 126 std::vector<std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>, std::allocator<std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>>>
+== fs-fs-sigdemo_spd.out
+escape-class: self-loop 1
+escape-class: depth 0 class 1704 values 35548 types 332 fns 3722
+escape-type 0 15619 nonptr
+escape-type 0 7180 ptr
+escape-type 0 685 spdlog::details::flag_formatter
+escape-type 0 495 fmt::v10::appender
+escape-type 0 408 std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 349 std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>
+escape-type 0 281 spdlog::details::log_msg_buffer
+escape-type 0 265 fmt::v10::detail::buffer<char>
+escape-type 0 263 std::__uniq_ptr_impl<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 261 std::tuple<spdlog::details::flag_formatter *, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 260 std::_Tuple_impl<0UL, spdlog::details::flag_formatter *, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 259 std::__uniq_ptr_data<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>, true, true>
+escape-type 0 257 std::_Tuple_impl<1UL, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 253 std::_Head_base<1UL, std::default_delete<spdlog::details::flag_formatter>, true>
+escape-type 0 224 fmt::v10::basic_string_view<char>
+escape-type 0 188 std::thread
+escape-type 0 182 std::shared_ptr<spdlog::sinks::sink>
+escape-type 0 163 fmt::v10::basic_memory_buffer<char, 250UL, std::allocator<char>>
+escape-type 0 151 fmt::v10::detail::fill_t<char>
+escape-type 0 135 spdlog::details::log_msg
+escape-type 0 132 fmt::v10::format_specs<char>
+escape-type 0 126 std::vector<std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>, std::allocator<std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>>>
+escape-type 0 120 std::__detail::_Hash_node_base
+escape-type 0 116 spdlog::details::padding_info
+escape-type 0 115 spdlog::logger
+== fs-fs+str-bench.out
+escape-class: self-loop 1
+escape-class: depth 0 class 2289 values 39480 types 356 fns 4167
+escape-type 0 16752 nonptr
+escape-type 0 8361 ptr
+escape-type 0 726 std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>
+escape-type 0 685 spdlog::details::flag_formatter
+escape-type 0 495 fmt::v10::appender
+escape-type 0 408 std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 307 spdlog::details::log_msg_buffer
+escape-type 0 270 fmt::v10::detail::buffer<char>
+escape-type 0 263 std::__uniq_ptr_impl<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 261 std::tuple<spdlog::details::flag_formatter *, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 260 std::_Tuple_impl<0UL, spdlog::details::flag_formatter *, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 259 std::__uniq_ptr_data<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>, true, true>
+escape-type 0 257 std::_Tuple_impl<1UL, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 253 std::_Head_base<1UL, std::default_delete<spdlog::details::flag_formatter>, true>
+escape-type 0 232 fmt::v10::basic_string_view<char>
+escape-type 0 188 std::thread
+escape-type 0 185 std::shared_ptr<spdlog::sinks::sink>
+escape-type 0 177 std::allocator<char>
+escape-type 0 166 fmt::v10::basic_memory_buffer<char, 250UL, std::allocator<char>>
+escape-type 0 151 fmt::v10::detail::fill_t<char>
+escape-type 0 140 std::__detail::_Hash_node_base
+escape-type 0 136 spdlog::details::log_msg
+escape-type 0 132 fmt::v10::format_specs<char>
+escape-type 0 130 spdlog::logger
+escape-type 0 126 std::vector<std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>, std::allocator<std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>>>
+== fs-fs+str-sigdemo_spd.out
+escape-class: self-loop 1
+escape-class: depth 0 class 5741 values 35459 types 332 fns 3721
+escape-type 0 15538 nonptr
+escape-type 0 7175 ptr
+escape-type 0 685 spdlog::details::flag_formatter
+escape-type 0 495 fmt::v10::appender
+escape-type 0 408 std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 346 std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>
+escape-type 0 281 spdlog::details::log_msg_buffer
+escape-type 0 265 fmt::v10::detail::buffer<char>
+escape-type 0 263 std::__uniq_ptr_impl<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 261 std::tuple<spdlog::details::flag_formatter *, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 260 std::_Tuple_impl<0UL, spdlog::details::flag_formatter *, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 259 std::__uniq_ptr_data<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>, true, true>
+escape-type 0 257 std::_Tuple_impl<1UL, std::default_delete<spdlog::details::flag_formatter>>
+escape-type 0 253 std::_Head_base<1UL, std::default_delete<spdlog::details::flag_formatter>, true>
+escape-type 0 224 fmt::v10::basic_string_view<char>
+escape-type 0 188 std::thread
+escape-type 0 182 std::shared_ptr<spdlog::sinks::sink>
+escape-type 0 163 fmt::v10::basic_memory_buffer<char, 250UL, std::allocator<char>>
+escape-type 0 151 fmt::v10::detail::fill_t<char>
+escape-type 0 135 spdlog::details::log_msg
+escape-type 0 132 fmt::v10::format_specs<char>
+escape-type 0 126 std::vector<std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>, std::allocator<std::unique_ptr<spdlog::details::flag_formatter, std::default_delete<spdlog::details::flag_formatter>>>>
+escape-type 0 120 std::__detail::_Hash_node_base
+escape-type 0 116 spdlog::details::padding_info
+escape-type 0 115 spdlog::logger
+== lift-fix-bench.log: 1694 roots that alone reach the object, 763 distinct; the first 15:
+escape-root: wtc_bench::perf_session::perf_session hands a value that may point to it to syscall, which has no body here
+escape-root: wtc_bench::perf_session::perf_session takes a value that may point to it from syscall, which has no body here
+escape-root: main prints a value that may point to it with fprintf
+escape-root: wtc_bench::choose_cpus prints a value that may point to it with fprintf
+escape-root: wtc_bench::result_line::write writes memory that may hold it with fputs
+escape-root: std::_Rb_tree<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>, std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>>, std::_Select1st<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>>>, std::less<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>>, std::allocator<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>>>>::_M_insert_node hands a value that may point to it to std::_Rb_tree_insert_and_rebalance(bool, std::_Rb_tree_node_base*, std::_Rb_tree_node_base*, std::_Rb_tree_node_base&), which has no body here
+escape-root: wtc_bench::pick_distinct_cores prints a value that may point to it with fprintf
+escape-root: wtc_bench::allowed_cpus hands a value that may point to it to sched_getaffinity, which has no body here
+escape-root: std::getline hands a value that may point to it to std::basic_istream<char, std::char_traits<char>>& std::getline<char, std::char_traits<char>, std::allocator<char>>(std::basic_istream<char, std::char_traits<char>>&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>&, char), which has no body here
+escape-root: std::basic_ifstream<char, std::char_traits<char>>::open hands a value that may point to it to std::basic_filebuf<char, std::char_traits<char>>::open(char const*, std::_Ios_Openmode), which has no body here
+escape-root: wtc_bench::core_id_of hands a value that may point to it to std::istream::operator>>(int&), which has no body here
+escape-root: std::_Rb_tree<int, int, std::_Identity<int>, std::less<int>, std::allocator<int>>::_M_insert_ hands a value that may point to it to std::_Rb_tree_insert_and_rebalance(bool, std::_Rb_tree_node_base*, std::_Rb_tree_node_base*, std::_Rb_tree_node_base&), which has no body here
+escape-root: spdlog::throw_spdlog_ex throws a value that may point to it, and the handler may be another file's
+escape-root: std::__future_base::_Result<void>::_Result hands a value that may point to it to std::__future_base::_Result_base::_Result_base(), which has no body here
+escape-root: std::__future_base::_Result<void>::_Result hands a value that may point to it to std::__future_base::_Result_base::~_Result_base(), which has no body here
+== lift-fix-sigdemo.log: 1408 roots that alone reach the object, 669 distinct; the first 15:
+escape-root: main hands a value that may point to it to pthread_kill, which has no body here
+escape-root: main prints a value that may point to it with printf
+escape-root: main hands a value that may point to it to system, which has no body here
+escape-root: spdlog::throw_spdlog_ex throws a value that may point to it, and the handler may be another file's
+escape-root: std::__future_base::_Result<void>::_Result hands a value that may point to it to std::__future_base::_Result_base::_Result_base(), which has no body here
+escape-root: std::__future_base::_Result<void>::_Result hands a value that may point to it to std::__future_base::_Result_base::~_Result_base(), which has no body here
+escape-root: std::__future_base::_Result<void>::~_Result hands a value that may point to it to std::__future_base::_Result_base::~_Result_base(), which has no body here
+escape-root: std::make_exception_ptr hands a value that may point to it to std::__exception_ptr::exception_ptr::exception_ptr(void*), which has no body here
+escape-root: std::make_exception_ptr hands a value that may point to it to std::current_exception(), which has no body here
+escape-root: std::__exception_ptr::exception_ptr::~exception_ptr hands a value that may point to it to std::__exception_ptr::exception_ptr::_M_release(), which has no body here
+escape-root: std::__atomic_futex_unsigned<2147483648u>::_M_store_notify_all hands a value that may point to it to std::__atomic_futex_unsigned_base::_M_futex_notify_all(unsigned int*), which has no body here
+escape-root: std::future_error::future_error hands a value that may point to it to std::logic_error::logic_error(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const&), which has no body here
+escape-root: spdlog::logger::err_handler_ hands a value that may point to it to strftime, which has no body here
+escape-root: spdlog::logger::err_handler_ prints a value that may point to it with fprintf
+escape-root: spdlog::details::os::localtime hands a value that may point to it to localtime_r, which has no body here
+== fs-fs-bench.out: 1280 roots that alone reach the object, 633 distinct; the first 15:
+escape-root: main prints a value that may point to it with fprintf
+escape-root: wtc_bench::choose_cpus prints a value that may point to it with fprintf
+escape-root: wtc_bench::result_line::write writes memory that may hold it with fputs
+escape-root: wtc_bench::pick_distinct_cores prints a value that may point to it with fprintf
+escape-root: std::getline hands a value that may point to it to std::basic_istream<char, std::char_traits<char>>& std::getline<char, std::char_traits<char>, std::allocator<char>>(std::basic_istream<char, std::char_traits<char>>&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>&, char), which has no body here
+escape-root: std::basic_ifstream<char, std::char_traits<char>>::open hands a value that may point to it to std::basic_filebuf<char, std::char_traits<char>>::open(char const*, std::_Ios_Openmode), which has no body here
+escape-root: std::future_error::future_error hands a value that may point to it to std::logic_error::logic_error(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const&), which has no body here
+escape-root: spdlog::logger::err_handler_ prints a value that may point to it with fprintf
+escape-root: fmt::v10::format_facet<std::locale>::format_facet hands a value that may point to it to std::locale::facet::~facet(), which has no body here
+escape-root: fmt::v10::format_facet<std::locale>::~format_facet hands a value that may point to it to std::locale::facet::~facet(), which has no body here
+escape-root: std::__try_use_facet hands a value that may point to it to __dynamic_cast, which has no body here
+escape-root: std::__try_use_facet takes a value that may point to it from __dynamic_cast, which has no body here
+escape-root: spdlog::sinks::ansicolor_sink<spdlog::details::console_mutex>::print_range_ writes memory that may hold it with fwrite
+escape-root: spdlog::sinks::ansicolor_sink<spdlog::details::console_mutex>::print_ccode_ writes memory that may hold it with fwrite
+escape-root: std::_Hashtable<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>, std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const, std::shared_ptr<spdlog::logger>>, std::allocator<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const, std::shared_ptr<spdlog::logger>>>, std::__detail::_Select1st, std::equal_to<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>>, std::hash<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>>, std::__detail::_Mod_range_hashing, std::__detail::_Default_ranged_hash, std::__detail::_Prime_rehash_policy, std::__detail::_Hashtable_traits<true, false, true>>::_M_insert_unique_node hands a value that may point to it to std::__detail::_Prime_rehash_policy::_M_need_rehash(unsigned long, unsigned long, unsigned long) const, which has no body here
+== fs-fs-sigdemo_spd.out: 1123 roots that alone reach the object, 574 distinct; the first 15:
+escape-root: main prints a value that may point to it with printf
+escape-root: std::future_error::future_error hands a value that may point to it to std::logic_error::logic_error(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const&), which has no body here
+escape-root: spdlog::logger::err_handler_ prints a value that may point to it with fprintf
+escape-root: fmt::v10::format_facet<std::locale>::format_facet hands a value that may point to it to std::locale::facet::~facet(), which has no body here
+escape-root: fmt::v10::format_facet<std::locale>::~format_facet hands a value that may point to it to std::locale::facet::~facet(), which has no body here
+escape-root: std::__try_use_facet hands a value that may point to it to __dynamic_cast, which has no body here
+escape-root: std::__try_use_facet takes a value that may point to it from __dynamic_cast, which has no body here
+escape-root: spdlog::sinks::ansicolor_sink<spdlog::details::console_mutex>::print_range_ writes memory that may hold it with fwrite
+escape-root: spdlog::sinks::ansicolor_sink<spdlog::details::console_mutex>::print_ccode_ writes memory that may hold it with fwrite
+escape-root: std::_Hashtable<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>, std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const, std::shared_ptr<spdlog::logger>>, std::allocator<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const, std::shared_ptr<spdlog::logger>>>, std::__detail::_Select1st, std::equal_to<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>>, std::hash<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>>, std::__detail::_Mod_range_hashing, std::__detail::_Default_ranged_hash, std::__detail::_Prime_rehash_policy, std::__detail::_Hashtable_traits<true, false, true>>::_M_insert_unique_node hands a value that may point to it to std::__detail::_Prime_rehash_policy::_M_need_rehash(unsigned long, unsigned long, unsigned long) const, which has no body here
+escape-root: std::_Hash_impl::hash hands a value that may point to it to std::_Hash_bytes(void const*, unsigned long, unsigned long), which has no body here
+escape-root: std::_Hash_impl::hash takes a value that may point to it from std::_Hash_bytes(void const*, unsigned long, unsigned long), which has no body here
+escape-root: spdlog::details::os::_thread_id takes a value that may point to it from syscall, which has no body here
+escape-root: std::_Hashtable<char, std::pair<char const, std::unique_ptr<spdlog::custom_flag_formatter, std::default_delete<spdlog::custom_flag_formatter>>>, std::allocator<std::pair<char const, std::unique_ptr<spdlog::custom_flag_formatter, std::default_delete<spdlog::custom_flag_formatter>>>>, std::__detail::_Select1st, std::equal_to<char>, std::hash<char>, std::__detail::_Mod_range_hashing, std::__detail::_Default_ranged_hash, std::__detail::_Prime_rehash_policy, std::__detail::_Hashtable_traits<false, false, true>>::_M_insert_unique_node hands a value that may point to it to std::__detail::_Prime_rehash_policy::_M_need_rehash(unsigned long, unsigned long, unsigned long) const, which has no body here
+escape-root: std::_Sp_counted_base<(__gnu_cxx::_Lock_policy)2>::_M_release hands a value that may point to it to std::exception::~exception(), which has no body here
