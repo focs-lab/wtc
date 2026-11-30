@@ -14,6 +14,7 @@
 #include "mlir/Pass/Pass.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 
 #include <map>
@@ -32,6 +33,10 @@ public:
         return it == values.end() ? kNone : it->second;
     }
     void print(llvm::raw_ostream &os);
+    // For each class whose name contains one of these, whether the outside
+    // names an object that holds one (`--wtc-points-to=verdict=...`).
+    std::vector<std::string> verdictClasses;
+    void printVerdict(llvm::raw_ostream &os, const std::string &cls);
 
     ModuleOp module;
     DataLayout dl;
@@ -164,6 +169,78 @@ private:
     }
     bool outsideAnything = false;  // the outside may name "anything"
     bool virtualMethods = false;   // a pointer to a virtual member function is made
+
+    // ---- the type filters (C++ only) ----
+    bool cxx = false;
+    // Which argument is a member function's object (its `this`), or none.
+    llvm::DenseMap<Operation *, std::optional<unsigned>> thisArgs;
+    std::optional<unsigned> thisArg(cir::FuncOp g);
+    // The class a filter passes, by name: one class may be several record
+    // types in a module that wtc-link joined. The name is the front end's,
+    // less the suffixes added to it: the layout of a base subobject whose
+    // tail padding a derived class reuses is the record "<class>.base", and
+    // wtc-link renames a unit's own record "<name>.u<N>" (a class of an
+    // anonymous namespace, or one another unit defines otherwise), the
+    // class and its ".base" record each on its own grounds. Both suffixes
+    // are stripped, in any order and as often as they occur; that can only
+    // make more records one class, so the filter passes more.
+    static std::string classKey(cir::RecordType r) {
+        StringRef n = recordName(r);
+        for (bool more = true; more;) {
+            more = n.consume_back(".base");
+            size_t dot = n.rfind(".u");
+            if (dot != StringRef::npos && dot + 2 < n.size() && llvm::all_of(n.drop_front(dot + 2), llvm::isDigit)) {
+                n = n.take_front(dot);
+                more = true;
+            }
+        }
+        return squashSpaces(n);
+    }
+    // Whether a record is the class: the same type, or one of the same name.
+    static bool sameClass(Type t, cir::RecordType c) {
+        auto r = dyn_cast_or_null<cir::RecordType>(t);
+        return r && (r == c || (r.getName() && c.getName() && classKey(r) == classKey(c)));
+    }
+    // Whether an object of class `c` may begin at offset `off` of type `t`:
+    // a subobject there, along those that begin there; enough bytes of an
+    // array of bytes; any member of a union; nothing known (incomplete,
+    // padding).
+    bool fits(Type t, uint64_t off, cir::RecordType c, unsigned depth = 0);
+    // Whether a type may hold an object of `c` anywhere.
+    bool mayContain(Type t, cir::RecordType c, unsigned depth = 0);
+    // Whether location `l` may be where an object of `c` begins: by the
+    // layout of its object, or because a constructor of `c` ran there.
+    bool mayBe(Loc l, cir::RecordType c);
+    // Whether a class is filtered at all: not a union, not empty (an empty
+    // base may share its address with anything), complete.
+    static bool filtered(cir::RecordType c) {
+        return c && !c.isIncomplete() && !c.isUnion() && c.getNumElements() > 0;
+    }
+    // A class by its name, as a number; the record types of each.
+    llvm::DenseMap<Type, unsigned> classIds;
+    llvm::StringMap<unsigned> classByName;
+    unsigned nextClass = 0;
+    unsigned classOf(cir::RecordType c);
+    llvm::DenseSet<std::pair<unsigned, Loc>> constructed;  // where an object of a class may have been made
+    // What a location's layout says, once asked, by class, object and
+    // offset (a collapsed object is asked again).
+    llvm::DenseMap<std::pair<unsigned, Loc>, bool> layoutSays;
+    llvm::DenseMap<unsigned, cir::RecordType> classRecord;
+    // Whether v is the object of member function f, of class `c`: a load
+    // of its `this` slot.
+    bool ownObject(Value v, cir::FuncOp f, cir::RecordType c) {
+        auto ld = v.getDefiningOp<cir::LoadOp>();
+        auto slot = ld ? ld.getAddr().getDefiningOp<cir::AllocaOp>() : cir::AllocaOp();
+        if (!slot || slot.getName() != "this" || !f || !thisArg(f)) return false;
+        auto pt = dyn_cast<cir::PointerType>(f.getBody().front().getArgument(*thisArg(f)).getType());
+        return pt && sameClass(pt.getPointee(), c);
+    }
+    // dst holds what src holds that may be an object of `c`.
+    void filter(Node src, Node dst, cir::RecordType c);
+    void constructs(Node self, cir::RecordType c);
+    // Pass what the filters held back that may now be of their class; whether
+    // any was.
+    bool releaseHeld();
 
     Node madeValues();
     Node runtime();
@@ -476,9 +553,126 @@ void PointsTo::Builder::global(cir::GlobalOp g) {
 
 void PointsTo::Builder::link(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results) {
     Block &entry = g.getBody().front();
-    for (auto [i, a] : llvm::enumerate(args))
-        s.copy(a, i < entry.getNumArguments() ? node(entry.getArgument(i)) : vararg(g));
+    const std::optional<unsigned> self = thisArg(g);
+    for (auto [i, a] : llvm::enumerate(args)) {
+        const Node p = i < entry.getNumArguments() ? node(entry.getArgument(i)) : vararg(g);
+        if (self && i == *self) {
+            // A member function's object: an object of its class, or, for a
+            // constructor, where one is built.
+            auto pt = cast<cir::PointerType>(entry.getArgument(i).getType());
+            auto c = cast<cir::RecordType>(pt.getPointee());
+            if (g.isCxxConstructor()) {
+                constructs(a, c);
+            } else if (filtered(c)) {
+                filter(a, p, c);
+                continue;
+            }
+        }
+        s.copy(a, p);
+    }
     for (Node r : results) s.copy(ret(g), r);
+}
+
+std::optional<unsigned> PointsTo::Builder::thisArg(cir::FuncOp g) {
+    auto [it, fresh] = thisArgs.try_emplace(g);
+    if (!fresh) return it->second;
+    if (!cxx || g.getBody().empty()) return std::nullopt;
+    // The argument the front end stores into its `this` slot, a pointer to
+    // a record of which the function is a member.
+    Block &entry = g.getBody().front();
+    for (Operation &op : entry) {
+        auto st = dyn_cast<cir::StoreOp>(&op);
+        if (!st) continue;
+        auto a = dyn_cast<BlockArgument>(st.getValue());
+        auto slot = st.getAddr().getDefiningOp<cir::AllocaOp>();
+        if (!a || !slot || slot.getName() != "this") continue;
+        auto pt = dyn_cast<cir::PointerType>(a.getType());
+        auto c = pt ? dyn_cast<cir::RecordType>(pt.getPointee()) : cir::RecordType();
+        if (c && c.getName() && isMemberOf(g, c)) thisArgs[g] = a.getArgNumber();
+        break;
+    }
+    return thisArgs[g];
+}
+
+bool PointsTo::Builder::mayContain(Type t, cir::RecordType c, unsigned depth) {
+    if (!t || depth > 24 || sameClass(t, c)) return true;
+    if (auto a = dyn_cast<cir::ArrayType>(t)) {
+        auto i = dyn_cast<cir::IntType>(a.getElementType());
+        return (i && i.getWidth() == 8 && sizeOf(t) >= sizeOf(c)) || mayContain(a.getElementType(), c, depth + 1);
+    }
+    auto r = dyn_cast<cir::RecordType>(t);
+    if (!r) return false;
+    if (r.isIncomplete()) return true;
+    for (Type m : r.getMembers())
+        if (mayContain(m, c, depth + 1)) return true;
+    return false;
+}
+
+bool PointsTo::Builder::fits(Type t, uint64_t off, cir::RecordType c, unsigned depth) {
+    if (!t || depth > 32) return true;
+    if (off == 0 && sameClass(t, c)) return true;
+    if (auto a = dyn_cast<cir::ArrayType>(t)) {
+        const uint64_t es = sizeOf(a.getElementType());
+        if (!es) return true;
+        auto i = dyn_cast<cir::IntType>(a.getElementType());
+        if (i && i.getWidth() == 8) return off + sizeOf(c) <= sizeOf(t);  // storage of bytes
+        return fits(a.getElementType(), off % es, c, depth + 1);
+    }
+    auto r = dyn_cast<cir::RecordType>(t);
+    if (!r) return false;
+    if (r.isIncomplete()) return true;
+    // A union is one location, which stands for every byte of it: any of
+    // its members may hold the class anywhere.
+    if (r.isUnion()) {
+        for (Type m : r.getMembers())
+            if (mayContain(m, c, depth + 1)) return true;
+        return false;
+    }
+    for (unsigned i = 0; i < r.getNumElements(); ++i) {
+        const uint64_t mo = memberOffset(r, i), ms = sizeOf(r.getElementType(i));
+        if (off >= mo && off < mo + ms) return fits(r.getElementType(i), off - mo, c, depth + 1);
+    }
+    return true;  // padding: nothing known
+}
+
+unsigned PointsTo::Builder::classOf(cir::RecordType c) {
+    auto it = classIds.find(c);
+    if (it != classIds.end()) return it->second;
+    unsigned id = nextClass;
+    if (c.getName()) id = classByName.try_emplace(classKey(c), nextClass).first->second;
+    if (id == nextClass) ++nextClass;
+    classRecord.try_emplace(id, c);
+    return classIds[c] = id;
+}
+
+bool PointsTo::Builder::mayBe(Loc l, cir::RecordType c) {
+    if (l == s.anything || l == made || l == abi || l == runtimeStorage) return true;
+    const unsigned id = classOf(c);
+    if (constructed.contains({id, l})) return true;
+    const Object o = s.objectOf(l);
+    if (functionOf.count(o)) return false;
+    auto t = types.find(o);
+    if (t == types.end()) return true;  // storage of no known layout
+    if (s.isCollapsed(o)) return mayContain(t->second, c);
+    auto [it, fresh] = layoutSays.try_emplace({id, l}, false);
+    if (fresh) it->second = fits(t->second, s.offsetOf(l), c);
+    return it->second;
+}
+
+void PointsTo::Builder::filter(Node src, Node dst, cir::RecordType c) { s.filter(src, dst, classOf(c)); }
+
+void PointsTo::Builder::constructs(Node self, cir::RecordType c) {
+    const unsigned id = classOf(c);
+    s.onLocation(self, [this, id](Loc l) {
+        // What filters held back at that location passes now.
+        if (constructed.insert({id, l}).second) s.allow(id, l);
+    });
+}
+
+bool PointsTo::Builder::releaseHeld() {
+    // A location held back passes later if its object has collapsed since
+    // (a construction there passes it at once).
+    return s.recheckHeld();
 }
 
 Node PointsTo::Builder::madeValues() {
@@ -1100,6 +1294,17 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
             s.copy(N(c.getSrc()), exposedNode());
             return s.copy(N(c.getSrc()), result());
         default:
+            // A pointer converted to a pointer to a class from one to another
+            // type may be where an object of the class was made: a placement
+            // new-expression is such a conversion (storage reused,
+            // [basic.life]), and so is storage malloc returns, which the
+            // analysis cannot tell from a static_cast.
+            if (cxx && c.getKind() == cir::CastKind::bitcast)
+                if (auto to = dyn_cast<cir::PointerType>(c.getResult().getType()))
+                    if (auto rec = dyn_cast<cir::RecordType>(to.getPointee()); rec && filtered(rec)) {
+                        auto from = dyn_cast<cir::PointerType>(c.getSrc().getType());
+                        if (!from || !sameClass(from.getPointee(), rec)) constructs(N(c.getSrc()), rec);
+                    }
             return s.copy(N(c.getSrc()), result());
         }
     }
@@ -1126,7 +1331,14 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
         auto pt = dyn_cast<cir::PointerType>(gm.getAddr().getType());
         auto r = pt ? dyn_cast<cir::RecordType>(pt.getPointee()) : cir::RecordType();
         if (!r || r.isIncomplete()) return s.fieldAnywhere(N(gm.getAddr()), result());
-        return s.field(N(gm.getAddr()), result(), int64_t(memberOffset(r, gm.getIndex())));
+        Node base = N(gm.getAddr());
+        // A member of a class is reached only on an object of it. A member
+        // function's own object is filtered already, where it is linked.
+        if (cxx && filtered(r) && !ownObject(gm.getAddr(), f, r)) {
+            base = s.addNode();
+            filter(N(gm.getAddr()), base, r);
+        }
+        return s.field(base, result(), int64_t(memberOffset(r, gm.getIndex())));
     }
     if (auto ps = dyn_cast<cir::PtrStrideOp>(op)) {
         auto pt = dyn_cast<cir::PointerType>(ps.getBase().getType());
@@ -1255,6 +1467,15 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
 }
 
 void PointsTo::Builder::build() {
+    // The type filters hold in C++ only: C reads a struct through another
+    // with a common initial sequence, and has no member functions.
+    if (auto lang = module->getAttr("cir.lang")) {
+        std::string text;
+        llvm::raw_string_ostream os(text);
+        lang.print(os);
+        cxx = s.settings().typeFilters && os.str().find("cxx") != std::string::npos;
+    }
+    s.setFilter([this](unsigned kind, Loc l) { return mayBe(l, classRecord[kind]); });
     // The outside: what it can name, and what it makes, which it names
     // too; what is stored through "anything" may be stored into it.
     outside = s.addNode();
@@ -1327,7 +1548,46 @@ void PointsTo::Builder::build() {
         }
         return changed;
     };
-    while (abiPass()) s.solve();
+    for (bool changed = true; changed;) {
+        changed = releaseHeld();
+        changed |= abiPass();
+        if (changed) s.solve();
+    }
+}
+
+void PointsTo::Builder::printVerdict(llvm::raw_ostream &os, const std::string &cls) {
+    std::function<bool(Type, unsigned)> holds = [&](Type t, unsigned depth) {
+        if (!t || depth > 24) return false;
+        if (auto r = dyn_cast<cir::RecordType>(t)) {
+            if (r.getName() && recordName(r).find(cls) != std::string::npos) return true;
+            if (r.isIncomplete()) return false;
+            for (Type m : r.getMembers())
+                if (holds(m, depth + 1)) return true;
+            return false;
+        }
+        if (auto a = dyn_cast<cir::ArrayType>(t)) return holds(a.getElementType(), depth + 1);
+        return false;
+    };
+    const LocSet &named = s.pointsTo(outside);
+    unsigned long objects = 0;
+    std::vector<std::string> escaped;
+    for (auto &[o, t] : types) {
+        if (!holds(t, 0)) continue;
+        ++objects;
+        for (auto &[off, l] : s.fieldsOf(o))
+            if (named.test(l)) {
+                escaped.push_back(s.nameOf(o));
+                break;
+            }
+    }
+    llvm::sort(escaped);
+    os << "points-to: verdict " << cls << ": " << objects << " objects, " << escaped.size() << " named by the outside";
+    if (named.test(s.anything)) os << ", and the outside may name anything";
+    for (size_t i = 0; i < escaped.size() && i < 8; ++i) os << (i ? ", " : ": ") << escaped[i];
+    os << "\n";
+    for (auto &[o, t] : types)
+        if (holds(t, 0) && s.isCollapsed(o))
+            os << "points-to: verdict " << cls << ": " << s.nameOf(o) << " collapsed by " << s.collapsedBy(o) << "\n";
 }
 
 std::string PointsTo::Builder::locationName(Loc l) {
@@ -1357,16 +1617,19 @@ void PointsTo::Builder::print(llvm::raw_ostream &os) {
     named.erase(std::unique(named.begin(), named.end()), named.end());
     os << "points-to: the outside names {" << llvm::join(named, ", ") << "}\n";
     for (auto &[name, n] : unmodelled) os << "points-to: not modelled " << name << " x" << n << "\n";
+    for (const std::string &cls : verdictClasses) printVerdict(os, cls);
     const Stats st = s.stats();
     os << "points-to: stats nodes " << st.nodes << " objects " << st.objects << " locations " << st.locations
        << " constraints " << st.constraints << " merged " << st.merged << " cycle-searches " << st.cycleSearches
        << " widened " << st.widened << " anything " << st.anywhere << " collapsed " << st.collapsed << " out-of-bounds " << st.outOfBounds
        << " unknown-calls " << unknownCalls << " not-modelled " << unmodelledCount() << " outside-anything "
-       << (outsideAnything ? 1 : 0) << " int-to-ptr " << intToPtr << " exposed " << exposedObjects() << "\n";
+       << (outsideAnything ? 1 : 0) << " int-to-ptr " << intToPtr << " exposed " << exposedObjects() << " applied "
+       << st.applied << " propagated " << st.propagated << " held " << s.heldCount() << "\n";
 }
 
-PointsTo::PointsTo(ModuleOp module, Options options, const ClosedWorld *world)
+PointsTo::PointsTo(ModuleOp module, Options options, const ClosedWorld *world, std::vector<std::string> verdict)
     : builder(std::make_unique<Builder>(module, options, world)) {
+    builder->verdictClasses = std::move(verdict);
     builder->build();
 }
 PointsTo::~PointsTo() = default;
@@ -1398,13 +1661,19 @@ public:
     Option<std::string> definedElsewhere{
         *this, "defined-elsewhere", llvm::cl::init(""),
         llvm::cl::desc("A file listing the symbols the files linked with the module define")};
+    Option<bool> typeFilters{*this, "type-filters", llvm::cl::init(true),
+                             llvm::cl::desc("Filter the objects of member calls and member steps by class (C++)")};
+    ListOption<std::string> verdict{*this, "verdict",
+                                    llvm::cl::desc("Say whether the outside names an object holding a class whose "
+                                                   "name contains one of these")};
     void runOnOperation() override {
         ClosedWorld world;
         if (failed(world.init(getOperation(), ClosedWorldOptions{false, namedElsewhere, definedElsewhere})))
             return signalPassFailure();
         Options o;
         o.maxSetSize = maxSetSize;
-        PointsTo pt(getOperation(), o, &world);
+        o.typeFilters = typeFilters;
+        PointsTo pt(getOperation(), o, &world, {verdict.begin(), verdict.end()});
         pt.print(llvm::outs());
     }
 };

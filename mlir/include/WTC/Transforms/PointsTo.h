@@ -90,6 +90,23 @@
 // (LibraryModels.h) are one node apart from it: what any of them is
 // handed, any may hand back.
 //
+// In C++, the object of a member function call and the base of a member
+// step are filtered by the class: only a location where an object of the
+// class may begin is passed on, by the layout of its object (the class or
+// a class derived from it there, storage of bytes large enough, a union's
+// member, an object of no known layout or the outside's), or because one
+// may have been made there: a constructor of the class ran there, or a
+// pointer to it was converted from a pointer to another type (a placement
+// new-expression is such a conversion, and so is a cast of storage malloc
+// returns, which the analysis cannot tell from a static_cast; storage
+// reused, [basic.life]).
+// Calling a member function on, or reaching a member through, storage that
+// holds no object of the class is undefined behaviour ([class.mfct.non.static],
+// [basic.lval]). Classes are compared by name, so that the record types a
+// joined module keeps apart for one class are one class; a constructor's
+// object is not filtered, a union, an empty class and an incomplete one
+// never are, and nothing is filtered in C.
+//
 // A virtual call that may reach a function of a vtable only declared here
 // goes to the module's functions only if every vptr it may read holds one
 // vtable defined here and nothing else. Storage may hold objects of
@@ -106,6 +123,8 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace mlir::wtc {
 
@@ -115,7 +134,10 @@ class PointsTo {
 public:
     // `world` says which symbols the files linked with the module name or
     // define; without it, none.
-    PointsTo(ModuleOp module, pointsto::Options options = {}, const ClosedWorld *world = nullptr);
+    // `verdict`: classes (by a part of their name) print() says whether the
+    // outside names an object of, for the tests and measurements.
+    PointsTo(ModuleOp module, pointsto::Options options = {}, const ClosedWorld *world = nullptr,
+             std::vector<std::string> verdict = {});
     ~PointsTo();
 
     // The node of a value, or pointsto::kNone when the module never uses it.

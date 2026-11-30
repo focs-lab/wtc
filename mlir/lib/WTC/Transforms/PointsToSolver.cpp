@@ -55,6 +55,7 @@ void Solver::collapse(Object o) {
     ObjectData &ob = objects[o];
     if (ob.collapsed) return;
     ob.collapsed = true;
+    ob.why = reason;
     ++counts.collapsed;
     // One location: every field's contents become the first's.
     const Node keep = locations[ob.fields.front().second].contents;
@@ -65,7 +66,9 @@ void Solver::stepOut(Object o) {
     // An object is a whole allocation (an alloca, a global, a heap site):
     // past its bounds there is no other object of the program's to reach.
     ++counts.outOfBounds;
+    reason = "a step or a copy out of the object";
     collapse(o);
+    reason = "the client";
 }
 
 Node Solver::addNode() {
@@ -184,6 +187,48 @@ void Solver::copyBytes(Node dstPtr, Node srcPtr, uint64_t length) {
     s.callback = pair;
     addConstraint(dstPtr, d);
     addConstraint(srcPtr, s);
+}
+
+void Solver::filter(Node ptr, Node dst, unsigned kind) {
+    Constraint c{Kind::Filter, ptr, dst};
+    c.callback = kind;
+    addConstraint(ptr, c);
+}
+
+bool Solver::passes(unsigned kind, Loc l) {
+    if (kind >= filterKnown.size()) {
+        filterKnown.resize(kind + 1);
+        filterPass.resize(kind + 1);
+    }
+    if (filterKnown[kind].test(l)) return filterPass[kind].test(l);
+    filterKnown[kind].set(l);
+    const bool yes = !filterPasses || filterPasses(kind, l);
+    if (yes) filterPass[kind].set(l);
+    return yes;
+}
+
+void Solver::allow(unsigned kind, Loc l) {
+    passes(kind, l);
+    if (filterPass[kind].test(l)) return;
+    filterPass[kind].set(l);
+    auto it = held.find({kind, l});
+    if (it == held.end()) return;
+    llvm::SmallVector<Node, 2> waiting = std::move(it->second);
+    held.erase(it);
+    for (Node d : waiting) add(d, l);
+}
+
+bool Solver::recheckHeld() {
+    llvm::SmallVector<std::pair<unsigned, Loc>, 8> now;
+    for (auto &[key, waiting] : held) {
+        filterKnown[key.first].reset(key.second);
+        if (passes(key.first, key.second)) now.push_back(key);
+    }
+    for (auto &key : now) {
+        for (Node d : held[key]) add(d, key.second);
+        held.erase(key);
+    }
+    return !now.empty();
 }
 
 void Solver::onLocation(Node ptr, std::function<void(Loc)> f) {
@@ -338,7 +383,9 @@ void Solver::apply(const Constraint &c, Loc l) {
     }
     case Kind::FieldAnywhere:
         if (l == anything) return add(c.other, anything);
+        reason = "a step of no known offset (an integer made a pointer, an incomplete record)";
         collapse(objectOf(l));
+        reason = "the client";
         return add(c.other, firstLocation(objectOf(l)));
     case Kind::Stride:
     case Kind::ByteStride: {
@@ -357,7 +404,9 @@ void Solver::apply(const Constraint &c, Loc l) {
         // element, which the copy edge carries; a byte pointer may be at any
         // byte of the object.
         if (c.kind == Kind::Stride) return;
+        reason = "a byte pointer's stride outside storage of bytes";
         collapse(o);
+        reason = "the client";
         return add(c.other, firstLocation(o));
     }
     case Kind::LoadRange:
@@ -387,6 +436,10 @@ void Solver::apply(const Constraint &c, Loc l) {
     }
     case Kind::Callback:
         return callbacks[c.callback](l);
+    case Kind::Filter:
+        if (l == anything || passes(c.callback, l)) return add(c.other, l);
+        held[{c.callback, l}].push_back(c.other);
+        return;
     }
 }
 
@@ -462,7 +515,10 @@ void Solver::solve() {
         done[n] |= delta;
         for (unsigned id : llvm::SmallVector<unsigned, 4>(cons[n].begin(), cons[n].end())) {
             const Constraint c = constraints[id];
-            for (Loc l : delta) apply(c, l);
+            for (Loc l : delta) {
+                ++counts.applied;
+                apply(c, l);
+            }
         }
         for (Node s0 : llvm::SmallVector<Node, 4>(succ[n].begin(), succ[n].end())) {
             if (find(n) != n) break;  // merged into another meanwhile, which goes on
@@ -475,6 +531,7 @@ void Solver::solve() {
             if (pts[s].test(anything)) continue;
             // Only an edge that brought s nothing new may close a cycle with
             // n's set: the full comparison is made for those alone.
+            counts.propagated += delta.count();
             if (pts[s] |= delta) push(s);
             else if (pts[s] == pts[n]) detectCycle(n, s);
         }

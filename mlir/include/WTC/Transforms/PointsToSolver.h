@@ -82,6 +82,8 @@ struct Options {
     unsigned maxSetSize = 4096;
     // Depth-first steps one search for a cycle may take.
     unsigned cycleSearchSteps = 20000;
+    // The client's type filters (PointsTo.h), on or off.
+    bool typeFilters = true;
 };
 
 // How the client lays out an object: which offset a byte offset stands for
@@ -101,6 +103,8 @@ struct Stats {
     unsigned long anywhere = 0;      // nodes that hold "anything", widened or not
     unsigned long collapsed = 0;     // objects collapsed to one location
     unsigned long outOfBounds = 0;   // steps and copies that left an object (and collapsed it)
+    unsigned long applied = 0;       // constraints applied to a location
+    unsigned long propagated = 0;    // locations passed along copy edges
 };
 
 class Solver {
@@ -138,6 +142,17 @@ public:
     void storeRange(Node ptr, Node src, uint64_t length);
     void copyBytes(Node dstPtr, Node srcPtr, uint64_t length);
     void onLocation(Node ptr, std::function<void(Loc)> f);
+    // filter(p, d, k): d holds each location p holds that the client's
+    // predicate passes for kind k (setFilter), asked once per location and
+    // kind; allow(k, l) passes l for k from then on, and what was held back
+    // at it goes on.
+    void setFilter(std::function<bool(unsigned, Loc)> passes) { filterPasses = std::move(passes); }
+    void filter(Node ptr, Node dst, unsigned kind);
+    void allow(unsigned kind, Loc l);
+    // Ask the predicate again for every location held back; whether any
+    // passed now.
+    bool recheckHeld();
+    unsigned long heldCount() const { return held.size(); }
 
     void solve();
 
@@ -152,9 +167,12 @@ public:
     uint64_t offsetOf(Loc l) const { return locations[l].offset; }
     const std::string &nameOf(Object o) const { return objects[o].name; }
     bool isCollapsed(Object o) const { return objects[o].collapsed; }
+    // What collapsed an object, for diagnostics.
+    const char *collapsedBy(Object o) const { return objects[o].why ? objects[o].why : ""; }
     llvm::ArrayRef<std::pair<uint64_t, Loc>> fieldsOf(Object o) const { return objects[o].fields; }
     unsigned numObjects() const { return objects.size(); }
     Stats stats() const;
+    const Options &settings() const { return options; }
 
     // The one location that stands for every location.
     Loc anything = kNone;
@@ -164,6 +182,7 @@ private:
         std::string name;
         uint64_t size = 0;
         bool collapsed = false;
+        const char *why = nullptr;  // what collapsed it
         std::vector<std::pair<uint64_t, Loc>> fields;  // by offset, ascending
         Layout layout;
     };
@@ -173,7 +192,8 @@ private:
         Node contents;
     };
     enum class Kind : uint8_t {
-        Load, Store, Field, FieldAnywhere, Stride, ByteStride, LoadRange, StoreRange, CopyDst, CopySrc, Callback
+        Load, Store, Field, FieldAnywhere, Stride, ByteStride, LoadRange, StoreRange, CopyDst, CopySrc, Callback,
+        Filter
     };
     struct Constraint {
         Kind kind;
@@ -196,11 +216,16 @@ private:
     std::vector<Node> work;
     std::vector<Constraint> constraints;
     std::vector<std::function<void(Loc)>> callbacks;
+    std::function<bool(unsigned, Loc)> filterPasses;
+    std::vector<LocSet> filterKnown, filterPass;  // by kind: asked, and passed
+    llvm::DenseMap<std::pair<unsigned, Loc>, llvm::SmallVector<Node, 2>> held;
+    bool passes(unsigned kind, Loc l);
     llvm::DenseSet<std::pair<unsigned, uint64_t>> copiedPairs;  // (constraint, location pair) applied
     llvm::DenseSet<std::pair<Node, Node>> cycleChecked;
     std::vector<Node> loads;  // every load's destination, for what is stored anywhere
     Node writtenAnywhere = kNone;  // what is stored through "anything"
     bool storedAnywhere = false;
+    const char *reason = "the client";  // what a collapse now is for
 
     Node find(Node n);
     void push(Node n);

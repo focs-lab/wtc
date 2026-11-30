@@ -506,6 +506,28 @@ pass decides that a program is inside that contract.
   not async-signal-safe either), and the pass does not decide it.
 - **Inline assembly does what it likes.** Its operands and results are
   roots, and memory it may touch through them is the outside's.
+- **No member function is called, and no member reached, through a
+  pointer to a class on storage that holds no object of it.** The
+  inclusion-based sets (`PointsTo.h`) filter the object of a member call
+  and the base of a member step, in C++, by the class: a call of a
+  non-static member function and a member access are defined only on an
+  object of the class or of one derived from it ([class.mfct.non.static],
+  [basic.lval], [basic.life]). Storage may be reused for an object of
+  another class, and is then that class's wherever its constructor ran or
+  a pointer to it was converted from a pointer to another type (a
+  placement new-expression is such a conversion, which the analysis cannot
+  tell from a `static_cast`);
+  storage of bytes may hold any class that fits, a union any member's, and
+  storage of no known layout anything. Classes are compared by name, so
+  that a module `wtc-link` joined, which may keep one class as several
+  record types, filters them as one: the name less the suffixes added to
+  it, the ".base" of a base subobject's layout and the ".u<N>" by which
+  `wtc-link` keeps a unit's record apart, stripped in any order. This may
+  take two classes for one (two classes of anonymous namespaces of one
+  name), which only lets more locations pass. A program breaks the assumption by
+  calling a member function, or reading a member, through a pointer to a
+  class at an address where no object of it was built, which is undefined
+  behaviour.
 - **No address is rebuilt from values selected by its bits.** A soundy
   assumption of its own. The analyses follow an address through what the
   program computes from it: the pointer, an integer made from it, and
@@ -704,6 +726,13 @@ these shapes is expected, not a finding:
   front end did not emit (the link stops), the runtime's unit meaning a
   type of the program's otherwise (nothing lifts);
 - anything the driver does not understand (open world, nothing lifts).
+
+A precision cost of the type filters (`PointsTo.h`): in CIR a placement
+new-expression is only a conversion from `void *` to the class's pointer,
+so every such conversion, a `static_cast` from `void *` included (a
+type-erased callback, `std::function`'s manager), counts as a place where
+an object of the class may have been made, and the filter passes what
+the converted pointer may point to.
 
 And one shape the analyses do not see, by the assumption "No address is
 rebuilt from values selected by its bits": a pointer formatted through a
