@@ -1,0 +1,23 @@
+{
+  "leg": "hazard-own", "date": "2026-11-29T02:30:58Z", "end": "2026-11-29T03:09:56Z",
+  "commits": {"old": "83270b5243ac113af0b688e95592f077b0bd779b", "main": "333ce3cf480a06a5afc84e86f1dc8112670c2044", "fix": "d0125c24790f38013700e7e2fd7218717d24d16f"},
+  "git_sha": "d0125c24790f38013700e7e2fd7218717d24d16f", "git_dirty": false,
+  "arms": {"old": "83270b5 (the base of the 26 Nov leg; binaries byte-identical to that leg's main build)", "main": "333ce3c", "main-aa": "333ce3c, a copy of main's binaries (byte-identical)", "fix": "d0125c2"},
+  "kernel": "6.8.0-40-generic",
+  "cpu_model": "Intel(R) Xeon(R) w9-3495X",
+  "sockets": "1", "numa_nodes": "1",
+  "allowed_cpus": "4-27",
+  "smt_control": "on",
+  "smt_siblings": "offline or reserved",
+  "load_average": "0.83 0.96 0.73",
+  "build": "benchmarks/scripts/progress_rt_leg/build.sh (unchanged) on a clean git archive of each commit, -j12, before the leg: benchmarks/ with clang++-18 (Ubuntu 18.1.3), CMake 3.28.3, Release, -march=native, TBB found",
+  "governor": "performance",
+  "no_turbo": "1",
+  "freq_khz": "1899961-1900038",
+  "glibc": "2.39-0ubuntu8.5",
+  "reps": 20,
+  "cells": 13,
+  "cell_list": "harness/cells.txt",
+  "binaries": "$PR72_BIN/<arm>/ (binaries.sha256)",
+  "gate": "mean busy share of the processors outside 4-27 over each run, limit 0.10"
+}

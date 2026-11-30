@@ -593,8 +593,19 @@ guarantee costs only where it is asked for: the rings of indices run at
 on focs (26 Nov 2026, reserved cores, median of ten), adding them left
 the defaults where they were: 19 of 22 queue cells are within the
 spread of main against itself, W1's single-producer ring is 1.08×, and
-a thread pool with one worker is 0.97–0.98×, which is not explained
+a thread pool with one worker was 0.97–0.98×
 ([`2026-11-26-progress-rt`](benchmarks/results/2026-11-26-progress-rt/NOTE.md)).
+That cost was the test after every operation for a hazard record
+borrowed past the thread's exit; an operation that finds the thread's
+own record now skips it, and the pool with one worker is 0.986× (spmc)
+and 0.990× (general queue, level within its interval) the runtime before
+(timed on focs, 29 Nov 2026, median of twenty). Two gaps remain: the
+spmc pool stays 0.985–0.99× in every code layout tried, and the
+single-consumer list with one producer and one consumer (W9 1:1) is
+0.983× main; a gain of 1.08× in W10's general queue is code layout, not
+the change
+([`2026-11-29-hazard-own`](benchmarks/results/2026-11-29-hazard-own/NOTE.md),
+[`2026-11-29-hazard-own-layout`](benchmarks/results/2026-11-29-hazard-own-layout/NOTE.md)).
 
 ### Cost and safety
 
