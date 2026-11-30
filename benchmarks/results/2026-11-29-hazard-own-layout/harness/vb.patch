@@ -1,0 +1,20 @@
+--- a/runtime/segment_queue.hpp
++++ b/runtime/segment_queue.hpp
+@@ -461,7 +461,7 @@
+         const hazard::use rec;
+         push_one_in(rec, first, n);
+     }
+-    [[gnu::always_inline]] void push_one_in(hazard::record& hp, Slot* first, std::size_t n) {
++    void push_one_in(hazard::record& hp, Slot* first, std::size_t n) {
+         const hazard::push_slot_for<Slot> tail_slot(hp);
+         segment* t = hazard::try_protect(hp, tail_slot, tail_, kProtectTries);
+         const std::uint64_t i = counters_.enq.fetch_add(n, std::memory_order_seq_cst);
+@@ -722,7 +722,7 @@
+     // Only this thread retires segments, so the segments it reads ahead
+     // need no hazard pointer.
+     template <class F>
+-    [[gnu::always_inline]] bool pop_one(hazard::record& hp, F& f) {
++    bool pop_one(hazard::record& hp, F& f) {
+         retire_one(hp);
+         for (;;) {
+             segment* h = head_.load(std::memory_order_relaxed);

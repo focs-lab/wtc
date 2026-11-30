@@ -1,0 +1,1058 @@
+=== hazard-own leg timed reps=20 cells=13 set=4-27 start 2026-11-29T02:30:58Z load ['0.83', '0.96', '0.73']
+  allowed cpus           4-27 (24)
+  governor               performance 
+  intel_pstate/no_turbo  1
+  cur freq cpu4          1899980 kHz
+  smt (machine-wide)     on
+  smt siblings           offline or reserved
+  load average           0.83 0.96 0.73
+  environment acceptable
+[2026-11-29T02:31:01Z] warmup rep=-1 W1 shim_generic E64 old rc=0 8.03813 wall=2.71 busy_out=0.004
+[2026-11-29T02:31:04Z] warmup rep=-1 W1 shim_generic E64 old rc=0 6.48968 wall=3.30 busy_out=0.003
+[2026-11-29T02:31:08Z] control-start rep=900 W1 shim_generic E64 old rc=0 6.39663 wall=3.34 busy_out=0.002
+[2026-11-29T02:31:11Z] control-start rep=900 W1 shim_generic E64 old rc=0 7.29622 wall=2.96 busy_out=0.005
+[2026-11-29T02:31:14Z] control-start rep=900 W1 shim_generic E64 old rc=0 6.265 wall=3.41 busy_out=0.009
+[2026-11-29T02:31:17Z] timed rep=0 W1 shim_generic E64 old rc=0 6.34486 wall=3.37 busy_out=0.004
+[2026-11-29T02:31:20Z] timed rep=0 W1 shim_generic E64 main rc=0 6.88505 wall=3.12 busy_out=0.006
+[2026-11-29T02:31:24Z] timed rep=0 W1 shim_generic E64 main-aa rc=0 6.70739 wall=3.20 busy_out=0.003
+[2026-11-29T02:31:27Z] timed rep=0 W1 shim_generic E64 fix rc=0 6.18722 wall=3.44 busy_out=0.004
+[2026-11-29T02:31:31Z] timed rep=0 W1 shim_generic_move E64 old rc=0 4.86863 wall=4.32 busy_out=0.004
+[2026-11-29T02:31:36Z] timed rep=0 W1 shim_generic_move E64 main rc=0 5.02983 wall=4.19 busy_out=0.004
+[2026-11-29T02:31:40Z] timed rep=0 W1 shim_generic_move E64 main-aa rc=0 5.42331 wall=3.90 busy_out=0.004
+[2026-11-29T02:31:44Z] timed rep=0 W1 shim_generic_move E64 fix rc=0 4.72204 wall=4.45 busy_out=0.006
+[2026-11-29T02:31:45Z] timed rep=0 W1 shim_spsc E64 old rc=0 31.5779 wall=0.85 busy_out=0.006
+[2026-11-29T02:31:46Z] timed rep=0 W1 shim_spsc E64 main rc=0 33.5427 wall=0.81 busy_out=0.001
+[2026-11-29T02:31:46Z] timed rep=0 W1 shim_spsc E64 main-aa rc=0 33.6439 wall=0.81 busy_out=0.001
+[2026-11-29T02:31:47Z] timed rep=0 W1 shim_spsc E64 fix rc=0 34.0818 wall=0.80 busy_out=0.003
+[2026-11-29T02:31:56Z] timed rep=0 W10 mpmc_cell E64 old rc=0 4.7435 wall=8.60 busy_out=0.003
+[2026-11-29T02:32:05Z] timed rep=0 W10 mpmc_cell E64 main rc=0 4.62042 wall=8.87 busy_out=0.003
+[2026-11-29T02:32:14Z] timed rep=0 W10 mpmc_cell E64 main-aa rc=0 4.41663 wall=9.27 busy_out=0.003
+[2026-11-29T02:32:22Z] timed rep=0 W10 mpmc_cell E64 fix rc=0 4.89161 wall=8.39 busy_out=0.003
+[2026-11-29T02:32:23Z] timed rep=0 W10 spsc_cell E64 old rc=0 126.27 wall=1.00 busy_out=0.001
+[2026-11-29T02:32:24Z] timed rep=0 W10 spsc_cell E64 main rc=0 126.248 wall=1.00 busy_out=0.002
+[2026-11-29T02:32:25Z] timed rep=0 W10 spsc_cell E64 main-aa rc=0 125.224 wall=1.01 busy_out=0.004
+[2026-11-29T02:32:26Z] timed rep=0 W10 spsc_cell E64 fix rc=0 124.104 wall=1.02 busy_out=0.003
+[2026-11-29T02:32:27Z] timed rep=0 W9 split shim_mpsc 1:1 old rc=0 15.2285 wall=0.34 busy_out=0.001
+[2026-11-29T02:32:27Z] timed rep=0 W9 split shim_mpsc 1:1 main rc=0 15.1127 wall=0.34 busy_out=0.001
+[2026-11-29T02:32:27Z] timed rep=0 W9 split shim_mpsc 1:1 main-aa rc=0 15.095 wall=0.35 busy_out=0.005
+[2026-11-29T02:32:28Z] timed rep=0 W9 split shim_mpsc 1:1 fix rc=0 14.2825 wall=0.35 busy_out=0.006
+[2026-11-29T02:32:29Z] timed rep=0 W9 split shim_mpsc 2:1 old rc=0 7.94984 wall=0.72 busy_out=0.002
+[2026-11-29T02:32:29Z] timed rep=0 W9 split shim_mpsc 2:1 main rc=0 8.26071 wall=0.70 busy_out=0.000
+[2026-11-29T02:32:30Z] timed rep=0 W9 split shim_mpsc 2:1 main-aa rc=0 8.3192 wall=0.69 busy_out=0.005
+[2026-11-29T02:32:31Z] timed rep=0 W9 split shim_mpsc 2:1 fix rc=0 7.80258 wall=0.73 busy_out=0.009
+[2026-11-29T02:32:32Z] timed rep=0 W9 split shim_mpsc 4:1 old rc=0 12.62 wall=0.85 busy_out=0.004
+[2026-11-29T02:32:32Z] timed rep=0 W9 split shim_mpsc 4:1 main rc=0 12.5025 wall=0.85 busy_out=0.002
+[2026-11-29T02:32:33Z] timed rep=0 W9 split shim_mpsc 4:1 main-aa rc=0 12.2272 wall=0.87 busy_out=0.002
+[2026-11-29T02:32:34Z] timed rep=0 W9 split shim_mpsc 4:1 fix rc=0 12.2818 wall=0.86 busy_out=0.001
+[2026-11-29T02:32:36Z] timed rep=0 W9 split shim_mpsc 8:1 old rc=0 13.2577 wall=1.42 busy_out=0.003
+[2026-11-29T02:32:37Z] timed rep=0 W9 split shim_mpsc 8:1 main rc=0 12.9943 wall=1.44 busy_out=0.002
+[2026-11-29T02:32:38Z] timed rep=0 W9 split shim_mpsc 8:1 main-aa rc=0 12.8938 wall=1.45 busy_out=0.001
+[2026-11-29T02:32:40Z] timed rep=0 W9 split shim_mpsc 8:1 fix rc=0 12.8183 wall=1.46 busy_out=0.003
+[2026-11-29T02:32:41Z] timed rep=0 W11 cell_mpmc E64 w1 old rc=0 4.10223 wall=1.32 busy_out=0.008
+[2026-11-29T02:32:43Z] timed rep=0 W11 cell_mpmc E64 w1 main rc=0 4.26217 wall=1.32 busy_out=0.004
+[2026-11-29T02:32:44Z] timed rep=0 W11 cell_mpmc E64 w1 main-aa rc=0 4.20961 wall=1.32 busy_out=0.001
+[2026-11-29T02:32:45Z] timed rep=0 W11 cell_mpmc E64 w1 fix rc=0 4.2876 wall=1.32 busy_out=0.018
+[2026-11-29T02:32:46Z] timed rep=0 W11 cell_mpmc E64 w4 old rc=0 3.22699 wall=1.32 busy_out=0.002
+[2026-11-29T02:32:48Z] timed rep=0 W11 cell_mpmc E64 w4 main rc=0 3.18708 wall=1.32 busy_out=0.001
+[2026-11-29T02:32:49Z] timed rep=0 W11 cell_mpmc E64 w4 main-aa rc=0 3.18678 wall=1.32 busy_out=0.003
+[2026-11-29T02:32:50Z] timed rep=0 W11 cell_mpmc E64 w4 fix rc=0 3.14818 wall=1.32 busy_out=0.005
+[2026-11-29T02:32:52Z] timed rep=0 W11 cell_spmc E64 w1 old rc=0 38.9144 wall=1.35 busy_out=0.006
+[2026-11-29T02:32:53Z] timed rep=0 W11 cell_spmc E64 w1 main rc=0 37.84 wall=1.35 busy_out=0.002
+[2026-11-29T02:32:54Z] timed rep=0 W11 cell_spmc E64 w1 main-aa rc=0 38.1628 wall=1.35 busy_out=0.002
+[2026-11-29T02:32:56Z] timed rep=0 W11 cell_spmc E64 w1 fix rc=0 38.5251 wall=1.35 busy_out=0.003
+[2026-11-29T02:32:57Z] timed rep=0 W11 cell_spmc E64 w4 old rc=0 7.03805 wall=1.32 busy_out=0.004
+[2026-11-29T02:32:58Z] timed rep=0 W11 cell_spmc E64 w4 main rc=0 7.22872 wall=1.32 busy_out=0.004
+[2026-11-29T02:33:00Z] timed rep=0 W11 cell_spmc E64 w4 main-aa rc=0 7.01184 wall=1.32 busy_out=0.003
+[2026-11-29T02:33:01Z] timed rep=0 W11 cell_spmc E64 w4 fix rc=0 7.30097 wall=1.32 busy_out=0.003
+[2026-11-29T02:33:06Z] timed rep=1 W1 shim_generic E64 main rc=0 4.66145 wall=4.50 busy_out=0.005
+[2026-11-29T02:33:10Z] timed rep=1 W1 shim_generic E64 main-aa rc=0 4.59549 wall=4.57 busy_out=0.004
+[2026-11-29T02:33:15Z] timed rep=1 W1 shim_generic E64 fix rc=0 4.27786 wall=4.89 busy_out=0.005
+[2026-11-29T02:33:20Z] timed rep=1 W1 shim_generic E64 old rc=0 4.55855 wall=4.60 busy_out=0.005
+[2026-11-29T02:33:24Z] timed rep=1 W1 shim_generic_move E64 main rc=0 4.36521 wall=4.80 busy_out=0.004
+[2026-11-29T02:33:29Z] timed rep=1 W1 shim_generic_move E64 main-aa rc=0 4.49182 wall=4.67 busy_out=0.004
+[2026-11-29T02:33:34Z] timed rep=1 W1 shim_generic_move E64 fix rc=0 4.16412 wall=5.02 busy_out=0.003
+[2026-11-29T02:33:39Z] timed rep=1 W1 shim_generic_move E64 old rc=0 4.37741 wall=4.78 busy_out=0.002
+[2026-11-29T02:33:40Z] timed rep=1 W1 shim_spsc E64 main rc=0 34.7821 wall=0.79 busy_out=0.002
+[2026-11-29T02:33:41Z] timed rep=1 W1 shim_spsc E64 main-aa rc=0 35.0161 wall=0.78 busy_out=0.003
+[2026-11-29T02:33:41Z] timed rep=1 W1 shim_spsc E64 fix rc=0 34.6792 wall=0.79 busy_out=0.002
+[2026-11-29T02:33:42Z] timed rep=1 W1 shim_spsc E64 old rc=0 31.5197 wall=0.85 busy_out=0.001
+[2026-11-29T02:33:52Z] timed rep=1 W10 mpmc_cell E64 main rc=0 4.34739 wall=9.41 busy_out=0.005
+[2026-11-29T02:34:01Z] timed rep=1 W10 mpmc_cell E64 main-aa rc=0 4.31405 wall=9.49 busy_out=0.003
+[2026-11-29T02:34:10Z] timed rep=1 W10 mpmc_cell E64 fix rc=0 4.85092 wall=8.46 busy_out=0.003
+[2026-11-29T02:34:18Z] timed rep=1 W10 mpmc_cell E64 old rc=0 4.76104 wall=8.61 busy_out=0.005
+[2026-11-29T02:34:19Z] timed rep=1 W10 spsc_cell E64 main rc=0 126.086 wall=1.01 busy_out=0.004
+[2026-11-29T02:34:20Z] timed rep=1 W10 spsc_cell E64 main-aa rc=0 126.429 wall=1.00 busy_out=0.002
+[2026-11-29T02:34:21Z] timed rep=1 W10 spsc_cell E64 fix rc=0 125.893 wall=1.01 busy_out=0.002
+[2026-11-29T02:34:22Z] timed rep=1 W10 spsc_cell E64 old rc=0 128.147 wall=0.99 busy_out=0.004
+[2026-11-29T02:34:22Z] timed rep=1 W9 split shim_mpsc 1:1 main rc=0 15.0561 wall=0.35 busy_out=0.006
+[2026-11-29T02:34:23Z] timed rep=1 W9 split shim_mpsc 1:1 main-aa rc=0 14.9422 wall=0.35 busy_out=0.027
+[2026-11-29T02:34:23Z] timed rep=1 W9 split shim_mpsc 1:1 fix rc=0 14.2351 wall=0.35 busy_out=0.014
+[2026-11-29T02:34:24Z] timed rep=1 W9 split shim_mpsc 1:1 old rc=0 15.2954 wall=0.34 busy_out=0.000
+[2026-11-29T02:34:24Z] timed rep=1 W9 split shim_mpsc 2:1 main rc=0 8.36199 wall=0.69 busy_out=0.001
+[2026-11-29T02:34:25Z] timed rep=1 W9 split shim_mpsc 2:1 main-aa rc=0 8.29028 wall=0.70 busy_out=0.015
+[2026-11-29T02:34:26Z] timed rep=1 W9 split shim_mpsc 2:1 fix rc=0 8.12749 wall=0.70 busy_out=0.006
+[2026-11-29T02:34:26Z] timed rep=1 W9 split shim_mpsc 2:1 old rc=0 7.98308 wall=0.71 busy_out=0.014
+[2026-11-29T02:34:27Z] timed rep=1 W9 split shim_mpsc 4:1 main rc=0 12.7306 wall=0.84 busy_out=0.001
+[2026-11-29T02:34:28Z] timed rep=1 W9 split shim_mpsc 4:1 main-aa rc=0 12.4386 wall=0.86 busy_out=0.003
+[2026-11-29T02:34:29Z] timed rep=1 W9 split shim_mpsc 4:1 fix rc=0 12.2242 wall=0.87 busy_out=0.005
+[2026-11-29T02:34:30Z] timed rep=1 W9 split shim_mpsc 4:1 old rc=0 12.5339 wall=0.85 busy_out=0.002
+[2026-11-29T02:34:31Z] timed rep=1 W9 split shim_mpsc 8:1 main rc=0 13.249 wall=1.42 busy_out=0.005
+[2026-11-29T02:34:33Z] timed rep=1 W9 split shim_mpsc 8:1 main-aa rc=0 13.2901 wall=1.42 busy_out=0.004
+[2026-11-29T02:34:34Z] timed rep=1 W9 split shim_mpsc 8:1 fix rc=0 13.6189 wall=1.39 busy_out=0.001
+[2026-11-29T02:34:35Z] timed rep=1 W9 split shim_mpsc 8:1 old rc=0 13.0253 wall=1.44 busy_out=0.003
+[2026-11-29T02:34:37Z] timed rep=1 W11 cell_mpmc E64 w1 main rc=0 4.23173 wall=1.32 busy_out=0.004
+[2026-11-29T02:34:38Z] timed rep=1 W11 cell_mpmc E64 w1 main-aa rc=0 4.28394 wall=1.32 busy_out=0.001
+[2026-11-29T02:34:39Z] timed rep=1 W11 cell_mpmc E64 w1 fix rc=0 4.21946 wall=1.32 busy_out=0.016
+[2026-11-29T02:34:41Z] timed rep=1 W11 cell_mpmc E64 w1 old rc=0 4.32339 wall=1.32 busy_out=0.005
+[2026-11-29T02:34:42Z] timed rep=1 W11 cell_mpmc E64 w4 main rc=0 3.19158 wall=1.32 busy_out=0.002
+[2026-11-29T02:34:43Z] timed rep=1 W11 cell_mpmc E64 w4 main-aa rc=0 3.20891 wall=1.32 busy_out=0.003
+[2026-11-29T02:34:45Z] timed rep=1 W11 cell_mpmc E64 w4 fix rc=0 3.19426 wall=1.32 busy_out=0.003
+[2026-11-29T02:34:46Z] timed rep=1 W11 cell_mpmc E64 w4 old rc=0 3.19439 wall=1.32 busy_out=0.010
+[2026-11-29T02:34:47Z] timed rep=1 W11 cell_spmc E64 w1 main rc=0 37.8648 wall=1.35 busy_out=0.017
+[2026-11-29T02:34:49Z] timed rep=1 W11 cell_spmc E64 w1 main-aa rc=0 38.1644 wall=1.35 busy_out=0.004
+[2026-11-29T02:34:50Z] timed rep=1 W11 cell_spmc E64 w1 fix rc=0 38.3695 wall=1.35 busy_out=0.007
+[2026-11-29T02:34:51Z] timed rep=1 W11 cell_spmc E64 w1 old rc=0 38.8918 wall=1.35 busy_out=0.011
+[2026-11-29T02:34:53Z] timed rep=1 W11 cell_spmc E64 w4 main rc=0 7.19747 wall=1.32 busy_out=0.004
+[2026-11-29T02:34:54Z] timed rep=1 W11 cell_spmc E64 w4 main-aa rc=0 7.1207 wall=1.32 busy_out=0.002
+[2026-11-29T02:34:55Z] timed rep=1 W11 cell_spmc E64 w4 fix rc=0 6.88141 wall=1.32 busy_out=0.003
+[2026-11-29T02:34:57Z] timed rep=1 W11 cell_spmc E64 w4 old rc=0 7.18353 wall=1.32 busy_out=0.010
+[2026-11-29T02:35:01Z] timed rep=2 W1 shim_generic E64 main-aa rc=0 4.35451 wall=4.81 busy_out=0.007
+[2026-11-29T02:35:06Z] timed rep=2 W1 shim_generic E64 fix rc=0 4.5083 wall=4.65 busy_out=0.004
+[2026-11-29T02:35:11Z] timed rep=2 W1 shim_generic E64 old rc=0 4.49881 wall=4.66 busy_out=0.002
+[2026-11-29T02:35:15Z] timed rep=2 W1 shim_generic E64 main rc=0 4.78004 wall=4.40 busy_out=0.002
+[2026-11-29T02:35:20Z] timed rep=2 W1 shim_generic_move E64 main-aa rc=0 4.30566 wall=4.86 busy_out=0.006
+[2026-11-29T02:35:25Z] timed rep=2 W1 shim_generic_move E64 fix rc=0 4.53452 wall=4.62 busy_out=0.003
+[2026-11-29T02:35:29Z] timed rep=2 W1 shim_generic_move E64 old rc=0 4.37567 wall=4.78 busy_out=0.007
+[2026-11-29T02:35:34Z] timed rep=2 W1 shim_generic_move E64 main rc=0 4.2591 wall=4.91 busy_out=0.004
+[2026-11-29T02:35:35Z] timed rep=2 W1 shim_spsc E64 main-aa rc=0 35.0731 wall=0.78 busy_out=0.003
+[2026-11-29T02:35:36Z] timed rep=2 W1 shim_spsc E64 fix rc=0 34.5265 wall=0.79 busy_out=0.005
+[2026-11-29T02:35:37Z] timed rep=2 W1 shim_spsc E64 old rc=0 32.5775 wall=0.83 busy_out=0.003
+[2026-11-29T02:35:38Z] timed rep=2 W1 shim_spsc E64 main rc=0 34.9062 wall=0.79 busy_out=0.001
+[2026-11-29T02:35:47Z] timed rep=2 W10 mpmc_cell E64 main-aa rc=0 4.35912 wall=9.39 busy_out=0.004
+[2026-11-29T02:35:55Z] timed rep=2 W10 mpmc_cell E64 fix rc=0 4.8322 wall=8.49 busy_out=0.005
+[2026-11-29T02:36:04Z] timed rep=2 W10 mpmc_cell E64 old rc=0 4.54153 wall=9.02 busy_out=0.003
+[2026-11-29T02:36:14Z] timed rep=2 W10 mpmc_cell E64 main rc=0 4.47234 wall=9.16 busy_out=0.004
+[2026-11-29T02:36:15Z] timed rep=2 W10 spsc_cell E64 main-aa rc=0 120.923 wall=1.04 busy_out=0.003
+[2026-11-29T02:36:16Z] timed rep=2 W10 spsc_cell E64 fix rc=0 122.215 wall=1.03 busy_out=0.002
+[2026-11-29T02:36:17Z] timed rep=2 W10 spsc_cell E64 old rc=0 128.607 wall=0.99 busy_out=0.001
+[2026-11-29T02:36:18Z] timed rep=2 W10 spsc_cell E64 main rc=0 124.241 wall=1.02 busy_out=0.012
+[2026-11-29T02:36:18Z] timed rep=2 W9 split shim_mpsc 1:1 main-aa rc=0 15.1486 wall=0.35 busy_out=0.045
+[2026-11-29T02:36:18Z] timed rep=2 W9 split shim_mpsc 1:1 fix rc=0 14.2299 wall=0.35 busy_out=0.013
+[2026-11-29T02:36:19Z] timed rep=2 W9 split shim_mpsc 1:1 old rc=0 15.31 wall=0.34 busy_out=0.007
+[2026-11-29T02:36:19Z] timed rep=2 W9 split shim_mpsc 1:1 main rc=0 14.8216 wall=0.35 busy_out=0.001
+[2026-11-29T02:36:20Z] timed rep=2 W9 split shim_mpsc 2:1 main-aa rc=0 7.9832 wall=0.71 busy_out=0.003
+[2026-11-29T02:36:21Z] timed rep=2 W9 split shim_mpsc 2:1 fix rc=0 7.996 wall=0.71 busy_out=0.004
+[2026-11-29T02:36:21Z] timed rep=2 W9 split shim_mpsc 2:1 old rc=0 7.97228 wall=0.71 busy_out=0.001
+[2026-11-29T02:36:22Z] timed rep=2 W9 split shim_mpsc 2:1 main rc=0 7.95009 wall=0.72 busy_out=0.002
+[2026-11-29T02:36:23Z] timed rep=2 W9 split shim_mpsc 4:1 main-aa rc=0 12.4893 wall=0.85 busy_out=0.002
+[2026-11-29T02:36:24Z] timed rep=2 W9 split shim_mpsc 4:1 fix rc=0 12.6184 wall=0.85 busy_out=0.001
+[2026-11-29T02:36:24Z] timed rep=2 W9 split shim_mpsc 4:1 old rc=0 12.401 wall=0.86 busy_out=0.002
+[2026-11-29T02:36:25Z] timed rep=2 W9 split shim_mpsc 4:1 main rc=0 12.602 wall=0.85 busy_out=0.004
+[2026-11-29T02:36:27Z] timed rep=2 W9 split shim_mpsc 8:1 main-aa rc=0 13.076 wall=1.44 busy_out=0.002
+[2026-11-29T02:36:28Z] timed rep=2 W9 split shim_mpsc 8:1 fix rc=0 13.1384 wall=1.43 busy_out=0.009
+[2026-11-29T02:36:30Z] timed rep=2 W9 split shim_mpsc 8:1 old rc=0 13.75 wall=1.38 busy_out=0.012
+[2026-11-29T02:36:31Z] timed rep=2 W9 split shim_mpsc 8:1 main rc=0 13.1803 wall=1.43 busy_out=0.006
+[2026-11-29T02:36:32Z] timed rep=2 W11 cell_mpmc E64 w1 main-aa rc=0 4.26427 wall=1.32 busy_out=0.008
+[2026-11-29T02:36:34Z] timed rep=2 W11 cell_mpmc E64 w1 fix rc=0 4.3552 wall=1.32 busy_out=0.004
+[2026-11-29T02:36:35Z] timed rep=2 W11 cell_mpmc E64 w1 old rc=0 4.34523 wall=1.32 busy_out=0.002
+[2026-11-29T02:36:36Z] timed rep=2 W11 cell_mpmc E64 w1 main rc=0 4.201 wall=1.32 busy_out=0.003
+[2026-11-29T02:36:38Z] timed rep=2 W11 cell_mpmc E64 w4 main-aa rc=0 3.19378 wall=1.32 busy_out=0.002
+[2026-11-29T02:36:39Z] timed rep=2 W11 cell_mpmc E64 w4 fix rc=0 3.19825 wall=1.32 busy_out=0.003
+[2026-11-29T02:36:40Z] timed rep=2 W11 cell_mpmc E64 w4 old rc=0 3.23412 wall=1.32 busy_out=0.002
+[2026-11-29T02:36:42Z] timed rep=2 W11 cell_mpmc E64 w4 main rc=0 3.191 wall=1.32 busy_out=0.003
+[2026-11-29T02:36:43Z] timed rep=2 W11 cell_spmc E64 w1 main-aa rc=0 37.8803 wall=1.35 busy_out=0.002
+[2026-11-29T02:36:44Z] timed rep=2 W11 cell_spmc E64 w1 fix rc=0 38.4174 wall=1.35 busy_out=0.003
+[2026-11-29T02:36:46Z] timed rep=2 W11 cell_spmc E64 w1 old rc=0 39.0664 wall=1.35 busy_out=0.008
+[2026-11-29T02:36:47Z] timed rep=2 W11 cell_spmc E64 w1 main rc=0 37.971 wall=1.35 busy_out=0.003
+[2026-11-29T02:36:48Z] timed rep=2 W11 cell_spmc E64 w4 main-aa rc=0 7.03601 wall=1.32 busy_out=0.009
+[2026-11-29T02:36:50Z] timed rep=2 W11 cell_spmc E64 w4 fix rc=0 6.89781 wall=1.32 busy_out=0.016
+[2026-11-29T02:36:51Z] timed rep=2 W11 cell_spmc E64 w4 old rc=0 6.83768 wall=1.32 busy_out=0.003
+[2026-11-29T02:36:52Z] timed rep=2 W11 cell_spmc E64 w4 main rc=0 7.18311 wall=1.32 busy_out=0.002
+[2026-11-29T02:36:54Z] timed rep=3 W1 shim_generic E64 fix rc=0 13.4488 wall=1.70 busy_out=0.002
+[2026-11-29T02:36:59Z] timed rep=3 W1 shim_generic E64 old rc=0 4.25472 wall=4.91 busy_out=0.002
+[2026-11-29T02:37:04Z] timed rep=3 W1 shim_generic E64 main rc=0 4.49194 wall=4.67 busy_out=0.004
+[2026-11-29T02:37:07Z] timed rep=3 W1 shim_generic E64 main-aa rc=0 5.69049 wall=3.73 busy_out=0.005
+[2026-11-29T02:37:12Z] timed rep=3 W1 shim_generic_move E64 fix rc=0 4.26393 wall=4.90 busy_out=0.005
+[2026-11-29T02:37:17Z] timed rep=3 W1 shim_generic_move E64 old rc=0 4.3689 wall=4.79 busy_out=0.004
+[2026-11-29T02:37:22Z] timed rep=3 W1 shim_generic_move E64 main rc=0 4.25339 wall=4.92 busy_out=0.006
+[2026-11-29T02:37:27Z] timed rep=3 W1 shim_generic_move E64 main-aa rc=0 4.4004 wall=4.76 busy_out=0.003
+[2026-11-29T02:37:27Z] timed rep=3 W1 shim_spsc E64 fix rc=0 34.6826 wall=0.79 busy_out=0.002
+[2026-11-29T02:37:28Z] timed rep=3 W1 shim_spsc E64 old rc=0 32.634 wall=0.83 busy_out=0.006
+[2026-11-29T02:37:29Z] timed rep=3 W1 shim_spsc E64 main rc=0 35.5595 wall=0.78 busy_out=0.002
+[2026-11-29T02:37:30Z] timed rep=3 W1 shim_spsc E64 main-aa rc=0 34.6707 wall=0.79 busy_out=0.014
+[2026-11-29T02:37:38Z] timed rep=3 W10 mpmc_cell E64 fix rc=0 4.95583 wall=8.28 busy_out=0.004
+[2026-11-29T02:37:47Z] timed rep=3 W10 mpmc_cell E64 old rc=0 4.59623 wall=8.92 busy_out=0.002
+[2026-11-29T02:37:56Z] timed rep=3 W10 mpmc_cell E64 main rc=0 4.65741 wall=8.80 busy_out=0.007
+[2026-11-29T02:38:05Z] timed rep=3 W10 mpmc_cell E64 main-aa rc=0 4.51967 wall=9.06 busy_out=0.003
+[2026-11-29T02:38:06Z] timed rep=3 W10 spsc_cell E64 fix rc=0 120.397 wall=1.04 busy_out=0.002
+[2026-11-29T02:38:07Z] timed rep=3 W10 spsc_cell E64 old rc=0 126.284 wall=1.00 busy_out=0.002
+[2026-11-29T02:38:08Z] timed rep=3 W10 spsc_cell E64 main rc=0 125.383 wall=1.01 busy_out=0.005
+[2026-11-29T02:38:09Z] timed rep=3 W10 spsc_cell E64 main-aa rc=0 123.741 wall=1.02 busy_out=0.002
+[2026-11-29T02:38:09Z] timed rep=3 W9 split shim_mpsc 1:1 fix rc=0 14.2214 wall=0.35 busy_out=0.001
+[2026-11-29T02:38:10Z] timed rep=3 W9 split shim_mpsc 1:1 old rc=0 15.2675 wall=0.34 busy_out=0.010
+[2026-11-29T02:38:10Z] timed rep=3 W9 split shim_mpsc 1:1 main rc=0 15.075 wall=0.35 busy_out=0.028
+[2026-11-29T02:38:10Z] timed rep=3 W9 split shim_mpsc 1:1 main-aa rc=0 14.9211 wall=0.35 busy_out=0.013
+[2026-11-29T02:38:11Z] timed rep=3 W9 split shim_mpsc 2:1 fix rc=0 7.67749 wall=0.73 busy_out=0.017
+[2026-11-29T02:38:12Z] timed rep=3 W9 split shim_mpsc 2:1 old rc=0 8.0319 wall=0.71 busy_out=0.004
+[2026-11-29T02:38:13Z] timed rep=3 W9 split shim_mpsc 2:1 main rc=0 8.13824 wall=0.70 busy_out=0.003
+[2026-11-29T02:38:13Z] timed rep=3 W9 split shim_mpsc 2:1 main-aa rc=0 8.06594 wall=0.71 busy_out=0.002
+[2026-11-29T02:38:14Z] timed rep=3 W9 split shim_mpsc 4:1 fix rc=0 12.6322 wall=0.85 busy_out=0.002
+[2026-11-29T02:38:15Z] timed rep=3 W9 split shim_mpsc 4:1 old rc=0 12.6046 wall=0.85 busy_out=0.002
+[2026-11-29T02:38:16Z] timed rep=3 W9 split shim_mpsc 4:1 main rc=0 12.4373 wall=0.86 busy_out=0.001
+[2026-11-29T02:38:17Z] timed rep=3 W9 split shim_mpsc 4:1 main-aa rc=0 12.302 wall=0.86 busy_out=0.002
+[2026-11-29T02:38:18Z] timed rep=3 W9 split shim_mpsc 8:1 fix rc=0 13.3006 wall=1.42 busy_out=0.002
+[2026-11-29T02:38:19Z] timed rep=3 W9 split shim_mpsc 8:1 old rc=0 13.4862 wall=1.40 busy_out=0.004
+[2026-11-29T02:38:21Z] timed rep=3 W9 split shim_mpsc 8:1 main rc=0 13.5453 wall=1.39 busy_out=0.017
+[2026-11-29T02:38:22Z] timed rep=3 W9 split shim_mpsc 8:1 main-aa rc=0 13.4244 wall=1.40 busy_out=0.009
+[2026-11-29T02:38:24Z] timed rep=3 W11 cell_mpmc E64 w1 fix rc=0 4.1672 wall=1.32 busy_out=0.007
+[2026-11-29T02:38:25Z] timed rep=3 W11 cell_mpmc E64 w1 old rc=0 4.18979 wall=1.32 busy_out=0.003
+[2026-11-29T02:38:26Z] timed rep=3 W11 cell_mpmc E64 w1 main rc=0 4.06754 wall=1.32 busy_out=0.003
+[2026-11-29T02:38:28Z] timed rep=3 W11 cell_mpmc E64 w1 main-aa rc=0 4.07094 wall=1.32 busy_out=0.003
+[2026-11-29T02:38:29Z] timed rep=3 W11 cell_mpmc E64 w4 fix rc=0 3.16372 wall=1.32 busy_out=0.004
+[2026-11-29T02:38:30Z] timed rep=3 W11 cell_mpmc E64 w4 old rc=0 3.21976 wall=1.32 busy_out=0.003
+[2026-11-29T02:38:31Z] timed rep=3 W11 cell_mpmc E64 w4 main rc=0 3.17538 wall=1.32 busy_out=0.010
+[2026-11-29T02:38:33Z] timed rep=3 W11 cell_mpmc E64 w4 main-aa rc=0 3.19297 wall=1.32 busy_out=0.003
+[2026-11-29T02:38:34Z] timed rep=3 W11 cell_spmc E64 w1 fix rc=0 38.5158 wall=1.35 busy_out=0.006
+[2026-11-29T02:38:35Z] timed rep=3 W11 cell_spmc E64 w1 old rc=0 38.7565 wall=1.35 busy_out=0.002
+[2026-11-29T02:38:37Z] timed rep=3 W11 cell_spmc E64 w1 main rc=0 38.1161 wall=1.35 busy_out=0.008
+[2026-11-29T02:38:38Z] timed rep=3 W11 cell_spmc E64 w1 main-aa rc=0 37.9222 wall=1.35 busy_out=0.003
+[2026-11-29T02:38:39Z] timed rep=3 W11 cell_spmc E64 w4 fix rc=0 7.04845 wall=1.32 busy_out=0.003
+[2026-11-29T02:38:41Z] timed rep=3 W11 cell_spmc E64 w4 old rc=0 7.0547 wall=1.32 busy_out=0.003
+[2026-11-29T02:38:42Z] timed rep=3 W11 cell_spmc E64 w4 main rc=0 7.10622 wall=1.32 busy_out=0.002
+[2026-11-29T02:38:43Z] timed rep=3 W11 cell_spmc E64 w4 main-aa rc=0 7.22313 wall=1.32 busy_out=0.003
+[2026-11-29T02:38:48Z] timed rep=4 W1 shim_generic E64 old rc=0 4.40696 wall=4.75 busy_out=0.002
+[2026-11-29T02:38:53Z] timed rep=4 W1 shim_generic E64 main rc=0 4.30314 wall=4.86 busy_out=0.008
+[2026-11-29T02:38:58Z] timed rep=4 W1 shim_generic E64 main-aa rc=0 4.14909 wall=5.03 busy_out=0.003
+[2026-11-29T02:39:03Z] timed rep=4 W1 shim_generic E64 fix rc=0 4.54206 wall=4.62 busy_out=0.003
+[2026-11-29T02:39:08Z] timed rep=4 W1 shim_generic_move E64 old rc=0 4.15016 wall=5.03 busy_out=0.002
+[2026-11-29T02:39:13Z] timed rep=4 W1 shim_generic_move E64 main rc=0 4.2006 wall=4.98 busy_out=0.004
+[2026-11-29T02:39:17Z] timed rep=4 W1 shim_generic_move E64 main-aa rc=0 4.41257 wall=4.75 busy_out=0.003
+[2026-11-29T02:39:22Z] timed rep=4 W1 shim_generic_move E64 fix rc=0 4.46906 wall=4.69 busy_out=0.007
+[2026-11-29T02:39:23Z] timed rep=4 W1 shim_spsc E64 old rc=0 32.4618 wall=0.83 busy_out=0.006
+[2026-11-29T02:39:24Z] timed rep=4 W1 shim_spsc E64 main rc=0 34.9412 wall=0.78 busy_out=0.004
+[2026-11-29T02:39:25Z] timed rep=4 W1 shim_spsc E64 main-aa rc=0 35.3956 wall=0.78 busy_out=0.002
+[2026-11-29T02:39:25Z] timed rep=4 W1 shim_spsc E64 fix rc=0 35.4602 wall=0.78 busy_out=0.002
+[2026-11-29T02:39:34Z] timed rep=4 W10 mpmc_cell E64 old rc=0 4.51286 wall=9.07 busy_out=0.005
+[2026-11-29T02:39:44Z] timed rep=4 W10 mpmc_cell E64 main rc=0 4.49727 wall=9.11 busy_out=0.004
+[2026-11-29T02:39:53Z] timed rep=4 W10 mpmc_cell E64 main-aa rc=0 4.49592 wall=9.11 busy_out=0.004
+[2026-11-29T02:40:01Z] timed rep=4 W10 mpmc_cell E64 fix rc=0 4.93225 wall=8.32 busy_out=0.005
+[2026-11-29T02:40:02Z] timed rep=4 W10 spsc_cell E64 old rc=0 126.852 wall=1.00 busy_out=0.003
+[2026-11-29T02:40:03Z] timed rep=4 W10 spsc_cell E64 main rc=0 123.631 wall=1.02 busy_out=0.006
+[2026-11-29T02:40:04Z] timed rep=4 W10 spsc_cell E64 main-aa rc=0 122.374 wall=1.03 busy_out=0.007
+[2026-11-29T02:40:05Z] timed rep=4 W10 spsc_cell E64 fix rc=0 120.487 wall=1.04 busy_out=0.004
+[2026-11-29T02:40:05Z] timed rep=4 W9 split shim_mpsc 1:1 old rc=0 15.3399 wall=0.34 busy_out=0.004
+[2026-11-29T02:40:06Z] timed rep=4 W9 split shim_mpsc 1:1 main rc=0 14.9037 wall=0.35 busy_out=0.001
+[2026-11-29T02:40:06Z] timed rep=4 W9 split shim_mpsc 1:1 main-aa rc=0 15.0722 wall=0.35 busy_out=0.001
+[2026-11-29T02:40:06Z] timed rep=4 W9 split shim_mpsc 1:1 fix rc=0 14.2343 wall=0.35 busy_out=0.001
+[2026-11-29T02:40:07Z] timed rep=4 W9 split shim_mpsc 2:1 old rc=0 7.95434 wall=0.72 busy_out=0.001
+[2026-11-29T02:40:08Z] timed rep=4 W9 split shim_mpsc 2:1 main rc=0 8.28296 wall=0.70 busy_out=0.002
+[2026-11-29T02:40:09Z] timed rep=4 W9 split shim_mpsc 2:1 main-aa rc=0 7.95924 wall=0.72 busy_out=0.001
+[2026-11-29T02:40:09Z] timed rep=4 W9 split shim_mpsc 2:1 fix rc=0 8.28382 wall=0.70 busy_out=0.003
+[2026-11-29T02:40:10Z] timed rep=4 W9 split shim_mpsc 4:1 old rc=0 12.5717 wall=0.85 busy_out=0.004
+[2026-11-29T02:40:11Z] timed rep=4 W9 split shim_mpsc 4:1 main rc=0 12.329 wall=0.86 busy_out=0.003
+[2026-11-29T02:40:12Z] timed rep=4 W9 split shim_mpsc 4:1 main-aa rc=0 12.4556 wall=0.85 busy_out=0.001
+[2026-11-29T02:40:13Z] timed rep=4 W9 split shim_mpsc 4:1 fix rc=0 12.4156 wall=0.86 busy_out=0.001
+[2026-11-29T02:40:14Z] timed rep=4 W9 split shim_mpsc 8:1 old rc=0 13.3372 wall=1.41 busy_out=0.009
+[2026-11-29T02:40:16Z] timed rep=4 W9 split shim_mpsc 8:1 main rc=0 13.626 wall=1.39 busy_out=0.011
+[2026-11-29T02:40:17Z] timed rep=4 W9 split shim_mpsc 8:1 main-aa rc=0 13.5026 wall=1.40 busy_out=0.003
+[2026-11-29T02:40:18Z] timed rep=4 W9 split shim_mpsc 8:1 fix rc=0 13.3239 wall=1.41 busy_out=0.002
+[2026-11-29T02:40:20Z] timed rep=4 W11 cell_mpmc E64 w1 old rc=0 4.13901 wall=1.32 busy_out=0.004
+[2026-11-29T02:40:21Z] timed rep=4 W11 cell_mpmc E64 w1 main rc=0 4.15524 wall=1.32 busy_out=0.002
+[2026-11-29T02:40:22Z] timed rep=4 W11 cell_mpmc E64 w1 main-aa rc=0 4.14063 wall=1.32 busy_out=0.013
+[2026-11-29T02:40:24Z] timed rep=4 W11 cell_mpmc E64 w1 fix rc=0 4.35478 wall=1.32 busy_out=0.006
+[2026-11-29T02:40:25Z] timed rep=4 W11 cell_mpmc E64 w4 old rc=0 3.21355 wall=1.32 busy_out=0.002
+[2026-11-29T02:40:26Z] timed rep=4 W11 cell_mpmc E64 w4 main rc=0 3.17002 wall=1.32 busy_out=0.004
+[2026-11-29T02:40:28Z] timed rep=4 W11 cell_mpmc E64 w4 main-aa rc=0 3.14057 wall=1.32 busy_out=0.006
+[2026-11-29T02:40:29Z] timed rep=4 W11 cell_mpmc E64 w4 fix rc=0 3.1933 wall=1.32 busy_out=0.003
+[2026-11-29T02:40:30Z] timed rep=4 W11 cell_spmc E64 w1 old rc=0 38.9349 wall=1.35 busy_out=0.004
+[2026-11-29T02:40:32Z] timed rep=4 W11 cell_spmc E64 w1 main rc=0 37.9458 wall=1.35 busy_out=0.002
+[2026-11-29T02:40:33Z] timed rep=4 W11 cell_spmc E64 w1 main-aa rc=0 38.0352 wall=1.35 busy_out=0.004
+[2026-11-29T02:40:34Z] timed rep=4 W11 cell_spmc E64 w1 fix rc=0 38.1886 wall=1.35 busy_out=0.004
+[2026-11-29T02:40:36Z] timed rep=4 W11 cell_spmc E64 w4 old rc=0 6.95684 wall=1.32 busy_out=0.015
+[2026-11-29T02:40:37Z] timed rep=4 W11 cell_spmc E64 w4 main rc=0 7.06418 wall=1.32 busy_out=0.003
+[2026-11-29T02:40:38Z] timed rep=4 W11 cell_spmc E64 w4 main-aa rc=0 7.04332 wall=1.32 busy_out=0.003
+[2026-11-29T02:40:40Z] timed rep=4 W11 cell_spmc E64 w4 fix rc=0 6.94826 wall=1.32 busy_out=0.003
+[2026-11-29T02:40:44Z] timed rep=5 W1 shim_generic E64 main rc=0 4.4007 wall=4.76 busy_out=0.004
+[2026-11-29T02:40:49Z] timed rep=5 W1 shim_generic E64 main-aa rc=0 4.39102 wall=4.77 busy_out=0.005
+[2026-11-29T02:40:54Z] timed rep=5 W1 shim_generic E64 fix rc=0 4.25985 wall=4.91 busy_out=0.007
+[2026-11-29T02:40:59Z] timed rep=5 W1 shim_generic E64 old rc=0 4.55106 wall=4.61 busy_out=0.005
+[2026-11-29T02:41:03Z] timed rep=5 W1 shim_generic_move E64 main rc=0 4.3419 wall=4.82 busy_out=0.003
+[2026-11-29T02:41:08Z] timed rep=5 W1 shim_generic_move E64 main-aa rc=0 4.44257 wall=4.72 busy_out=0.004
+[2026-11-29T02:41:13Z] timed rep=5 W1 shim_generic_move E64 fix rc=0 4.374 wall=4.78 busy_out=0.003
+[2026-11-29T02:41:18Z] timed rep=5 W1 shim_generic_move E64 old rc=0 4.24224 wall=4.93 busy_out=0.004
+[2026-11-29T02:41:19Z] timed rep=5 W1 shim_spsc E64 main rc=0 35.1519 wall=0.78 busy_out=0.001
+[2026-11-29T02:41:19Z] timed rep=5 W1 shim_spsc E64 main-aa rc=0 34.8609 wall=0.79 busy_out=0.004
+[2026-11-29T02:41:20Z] timed rep=5 W1 shim_spsc E64 fix rc=0 35.3377 wall=0.78 busy_out=0.007
+[2026-11-29T02:41:21Z] timed rep=5 W1 shim_spsc E64 old rc=0 32.4958 wall=0.83 busy_out=0.002
+[2026-11-29T02:41:30Z] timed rep=5 W10 mpmc_cell E64 main rc=0 4.5582 wall=8.99 busy_out=0.005
+[2026-11-29T02:41:39Z] timed rep=5 W10 mpmc_cell E64 main-aa rc=0 4.43395 wall=9.23 busy_out=0.003
+[2026-11-29T02:41:48Z] timed rep=5 W10 mpmc_cell E64 fix rc=0 4.77863 wall=8.58 busy_out=0.002
+[2026-11-29T02:41:57Z] timed rep=5 W10 mpmc_cell E64 old rc=0 4.50887 wall=9.08 busy_out=0.005
+[2026-11-29T02:41:58Z] timed rep=5 W10 spsc_cell E64 main rc=0 121.055 wall=1.04 busy_out=0.002
+[2026-11-29T02:41:59Z] timed rep=5 W10 spsc_cell E64 main-aa rc=0 122.824 wall=1.03 busy_out=0.002
+[2026-11-29T02:42:00Z] timed rep=5 W10 spsc_cell E64 fix rc=0 126.695 wall=1.00 busy_out=0.003
+[2026-11-29T02:42:01Z] timed rep=5 W10 spsc_cell E64 old rc=0 124.909 wall=1.01 busy_out=0.002
+[2026-11-29T02:42:01Z] timed rep=5 W9 split shim_mpsc 1:1 main rc=0 14.9255 wall=0.35 busy_out=0.005
+[2026-11-29T02:42:02Z] timed rep=5 W9 split shim_mpsc 1:1 main-aa rc=0 15.1216 wall=0.34 busy_out=0.002
+[2026-11-29T02:42:02Z] timed rep=5 W9 split shim_mpsc 1:1 fix rc=0 14.1892 wall=0.35 busy_out=0.000
+[2026-11-29T02:42:02Z] timed rep=5 W9 split shim_mpsc 1:1 old rc=0 15.3047 wall=0.34 busy_out=0.008
+[2026-11-29T02:42:03Z] timed rep=5 W9 split shim_mpsc 2:1 main rc=0 8.21954 wall=0.70 busy_out=0.002
+[2026-11-29T02:42:04Z] timed rep=5 W9 split shim_mpsc 2:1 main-aa rc=0 8.15838 wall=0.70 busy_out=0.001
+[2026-11-29T02:42:04Z] timed rep=5 W9 split shim_mpsc 2:1 fix rc=0 8.04058 wall=0.71 busy_out=0.002
+[2026-11-29T02:42:05Z] timed rep=5 W9 split shim_mpsc 2:1 old rc=0 7.98439 wall=0.71 busy_out=0.001
+[2026-11-29T02:42:06Z] timed rep=5 W9 split shim_mpsc 4:1 main rc=0 12.4326 wall=0.86 busy_out=0.003
+[2026-11-29T02:42:07Z] timed rep=5 W9 split shim_mpsc 4:1 main-aa rc=0 12.5674 wall=0.85 busy_out=0.001
+[2026-11-29T02:42:08Z] timed rep=5 W9 split shim_mpsc 4:1 fix rc=0 12.2015 wall=0.87 busy_out=0.001
+[2026-11-29T02:42:09Z] timed rep=5 W9 split shim_mpsc 4:1 old rc=0 12.5637 wall=0.85 busy_out=0.002
+[2026-11-29T02:42:10Z] timed rep=5 W9 split shim_mpsc 8:1 main rc=0 13.7969 wall=1.37 busy_out=0.002
+[2026-11-29T02:42:11Z] timed rep=5 W9 split shim_mpsc 8:1 main-aa rc=0 13.1316 wall=1.43 busy_out=0.004
+[2026-11-29T02:42:13Z] timed rep=5 W9 split shim_mpsc 8:1 fix rc=0 12.8861 wall=1.45 busy_out=0.004
+[2026-11-29T02:42:14Z] timed rep=5 W9 split shim_mpsc 8:1 old rc=0 13.7212 wall=1.38 busy_out=0.002
+[2026-11-29T02:42:16Z] timed rep=5 W11 cell_mpmc E64 w1 main rc=0 4.1444 wall=1.32 busy_out=0.001
+[2026-11-29T02:42:17Z] timed rep=5 W11 cell_mpmc E64 w1 main-aa rc=0 4.00003 wall=1.32 busy_out=0.001
+[2026-11-29T02:42:18Z] timed rep=5 W11 cell_mpmc E64 w1 fix rc=0 4.18599 wall=1.32 busy_out=0.009
+[2026-11-29T02:42:20Z] timed rep=5 W11 cell_mpmc E64 w1 old rc=0 4.18504 wall=1.32 busy_out=0.003
+[2026-11-29T02:42:21Z] timed rep=5 W11 cell_mpmc E64 w4 main rc=0 3.16051 wall=1.32 busy_out=0.002
+[2026-11-29T02:42:22Z] timed rep=5 W11 cell_mpmc E64 w4 main-aa rc=0 3.14909 wall=1.32 busy_out=0.002
+[2026-11-29T02:42:23Z] timed rep=5 W11 cell_mpmc E64 w4 fix rc=0 3.12777 wall=1.32 busy_out=0.003
+[2026-11-29T02:42:25Z] timed rep=5 W11 cell_mpmc E64 w4 old rc=0 3.21433 wall=1.32 busy_out=0.015
+[2026-11-29T02:42:26Z] timed rep=5 W11 cell_spmc E64 w1 main rc=0 38.0099 wall=1.35 busy_out=0.003
+[2026-11-29T02:42:28Z] timed rep=5 W11 cell_spmc E64 w1 main-aa rc=0 38.019 wall=1.35 busy_out=0.002
+[2026-11-29T02:42:29Z] timed rep=5 W11 cell_spmc E64 w1 fix rc=0 38.4621 wall=1.35 busy_out=0.002
+[2026-11-29T02:42:30Z] timed rep=5 W11 cell_spmc E64 w1 old rc=0 38.726 wall=1.35 busy_out=0.002
+[2026-11-29T02:42:32Z] timed rep=5 W11 cell_spmc E64 w4 main rc=0 7.13254 wall=1.32 busy_out=0.002
+[2026-11-29T02:42:33Z] timed rep=5 W11 cell_spmc E64 w4 main-aa rc=0 7.06009 wall=1.32 busy_out=0.003
+[2026-11-29T02:42:34Z] timed rep=5 W11 cell_spmc E64 w4 fix rc=0 6.99091 wall=1.32 busy_out=0.001
+[2026-11-29T02:42:35Z] timed rep=5 W11 cell_spmc E64 w4 old rc=0 7.0913 wall=1.32 busy_out=0.003
+[2026-11-29T02:42:40Z] timed rep=6 W1 shim_generic E64 main-aa rc=0 4.26084 wall=4.91 busy_out=0.005
+[2026-11-29T02:42:45Z] timed rep=6 W1 shim_generic E64 fix rc=0 4.48987 wall=4.67 busy_out=0.002
+[2026-11-29T02:42:50Z] timed rep=6 W1 shim_generic E64 old rc=0 4.47702 wall=4.68 busy_out=0.002
+[2026-11-29T02:42:55Z] timed rep=6 W1 shim_generic E64 main rc=0 4.19926 wall=4.98 busy_out=0.007
+[2026-11-29T02:43:00Z] timed rep=6 W1 shim_generic_move E64 main-aa rc=0 4.37462 wall=4.79 busy_out=0.005
+[2026-11-29T02:43:04Z] timed rep=6 W1 shim_generic_move E64 fix rc=0 4.50334 wall=4.65 busy_out=0.002
+[2026-11-29T02:43:09Z] timed rep=6 W1 shim_generic_move E64 old rc=0 4.40231 wall=4.76 busy_out=0.002
+[2026-11-29T02:43:14Z] timed rep=6 W1 shim_generic_move E64 main rc=0 4.31794 wall=4.85 busy_out=0.003
+[2026-11-29T02:43:15Z] timed rep=6 W1 shim_spsc E64 main-aa rc=0 34.526 wall=0.79 busy_out=0.002
+[2026-11-29T02:43:15Z] timed rep=6 W1 shim_spsc E64 fix rc=0 35.2471 wall=0.78 busy_out=0.001
+[2026-11-29T02:43:16Z] timed rep=6 W1 shim_spsc E64 old rc=0 32.6014 wall=0.83 busy_out=0.001
+[2026-11-29T02:43:17Z] timed rep=6 W1 shim_spsc E64 main rc=0 34.7673 wall=0.79 busy_out=0.001
+[2026-11-29T02:43:26Z] timed rep=6 W10 mpmc_cell E64 main-aa rc=0 4.5149 wall=9.07 busy_out=0.005
+[2026-11-29T02:43:34Z] timed rep=6 W10 mpmc_cell E64 fix rc=0 4.96306 wall=8.27 busy_out=0.002
+[2026-11-29T02:43:43Z] timed rep=6 W10 mpmc_cell E64 old rc=0 4.6268 wall=8.86 busy_out=0.005
+[2026-11-29T02:43:52Z] timed rep=6 W10 mpmc_cell E64 main rc=0 4.40229 wall=9.30 busy_out=0.002
+[2026-11-29T02:43:53Z] timed rep=6 W10 spsc_cell E64 main-aa rc=0 125.576 wall=1.01 busy_out=0.003
+[2026-11-29T02:43:54Z] timed rep=6 W10 spsc_cell E64 fix rc=0 125.167 wall=1.01 busy_out=0.003
+[2026-11-29T02:43:55Z] timed rep=6 W10 spsc_cell E64 old rc=0 130.541 wall=0.98 busy_out=0.010
+[2026-11-29T02:43:56Z] timed rep=6 W10 spsc_cell E64 main rc=0 125.508 wall=1.01 busy_out=0.012
+[2026-11-29T02:43:57Z] timed rep=6 W9 split shim_mpsc 1:1 main-aa rc=0 14.7675 wall=0.35 busy_out=0.003
+[2026-11-29T02:43:57Z] timed rep=6 W9 split shim_mpsc 1:1 fix rc=0 14.2353 wall=0.35 busy_out=0.001
+[2026-11-29T02:43:58Z] timed rep=6 W9 split shim_mpsc 1:1 old rc=0 15.3013 wall=0.34 busy_out=0.003
+[2026-11-29T02:43:58Z] timed rep=6 W9 split shim_mpsc 1:1 main rc=0 15.1077 wall=0.35 busy_out=0.000
+[2026-11-29T02:43:59Z] timed rep=6 W9 split shim_mpsc 2:1 main-aa rc=0 8.28756 wall=0.70 busy_out=0.003
+[2026-11-29T02:43:59Z] timed rep=6 W9 split shim_mpsc 2:1 fix rc=0 8.03516 wall=0.71 busy_out=0.007
+[2026-11-29T02:44:00Z] timed rep=6 W9 split shim_mpsc 2:1 old rc=0 7.88599 wall=0.72 busy_out=0.025
+[2026-11-29T02:44:01Z] timed rep=6 W9 split shim_mpsc 2:1 main rc=0 8.13155 wall=0.70 busy_out=0.007
+[2026-11-29T02:44:02Z] timed rep=6 W9 split shim_mpsc 4:1 main-aa rc=0 12.3926 wall=0.86 busy_out=0.004
+[2026-11-29T02:44:02Z] timed rep=6 W9 split shim_mpsc 4:1 fix rc=0 12.1171 wall=0.87 busy_out=0.001
+[2026-11-29T02:44:03Z] timed rep=6 W9 split shim_mpsc 4:1 old rc=0 12.6729 wall=0.84 busy_out=0.003
+[2026-11-29T02:44:04Z] timed rep=6 W9 split shim_mpsc 4:1 main rc=0 12.3103 wall=0.86 busy_out=0.002
+[2026-11-29T02:44:06Z] timed rep=6 W9 split shim_mpsc 8:1 main-aa rc=0 13.5432 wall=1.39 busy_out=0.003
+[2026-11-29T02:44:07Z] timed rep=6 W9 split shim_mpsc 8:1 fix rc=0 13.4257 wall=1.40 busy_out=0.001
+[2026-11-29T02:44:08Z] timed rep=6 W9 split shim_mpsc 8:1 old rc=0 13.5764 wall=1.39 busy_out=0.004
+[2026-11-29T02:44:10Z] timed rep=6 W9 split shim_mpsc 8:1 main rc=0 13.0218 wall=1.44 busy_out=0.003
+[2026-11-29T02:44:11Z] timed rep=6 W11 cell_mpmc E64 w1 main-aa rc=0 4.25351 wall=1.32 busy_out=0.003
+[2026-11-29T02:44:12Z] timed rep=6 W11 cell_mpmc E64 w1 fix rc=0 4.2553 wall=1.32 busy_out=0.003
+[2026-11-29T02:44:14Z] timed rep=6 W11 cell_mpmc E64 w1 old rc=0 4.0978 wall=1.32 busy_out=0.002
+[2026-11-29T02:44:15Z] timed rep=6 W11 cell_mpmc E64 w1 main rc=0 4.08298 wall=1.32 busy_out=0.003
+[2026-11-29T02:44:16Z] timed rep=6 W11 cell_mpmc E64 w4 main-aa rc=0 3.19564 wall=1.32 busy_out=0.002
+[2026-11-29T02:44:18Z] timed rep=6 W11 cell_mpmc E64 w4 fix rc=0 3.15489 wall=1.32 busy_out=0.003
+[2026-11-29T02:44:19Z] timed rep=6 W11 cell_mpmc E64 w4 old rc=0 3.22127 wall=1.32 busy_out=0.006
+[2026-11-29T02:44:20Z] timed rep=6 W11 cell_mpmc E64 w4 main rc=0 3.1929 wall=1.32 busy_out=0.003
+[2026-11-29T02:44:22Z] timed rep=6 W11 cell_spmc E64 w1 main-aa rc=0 37.8135 wall=1.35 busy_out=0.010
+[2026-11-29T02:44:23Z] timed rep=6 W11 cell_spmc E64 w1 fix rc=0 38.1817 wall=1.35 busy_out=0.002
+[2026-11-29T02:44:24Z] timed rep=6 W11 cell_spmc E64 w1 old rc=0 39.0432 wall=1.35 busy_out=0.001
+[2026-11-29T02:44:26Z] timed rep=6 W11 cell_spmc E64 w1 main rc=0 37.8726 wall=1.35 busy_out=0.003
+[2026-11-29T02:44:27Z] timed rep=6 W11 cell_spmc E64 w4 main-aa rc=0 7.12066 wall=1.32 busy_out=0.017
+[2026-11-29T02:44:28Z] timed rep=6 W11 cell_spmc E64 w4 fix rc=0 7.11696 wall=1.32 busy_out=0.002
+[2026-11-29T02:44:30Z] timed rep=6 W11 cell_spmc E64 w4 old rc=0 6.97162 wall=1.32 busy_out=0.013
+[2026-11-29T02:44:31Z] timed rep=6 W11 cell_spmc E64 w4 main rc=0 7.10796 wall=1.32 busy_out=0.005
+[2026-11-29T02:44:36Z] timed rep=7 W1 shim_generic E64 fix rc=0 4.22394 wall=4.95 busy_out=0.002
+[2026-11-29T02:44:41Z] timed rep=7 W1 shim_generic E64 old rc=0 4.29301 wall=4.87 busy_out=0.006
+[2026-11-29T02:44:45Z] timed rep=7 W1 shim_generic E64 main rc=0 4.53772 wall=4.62 busy_out=0.007
+[2026-11-29T02:44:50Z] timed rep=7 W1 shim_generic E64 main-aa rc=0 4.30736 wall=4.85 busy_out=0.002
+[2026-11-29T02:44:55Z] timed rep=7 W1 shim_generic_move E64 fix rc=0 4.46484 wall=4.69 busy_out=0.003
+[2026-11-29T02:45:00Z] timed rep=7 W1 shim_generic_move E64 old rc=0 4.33802 wall=4.82 busy_out=0.006
+[2026-11-29T02:45:05Z] timed rep=7 W1 shim_generic_move E64 main rc=0 4.28615 wall=4.88 busy_out=0.005
+[2026-11-29T02:45:10Z] timed rep=7 W1 shim_generic_move E64 main-aa rc=0 4.18285 wall=4.99 busy_out=0.002
+[2026-11-29T02:45:10Z] timed rep=7 W1 shim_spsc E64 fix rc=0 35.1632 wall=0.78 busy_out=0.003
+[2026-11-29T02:45:11Z] timed rep=7 W1 shim_spsc E64 old rc=0 32.6811 wall=0.82 busy_out=0.003
+[2026-11-29T02:45:12Z] timed rep=7 W1 shim_spsc E64 main rc=0 34.5728 wall=0.79 busy_out=0.005
+[2026-11-29T02:45:13Z] timed rep=7 W1 shim_spsc E64 main-aa rc=0 34.7223 wall=0.79 busy_out=0.003
+[2026-11-29T02:45:21Z] timed rep=7 W10 mpmc_cell E64 fix rc=0 4.94497 wall=8.30 busy_out=0.002
+[2026-11-29T02:45:30Z] timed rep=7 W10 mpmc_cell E64 old rc=0 4.66851 wall=8.78 busy_out=0.006
+[2026-11-29T02:45:39Z] timed rep=7 W10 mpmc_cell E64 main rc=0 4.32619 wall=9.46 busy_out=0.003
+[2026-11-29T02:45:48Z] timed rep=7 W10 mpmc_cell E64 main-aa rc=0 4.5994 wall=8.91 busy_out=0.004
+[2026-11-29T02:45:49Z] timed rep=7 W10 spsc_cell E64 fix rc=0 126.174 wall=1.01 busy_out=0.003
+[2026-11-29T02:45:50Z] timed rep=7 W10 spsc_cell E64 old rc=0 126.272 wall=1.01 busy_out=0.004
+[2026-11-29T02:45:51Z] timed rep=7 W10 spsc_cell E64 main rc=0 124.039 wall=1.02 busy_out=0.003
+[2026-11-29T02:45:52Z] timed rep=7 W10 spsc_cell E64 main-aa rc=0 127.332 wall=1.00 busy_out=0.004
+[2026-11-29T02:45:53Z] timed rep=7 W9 split shim_mpsc 1:1 fix rc=0 14.2366 wall=0.35 busy_out=0.003
+[2026-11-29T02:45:53Z] timed rep=7 W9 split shim_mpsc 1:1 old rc=0 15.2418 wall=0.34 busy_out=0.000
+[2026-11-29T02:45:53Z] timed rep=7 W9 split shim_mpsc 1:1 main rc=0 15.0774 wall=0.35 busy_out=0.001
+[2026-11-29T02:45:54Z] timed rep=7 W9 split shim_mpsc 1:1 main-aa rc=0 14.9785 wall=0.35 busy_out=0.001
+[2026-11-29T02:45:54Z] timed rep=7 W9 split shim_mpsc 2:1 fix rc=0 7.99825 wall=0.71 busy_out=0.002
+[2026-11-29T02:45:55Z] timed rep=7 W9 split shim_mpsc 2:1 old rc=0 8.05605 wall=0.71 busy_out=0.001
+[2026-11-29T02:45:56Z] timed rep=7 W9 split shim_mpsc 2:1 main rc=0 8.37434 wall=0.69 busy_out=0.003
+[2026-11-29T02:45:57Z] timed rep=7 W9 split shim_mpsc 2:1 main-aa rc=0 7.90862 wall=0.72 busy_out=0.003
+[2026-11-29T02:45:57Z] timed rep=7 W9 split shim_mpsc 4:1 fix rc=0 12.6587 wall=0.84 busy_out=0.007
+[2026-11-29T02:45:58Z] timed rep=7 W9 split shim_mpsc 4:1 old rc=0 12.4951 wall=0.85 busy_out=0.013
+[2026-11-29T02:45:59Z] timed rep=7 W9 split shim_mpsc 4:1 main rc=0 12.3906 wall=0.86 busy_out=0.005
+[2026-11-29T02:46:00Z] timed rep=7 W9 split shim_mpsc 4:1 main-aa rc=0 12.2638 wall=0.86 busy_out=0.002
+[2026-11-29T02:46:01Z] timed rep=7 W9 split shim_mpsc 8:1 fix rc=0 13.5478 wall=1.39 busy_out=0.004
+[2026-11-29T02:46:03Z] timed rep=7 W9 split shim_mpsc 8:1 old rc=0 13.3708 wall=1.41 busy_out=0.005
+[2026-11-29T02:46:04Z] timed rep=7 W9 split shim_mpsc 8:1 main rc=0 13.1622 wall=1.43 busy_out=0.013
+[2026-11-29T02:46:06Z] timed rep=7 W9 split shim_mpsc 8:1 main-aa rc=0 13.2006 wall=1.42 busy_out=0.002
+[2026-11-29T02:46:07Z] timed rep=7 W11 cell_mpmc E64 w1 fix rc=0 4.31031 wall=1.32 busy_out=0.001
+[2026-11-29T02:46:08Z] timed rep=7 W11 cell_mpmc E64 w1 old rc=0 4.29501 wall=1.32 busy_out=0.002
+[2026-11-29T02:46:10Z] timed rep=7 W11 cell_mpmc E64 w1 main rc=0 4.20977 wall=1.32 busy_out=0.002
+[2026-11-29T02:46:11Z] timed rep=7 W11 cell_mpmc E64 w1 main-aa rc=0 4.22148 wall=1.32 busy_out=0.005
+[2026-11-29T02:46:12Z] timed rep=7 W11 cell_mpmc E64 w4 fix rc=0 3.18417 wall=1.32 busy_out=0.003
+[2026-11-29T02:46:14Z] timed rep=7 W11 cell_mpmc E64 w4 old rc=0 3.23569 wall=1.32 busy_out=0.004
+[2026-11-29T02:46:15Z] timed rep=7 W11 cell_mpmc E64 w4 main rc=0 3.17014 wall=1.32 busy_out=0.003
+[2026-11-29T02:46:16Z] timed rep=7 W11 cell_mpmc E64 w4 main-aa rc=0 3.15976 wall=1.32 busy_out=0.001
+[2026-11-29T02:46:18Z] timed rep=7 W11 cell_spmc E64 w1 fix rc=0 38.3557 wall=1.35 busy_out=0.002
+[2026-11-29T02:46:19Z] timed rep=7 W11 cell_spmc E64 w1 old rc=0 39.0025 wall=1.35 busy_out=0.002
+[2026-11-29T02:46:20Z] timed rep=7 W11 cell_spmc E64 w1 main rc=0 37.9988 wall=1.35 busy_out=0.003
+[2026-11-29T02:46:22Z] timed rep=7 W11 cell_spmc E64 w1 main-aa rc=0 37.9433 wall=1.35 busy_out=0.003
+[2026-11-29T02:46:23Z] timed rep=7 W11 cell_spmc E64 w4 fix rc=0 6.94292 wall=1.32 busy_out=0.004
+[2026-11-29T02:46:24Z] timed rep=7 W11 cell_spmc E64 w4 old rc=0 6.95886 wall=1.32 busy_out=0.008
+[2026-11-29T02:46:26Z] timed rep=7 W11 cell_spmc E64 w4 main rc=0 6.94452 wall=1.32 busy_out=0.002
+[2026-11-29T02:46:27Z] timed rep=7 W11 cell_spmc E64 w4 main-aa rc=0 7.06909 wall=1.32 busy_out=0.002
+[2026-11-29T02:46:32Z] timed rep=8 W1 shim_generic E64 old rc=0 4.38372 wall=4.78 busy_out=0.006
+[2026-11-29T02:46:36Z] timed rep=8 W1 shim_generic E64 main rc=0 4.55608 wall=4.60 busy_out=0.002
+[2026-11-29T02:46:41Z] timed rep=8 W1 shim_generic E64 main-aa rc=0 4.40949 wall=4.75 busy_out=0.004
+[2026-11-29T02:46:46Z] timed rep=8 W1 shim_generic E64 fix rc=0 4.38905 wall=4.77 busy_out=0.004
+[2026-11-29T02:46:51Z] timed rep=8 W1 shim_generic_move E64 old rc=0 4.41102 wall=4.75 busy_out=0.002
+[2026-11-29T02:46:56Z] timed rep=8 W1 shim_generic_move E64 main rc=0 4.12166 wall=5.07 busy_out=0.002
+[2026-11-29T02:47:01Z] timed rep=8 W1 shim_generic_move E64 main-aa rc=0 4.21145 wall=4.96 busy_out=0.006
+[2026-11-29T02:47:06Z] timed rep=8 W1 shim_generic_move E64 fix rc=0 4.05047 wall=5.15 busy_out=0.004
+[2026-11-29T02:47:07Z] timed rep=8 W1 shim_spsc E64 old rc=0 32.4373 wall=0.83 busy_out=0.001
+[2026-11-29T02:47:07Z] timed rep=8 W1 shim_spsc E64 main rc=0 34.3191 wall=0.80 busy_out=0.001
+[2026-11-29T02:47:08Z] timed rep=8 W1 shim_spsc E64 main-aa rc=0 35.1547 wall=0.78 busy_out=0.002
+[2026-11-29T02:47:09Z] timed rep=8 W1 shim_spsc E64 fix rc=0 35.2739 wall=0.78 busy_out=0.011
+[2026-11-29T02:47:18Z] timed rep=8 W10 mpmc_cell E64 old rc=0 4.57006 wall=8.97 busy_out=0.003
+[2026-11-29T02:47:27Z] timed rep=8 W10 mpmc_cell E64 main rc=0 4.57957 wall=8.95 busy_out=0.004
+[2026-11-29T02:47:36Z] timed rep=8 W10 mpmc_cell E64 main-aa rc=0 4.45109 wall=9.20 busy_out=0.005
+[2026-11-29T02:47:45Z] timed rep=8 W10 mpmc_cell E64 fix rc=0 4.73562 wall=8.66 busy_out=0.004
+[2026-11-29T02:47:46Z] timed rep=8 W10 spsc_cell E64 old rc=0 126.216 wall=1.01 busy_out=0.010
+[2026-11-29T02:47:47Z] timed rep=8 W10 spsc_cell E64 main rc=0 122.06 wall=1.03 busy_out=0.006
+[2026-11-29T02:47:48Z] timed rep=8 W10 spsc_cell E64 main-aa rc=0 123.762 wall=1.02 busy_out=0.003
+[2026-11-29T02:47:49Z] timed rep=8 W10 spsc_cell E64 fix rc=0 121.977 wall=1.03 busy_out=0.003
+[2026-11-29T02:47:49Z] timed rep=8 W9 split shim_mpsc 1:1 old rc=0 15.243 wall=0.34 busy_out=0.003
+[2026-11-29T02:47:49Z] timed rep=8 W9 split shim_mpsc 1:1 main rc=0 15.1037 wall=0.35 busy_out=0.001
+[2026-11-29T02:47:50Z] timed rep=8 W9 split shim_mpsc 1:1 main-aa rc=0 15.0766 wall=0.35 busy_out=0.000
+[2026-11-29T02:47:50Z] timed rep=8 W9 split shim_mpsc 1:1 fix rc=0 14.2542 wall=0.35 busy_out=0.001
+[2026-11-29T02:47:51Z] timed rep=8 W9 split shim_mpsc 2:1 old rc=0 8.11607 wall=0.71 busy_out=0.002
+[2026-11-29T02:47:52Z] timed rep=8 W9 split shim_mpsc 2:1 main rc=0 8.18198 wall=0.70 busy_out=0.004
+[2026-11-29T02:47:52Z] timed rep=8 W9 split shim_mpsc 2:1 main-aa rc=0 8.15611 wall=0.70 busy_out=0.000
+[2026-11-29T02:47:53Z] timed rep=8 W9 split shim_mpsc 2:1 fix rc=0 7.77134 wall=0.73 busy_out=0.003
+[2026-11-29T02:47:54Z] timed rep=8 W9 split shim_mpsc 4:1 old rc=0 12.6828 wall=0.84 busy_out=0.003
+[2026-11-29T02:47:55Z] timed rep=8 W9 split shim_mpsc 4:1 main rc=0 12.5226 wall=0.85 busy_out=0.004
+[2026-11-29T02:47:56Z] timed rep=8 W9 split shim_mpsc 4:1 main-aa rc=0 12.24 wall=0.87 busy_out=0.002
+[2026-11-29T02:47:56Z] timed rep=8 W9 split shim_mpsc 4:1 fix rc=0 12.4967 wall=0.85 busy_out=0.002
+[2026-11-29T02:47:58Z] timed rep=8 W9 split shim_mpsc 8:1 old rc=0 13.3292 wall=1.41 busy_out=0.003
+[2026-11-29T02:47:59Z] timed rep=8 W9 split shim_mpsc 8:1 main rc=0 13.1462 wall=1.43 busy_out=0.003
+[2026-11-29T02:48:01Z] timed rep=8 W9 split shim_mpsc 8:1 main-aa rc=0 13.284 wall=1.42 busy_out=0.012
+[2026-11-29T02:48:02Z] timed rep=8 W9 split shim_mpsc 8:1 fix rc=0 13.3374 wall=1.41 busy_out=0.003
+[2026-11-29T02:48:03Z] timed rep=8 W11 cell_mpmc E64 w1 old rc=0 4.3489 wall=1.32 busy_out=0.004
+[2026-11-29T02:48:05Z] timed rep=8 W11 cell_mpmc E64 w1 main rc=0 4.35547 wall=1.32 busy_out=0.003
+[2026-11-29T02:48:06Z] timed rep=8 W11 cell_mpmc E64 w1 main-aa rc=0 4.14191 wall=1.32 busy_out=0.002
+[2026-11-29T02:48:07Z] timed rep=8 W11 cell_mpmc E64 w1 fix rc=0 4.31177 wall=1.32 busy_out=0.008
+[2026-11-29T02:48:09Z] timed rep=8 W11 cell_mpmc E64 w4 old rc=0 3.21006 wall=1.32 busy_out=0.008
+[2026-11-29T02:48:10Z] timed rep=8 W11 cell_mpmc E64 w4 main rc=0 3.20075 wall=1.32 busy_out=0.002
+[2026-11-29T02:48:11Z] timed rep=8 W11 cell_mpmc E64 w4 main-aa rc=0 3.18711 wall=1.32 busy_out=0.002
+[2026-11-29T02:48:13Z] timed rep=8 W11 cell_mpmc E64 w4 fix rc=0 3.14185 wall=1.32 busy_out=0.005
+[2026-11-29T02:48:14Z] timed rep=8 W11 cell_spmc E64 w1 old rc=0 38.862 wall=1.35 busy_out=0.005
+[2026-11-29T02:48:15Z] timed rep=8 W11 cell_spmc E64 w1 main rc=0 37.9274 wall=1.35 busy_out=0.002
+[2026-11-29T02:48:17Z] timed rep=8 W11 cell_spmc E64 w1 main-aa rc=0 38.1113 wall=1.35 busy_out=0.003
+[2026-11-29T02:48:18Z] timed rep=8 W11 cell_spmc E64 w1 fix rc=0 38.3279 wall=1.35 busy_out=0.004
+[2026-11-29T02:48:19Z] timed rep=8 W11 cell_spmc E64 w4 old rc=0 7.19942 wall=1.32 busy_out=0.003
+[2026-11-29T02:48:21Z] timed rep=8 W11 cell_spmc E64 w4 main rc=0 7.00924 wall=1.32 busy_out=0.002
+[2026-11-29T02:48:22Z] timed rep=8 W11 cell_spmc E64 w4 main-aa rc=0 7.16803 wall=1.32 busy_out=0.002
+[2026-11-29T02:48:23Z] timed rep=8 W11 cell_spmc E64 w4 fix rc=0 6.90686 wall=1.32 busy_out=0.002
+[2026-11-29T02:48:28Z] timed rep=9 W1 shim_generic E64 main rc=0 4.58286 wall=4.58 busy_out=0.004
+[2026-11-29T02:48:33Z] timed rep=9 W1 shim_generic E64 main-aa rc=0 4.15469 wall=5.03 busy_out=0.006
+[2026-11-29T02:48:38Z] timed rep=9 W1 shim_generic E64 fix rc=0 4.27688 wall=4.89 busy_out=0.003
+[2026-11-29T02:48:43Z] timed rep=9 W1 shim_generic E64 old rc=0 4.39385 wall=4.77 busy_out=0.004
+[2026-11-29T02:48:47Z] timed rep=9 W1 shim_generic_move E64 main rc=0 4.38274 wall=4.78 busy_out=0.005
+[2026-11-29T02:48:52Z] timed rep=9 W1 shim_generic_move E64 main-aa rc=0 4.49693 wall=4.66 busy_out=0.002
+[2026-11-29T02:48:57Z] timed rep=9 W1 shim_generic_move E64 fix rc=0 4.3483 wall=4.81 busy_out=0.004
+[2026-11-29T02:49:02Z] timed rep=9 W1 shim_generic_move E64 old rc=0 4.23312 wall=4.94 busy_out=0.008
+[2026-11-29T02:49:03Z] timed rep=9 W1 shim_spsc E64 main rc=0 34.83 wall=0.79 busy_out=0.007
+[2026-11-29T02:49:03Z] timed rep=9 W1 shim_spsc E64 main-aa rc=0 34.4001 wall=0.79 busy_out=0.005
+[2026-11-29T02:49:04Z] timed rep=9 W1 shim_spsc E64 fix rc=0 34.873 wall=0.79 busy_out=0.004
+[2026-11-29T02:49:05Z] timed rep=9 W1 shim_spsc E64 old rc=0 31.6782 wall=0.84 busy_out=0.005
+[2026-11-29T02:49:15Z] timed rep=9 W10 mpmc_cell E64 main rc=0 4.25001 wall=9.62 busy_out=0.006
+[2026-11-29T02:49:24Z] timed rep=9 W10 mpmc_cell E64 main-aa rc=0 4.18819 wall=9.76 busy_out=0.003
+[2026-11-29T02:49:33Z] timed rep=9 W10 mpmc_cell E64 fix rc=0 4.86476 wall=8.43 busy_out=0.006
+[2026-11-29T02:49:42Z] timed rep=9 W10 mpmc_cell E64 old rc=0 4.4413 wall=9.22 busy_out=0.003
+[2026-11-29T02:49:43Z] timed rep=9 W10 spsc_cell E64 main rc=0 126.958 wall=1.00 busy_out=0.002
+[2026-11-29T02:49:44Z] timed rep=9 W10 spsc_cell E64 main-aa rc=0 121.208 wall=1.04 busy_out=0.003
+[2026-11-29T02:49:45Z] timed rep=9 W10 spsc_cell E64 fix rc=0 124.091 wall=1.02 busy_out=0.002
+[2026-11-29T02:49:46Z] timed rep=9 W10 spsc_cell E64 old rc=0 122.545 wall=1.03 busy_out=0.003
+[2026-11-29T02:49:47Z] timed rep=9 W9 split shim_mpsc 1:1 main rc=0 15.0172 wall=0.35 busy_out=0.000
+[2026-11-29T02:49:47Z] timed rep=9 W9 split shim_mpsc 1:1 main-aa rc=0 15.1432 wall=0.35 busy_out=0.001
+[2026-11-29T02:49:47Z] timed rep=9 W9 split shim_mpsc 1:1 fix rc=0 14.2097 wall=0.35 busy_out=0.001
+[2026-11-29T02:49:48Z] timed rep=9 W9 split shim_mpsc 1:1 old rc=0 15.3039 wall=0.34 busy_out=0.007
+[2026-11-29T02:49:48Z] timed rep=9 W9 split shim_mpsc 2:1 main rc=0 8.18161 wall=0.70 busy_out=0.004
+[2026-11-29T02:49:49Z] timed rep=9 W9 split shim_mpsc 2:1 main-aa rc=0 8.29405 wall=0.69 busy_out=0.013
+[2026-11-29T02:49:50Z] timed rep=9 W9 split shim_mpsc 2:1 fix rc=0 7.85014 wall=0.72 busy_out=0.003
+[2026-11-29T02:49:50Z] timed rep=9 W9 split shim_mpsc 2:1 old rc=0 8.07098 wall=0.71 busy_out=0.001
+[2026-11-29T02:49:51Z] timed rep=9 W9 split shim_mpsc 4:1 main rc=0 12.4878 wall=0.85 busy_out=0.002
+[2026-11-29T02:49:52Z] timed rep=9 W9 split shim_mpsc 4:1 main-aa rc=0 12.9845 wall=0.83 busy_out=0.002
+[2026-11-29T02:49:53Z] timed rep=9 W9 split shim_mpsc 4:1 fix rc=0 12.2293 wall=0.87 busy_out=0.001
+[2026-11-29T02:49:54Z] timed rep=9 W9 split shim_mpsc 4:1 old rc=0 12.5241 wall=0.85 busy_out=0.001
+[2026-11-29T02:49:55Z] timed rep=9 W9 split shim_mpsc 8:1 main rc=0 12.8146 wall=1.46 busy_out=0.002
+[2026-11-29T02:49:57Z] timed rep=9 W9 split shim_mpsc 8:1 main-aa rc=0 13.3532 wall=1.41 busy_out=0.002
+[2026-11-29T02:49:58Z] timed rep=9 W9 split shim_mpsc 8:1 fix rc=0 13.3133 wall=1.41 busy_out=0.002
+[2026-11-29T02:49:59Z] timed rep=9 W9 split shim_mpsc 8:1 old rc=0 13.6228 wall=1.39 busy_out=0.002
+[2026-11-29T02:50:01Z] timed rep=9 W11 cell_mpmc E64 w1 main rc=0 4.10144 wall=1.32 busy_out=0.001
+[2026-11-29T02:50:02Z] timed rep=9 W11 cell_mpmc E64 w1 main-aa rc=0 4.19481 wall=1.32 busy_out=0.017
+[2026-11-29T02:50:03Z] timed rep=9 W11 cell_mpmc E64 w1 fix rc=0 4.20616 wall=1.32 busy_out=0.003
+[2026-11-29T02:50:05Z] timed rep=9 W11 cell_mpmc E64 w1 old rc=0 4.18028 wall=1.32 busy_out=0.002
+[2026-11-29T02:50:06Z] timed rep=9 W11 cell_mpmc E64 w4 main rc=0 3.2086 wall=1.32 busy_out=0.002
+[2026-11-29T02:50:07Z] timed rep=9 W11 cell_mpmc E64 w4 main-aa rc=0 3.17391 wall=1.32 busy_out=0.001
+[2026-11-29T02:50:09Z] timed rep=9 W11 cell_mpmc E64 w4 fix rc=0 3.21131 wall=1.32 busy_out=0.003
+[2026-11-29T02:50:10Z] timed rep=9 W11 cell_mpmc E64 w4 old rc=0 3.23848 wall=1.32 busy_out=0.008
+[2026-11-29T02:50:11Z] timed rep=9 W11 cell_spmc E64 w1 main rc=0 38.1101 wall=1.35 busy_out=0.004
+[2026-11-29T02:50:13Z] timed rep=9 W11 cell_spmc E64 w1 main-aa rc=0 37.9459 wall=1.35 busy_out=0.001
+[2026-11-29T02:50:14Z] timed rep=9 W11 cell_spmc E64 w1 fix rc=0 38.1903 wall=1.35 busy_out=0.002
+[2026-11-29T02:50:15Z] timed rep=9 W11 cell_spmc E64 w1 old rc=0 38.8922 wall=1.35 busy_out=0.004
+[2026-11-29T02:50:17Z] timed rep=9 W11 cell_spmc E64 w4 main rc=0 7.14709 wall=1.32 busy_out=0.002
+[2026-11-29T02:50:18Z] timed rep=9 W11 cell_spmc E64 w4 main-aa rc=0 7.02064 wall=1.32 busy_out=0.002
+[2026-11-29T02:50:19Z] timed rep=9 W11 cell_spmc E64 w4 fix rc=0 7.2411 wall=1.32 busy_out=0.002
+[2026-11-29T02:50:21Z] timed rep=9 W11 cell_spmc E64 w4 old rc=0 7.10761 wall=1.32 busy_out=0.001
+[2026-11-29T02:50:25Z] timed rep=10 W1 shim_generic E64 main-aa rc=0 4.45291 wall=4.70 busy_out=0.004
+[2026-11-29T02:50:30Z] timed rep=10 W1 shim_generic E64 fix rc=0 4.30511 wall=4.86 busy_out=0.003
+[2026-11-29T02:50:35Z] timed rep=10 W1 shim_generic E64 old rc=0 4.62493 wall=4.54 busy_out=0.006
+[2026-11-29T02:50:39Z] timed rep=10 W1 shim_generic E64 main rc=0 4.94832 wall=4.26 busy_out=0.002
+[2026-11-29T02:50:44Z] timed rep=10 W1 shim_generic_move E64 main-aa rc=0 4.30203 wall=4.86 busy_out=0.003
+[2026-11-29T02:50:49Z] timed rep=10 W1 shim_generic_move E64 fix rc=0 4.14948 wall=5.03 busy_out=0.003
+[2026-11-29T02:50:54Z] timed rep=10 W1 shim_generic_move E64 old rc=0 4.35007 wall=4.81 busy_out=0.003
+[2026-11-29T02:50:59Z] timed rep=10 W1 shim_generic_move E64 main rc=0 4.36153 wall=4.80 busy_out=0.002
+[2026-11-29T02:50:59Z] timed rep=10 W1 shim_spsc E64 main-aa rc=0 34.5417 wall=0.79 busy_out=0.001
+[2026-11-29T02:51:00Z] timed rep=10 W1 shim_spsc E64 fix rc=0 34.3427 wall=0.80 busy_out=0.003
+[2026-11-29T02:51:01Z] timed rep=10 W1 shim_spsc E64 old rc=0 32.3609 wall=0.83 busy_out=0.003
+[2026-11-29T02:51:02Z] timed rep=10 W1 shim_spsc E64 main rc=0 34.6288 wall=0.79 busy_out=0.001
+[2026-11-29T02:51:11Z] timed rep=10 W10 mpmc_cell E64 main-aa rc=0 4.35322 wall=9.40 busy_out=0.005
+[2026-11-29T02:51:20Z] timed rep=10 W10 mpmc_cell E64 fix rc=0 4.85754 wall=8.45 busy_out=0.003
+[2026-11-29T02:51:29Z] timed rep=10 W10 mpmc_cell E64 old rc=0 4.49818 wall=9.11 busy_out=0.002
+[2026-11-29T02:51:38Z] timed rep=10 W10 mpmc_cell E64 main rc=0 4.42342 wall=9.26 busy_out=0.005
+[2026-11-29T02:51:39Z] timed rep=10 W10 spsc_cell E64 main-aa rc=0 126.291 wall=1.00 busy_out=0.002
+[2026-11-29T02:51:40Z] timed rep=10 W10 spsc_cell E64 fix rc=0 124.458 wall=1.02 busy_out=0.001
+[2026-11-29T02:51:41Z] timed rep=10 W10 spsc_cell E64 old rc=0 125.541 wall=1.01 busy_out=0.010
+[2026-11-29T02:51:42Z] timed rep=10 W10 spsc_cell E64 main rc=0 122.825 wall=1.03 busy_out=0.001
+[2026-11-29T02:51:42Z] timed rep=10 W9 split shim_mpsc 1:1 main-aa rc=0 15.0626 wall=0.35 busy_out=0.003
+[2026-11-29T02:51:43Z] timed rep=10 W9 split shim_mpsc 1:1 fix rc=0 14.2275 wall=0.35 busy_out=0.001
+[2026-11-29T02:51:43Z] timed rep=10 W9 split shim_mpsc 1:1 old rc=0 15.3618 wall=0.34 busy_out=0.001
+[2026-11-29T02:51:43Z] timed rep=10 W9 split shim_mpsc 1:1 main rc=0 14.9766 wall=0.35 busy_out=0.003
+[2026-11-29T02:51:44Z] timed rep=10 W9 split shim_mpsc 2:1 main-aa rc=0 8.22867 wall=0.70 busy_out=0.001
+[2026-11-29T02:51:45Z] timed rep=10 W9 split shim_mpsc 2:1 fix rc=0 7.82458 wall=0.72 busy_out=0.004
+[2026-11-29T02:51:46Z] timed rep=10 W9 split shim_mpsc 2:1 old rc=0 7.87377 wall=0.72 busy_out=0.004
+[2026-11-29T02:51:46Z] timed rep=10 W9 split shim_mpsc 2:1 main rc=0 8.08952 wall=0.71 busy_out=0.004
+[2026-11-29T02:51:47Z] timed rep=10 W9 split shim_mpsc 4:1 main-aa rc=0 12.5171 wall=0.85 busy_out=0.001
+[2026-11-29T02:51:48Z] timed rep=10 W9 split shim_mpsc 4:1 fix rc=0 12.6603 wall=0.84 busy_out=0.002
+[2026-11-29T02:51:49Z] timed rep=10 W9 split shim_mpsc 4:1 old rc=0 12.564 wall=0.85 busy_out=0.003
+[2026-11-29T02:51:50Z] timed rep=10 W9 split shim_mpsc 4:1 main rc=0 12.2586 wall=0.87 busy_out=0.003
+[2026-11-29T02:51:51Z] timed rep=10 W9 split shim_mpsc 8:1 main-aa rc=0 13.4202 wall=1.40 busy_out=0.002
+[2026-11-29T02:51:52Z] timed rep=10 W9 split shim_mpsc 8:1 fix rc=0 13.6885 wall=1.38 busy_out=0.009
+[2026-11-29T02:51:54Z] timed rep=10 W9 split shim_mpsc 8:1 old rc=0 13.3343 wall=1.41 busy_out=0.002
+[2026-11-29T02:51:55Z] timed rep=10 W9 split shim_mpsc 8:1 main rc=0 13.3211 wall=1.41 busy_out=0.002
+[2026-11-29T02:51:57Z] timed rep=10 W11 cell_mpmc E64 w1 main-aa rc=0 4.16494 wall=1.32 busy_out=0.002
+[2026-11-29T02:51:58Z] timed rep=10 W11 cell_mpmc E64 w1 fix rc=0 4.26914 wall=1.32 busy_out=0.001
+[2026-11-29T02:51:59Z] timed rep=10 W11 cell_mpmc E64 w1 old rc=0 4.21115 wall=1.32 busy_out=0.003
+[2026-11-29T02:52:01Z] timed rep=10 W11 cell_mpmc E64 w1 main rc=0 4.00876 wall=1.32 busy_out=0.001
+[2026-11-29T02:52:02Z] timed rep=10 W11 cell_mpmc E64 w4 main-aa rc=0 3.18734 wall=1.32 busy_out=0.002
+[2026-11-29T02:52:03Z] timed rep=10 W11 cell_mpmc E64 w4 fix rc=0 3.21933 wall=1.32 busy_out=0.004
+[2026-11-29T02:52:05Z] timed rep=10 W11 cell_mpmc E64 w4 old rc=0 3.22482 wall=1.32 busy_out=0.018
+[2026-11-29T02:52:06Z] timed rep=10 W11 cell_mpmc E64 w4 main rc=0 3.2052 wall=1.32 busy_out=0.004
+[2026-11-29T02:52:07Z] timed rep=10 W11 cell_spmc E64 w1 main-aa rc=0 37.9708 wall=1.35 busy_out=0.004
+[2026-11-29T02:52:09Z] timed rep=10 W11 cell_spmc E64 w1 fix rc=0 38.3756 wall=1.35 busy_out=0.002
+[2026-11-29T02:52:10Z] timed rep=10 W11 cell_spmc E64 w1 old rc=0 38.9072 wall=1.35 busy_out=0.006
+[2026-11-29T02:52:11Z] timed rep=10 W11 cell_spmc E64 w1 main rc=0 37.8486 wall=1.35 busy_out=0.002
+[2026-11-29T02:52:13Z] timed rep=10 W11 cell_spmc E64 w4 main-aa rc=0 6.89515 wall=1.32 busy_out=0.009
+[2026-11-29T02:52:14Z] timed rep=10 W11 cell_spmc E64 w4 fix rc=0 7.09189 wall=1.32 busy_out=0.003
+[2026-11-29T02:52:15Z] timed rep=10 W11 cell_spmc E64 w4 old rc=0 7.09541 wall=1.32 busy_out=0.001
+[2026-11-29T02:52:17Z] timed rep=10 W11 cell_spmc E64 w4 main rc=0 7.05273 wall=1.32 busy_out=0.004
+[2026-11-29T02:52:21Z] timed rep=11 W1 shim_generic E64 fix rc=0 4.45834 wall=4.70 busy_out=0.002
+[2026-11-29T02:52:26Z] timed rep=11 W1 shim_generic E64 old rc=0 4.38398 wall=4.78 busy_out=0.004
+[2026-11-29T02:52:31Z] timed rep=11 W1 shim_generic E64 main rc=0 4.3463 wall=4.81 busy_out=0.002
+[2026-11-29T02:52:36Z] timed rep=11 W1 shim_generic E64 main-aa rc=0 4.38773 wall=4.77 busy_out=0.008
+[2026-11-29T02:52:40Z] timed rep=11 W1 shim_generic_move E64 fix rc=0 4.33012 wall=4.83 busy_out=0.003
+[2026-11-29T02:52:45Z] timed rep=11 W1 shim_generic_move E64 old rc=0 4.27141 wall=4.90 busy_out=0.003
+[2026-11-29T02:52:50Z] timed rep=11 W1 shim_generic_move E64 main rc=0 4.12484 wall=5.06 busy_out=0.004
+[2026-11-29T02:52:55Z] timed rep=11 W1 shim_generic_move E64 main-aa rc=0 4.44232 wall=4.72 busy_out=0.004
+[2026-11-29T02:52:56Z] timed rep=11 W1 shim_spsc E64 fix rc=0 35.2303 wall=0.78 busy_out=0.003
+[2026-11-29T02:52:57Z] timed rep=11 W1 shim_spsc E64 old rc=0 32.7073 wall=0.82 busy_out=0.003
+[2026-11-29T02:52:58Z] timed rep=11 W1 shim_spsc E64 main rc=0 34.6442 wall=0.79 busy_out=0.002
+[2026-11-29T02:52:58Z] timed rep=11 W1 shim_spsc E64 main-aa rc=0 34.8168 wall=0.79 busy_out=0.001
+[2026-11-29T02:53:07Z] timed rep=11 W10 mpmc_cell E64 fix rc=0 4.60453 wall=8.90 busy_out=0.004
+[2026-11-29T02:53:16Z] timed rep=11 W10 mpmc_cell E64 old rc=0 4.64439 wall=8.83 busy_out=0.004
+[2026-11-29T02:53:26Z] timed rep=11 W10 mpmc_cell E64 main rc=0 4.26409 wall=9.59 busy_out=0.003
+[2026-11-29T02:53:35Z] timed rep=11 W10 mpmc_cell E64 main-aa rc=0 4.602 wall=8.90 busy_out=0.002
+[2026-11-29T02:53:36Z] timed rep=11 W10 spsc_cell E64 fix rc=0 129.111 wall=0.99 busy_out=0.020
+[2026-11-29T02:53:37Z] timed rep=11 W10 spsc_cell E64 old rc=0 130.714 wall=0.98 busy_out=0.002
+[2026-11-29T02:53:38Z] timed rep=11 W10 spsc_cell E64 main rc=0 124.479 wall=1.02 busy_out=0.005
+[2026-11-29T02:53:39Z] timed rep=11 W10 spsc_cell E64 main-aa rc=0 125.607 wall=1.01 busy_out=0.007
+[2026-11-29T02:53:39Z] timed rep=11 W9 split shim_mpsc 1:1 fix rc=0 14.2312 wall=0.35 busy_out=0.002
+[2026-11-29T02:53:39Z] timed rep=11 W9 split shim_mpsc 1:1 old rc=0 15.2826 wall=0.34 busy_out=0.001
+[2026-11-29T02:53:40Z] timed rep=11 W9 split shim_mpsc 1:1 main rc=0 15.1147 wall=0.35 busy_out=0.004
+[2026-11-29T02:53:40Z] timed rep=11 W9 split shim_mpsc 1:1 main-aa rc=0 15.071 wall=0.35 busy_out=0.005
+[2026-11-29T02:53:41Z] timed rep=11 W9 split shim_mpsc 2:1 fix rc=0 7.9248 wall=0.72 busy_out=0.002
+[2026-11-29T02:53:41Z] timed rep=11 W9 split shim_mpsc 2:1 old rc=0 8.08854 wall=0.71 busy_out=0.003
+[2026-11-29T02:53:42Z] timed rep=11 W9 split shim_mpsc 2:1 main rc=0 8.11676 wall=0.71 busy_out=0.010
+[2026-11-29T02:53:43Z] timed rep=11 W9 split shim_mpsc 2:1 main-aa rc=0 7.8421 wall=0.72 busy_out=0.002
+[2026-11-29T02:53:44Z] timed rep=11 W9 split shim_mpsc 4:1 fix rc=0 12.3596 wall=0.86 busy_out=0.002
+[2026-11-29T02:53:45Z] timed rep=11 W9 split shim_mpsc 4:1 old rc=0 12.4916 wall=0.85 busy_out=0.001
+[2026-11-29T02:53:45Z] timed rep=11 W9 split shim_mpsc 4:1 main rc=0 12.3807 wall=0.86 busy_out=0.001
+[2026-11-29T02:53:46Z] timed rep=11 W9 split shim_mpsc 4:1 main-aa rc=0 12.3931 wall=0.86 busy_out=0.003
+[2026-11-29T02:53:48Z] timed rep=11 W9 split shim_mpsc 8:1 fix rc=0 13.1751 wall=1.43 busy_out=0.005
+[2026-11-29T02:53:49Z] timed rep=11 W9 split shim_mpsc 8:1 old rc=0 13.6191 wall=1.39 busy_out=0.002
+[2026-11-29T02:53:50Z] timed rep=11 W9 split shim_mpsc 8:1 main rc=0 13.2825 wall=1.42 busy_out=0.008
+[2026-11-29T02:53:52Z] timed rep=11 W9 split shim_mpsc 8:1 main-aa rc=0 13.4162 wall=1.41 busy_out=0.002
+[2026-11-29T02:53:53Z] timed rep=11 W11 cell_mpmc E64 w1 fix rc=0 4.39304 wall=1.32 busy_out=0.003
+[2026-11-29T02:53:54Z] timed rep=11 W11 cell_mpmc E64 w1 old rc=0 4.3481 wall=1.32 busy_out=0.003
+[2026-11-29T02:53:56Z] timed rep=11 W11 cell_mpmc E64 w1 main rc=0 4.12482 wall=1.32 busy_out=0.008
+[2026-11-29T02:53:57Z] timed rep=11 W11 cell_mpmc E64 w1 main-aa rc=0 4.1091 wall=1.32 busy_out=0.004
+[2026-11-29T02:53:58Z] timed rep=11 W11 cell_mpmc E64 w4 fix rc=0 3.18317 wall=1.32 busy_out=0.002
+[2026-11-29T02:54:00Z] timed rep=11 W11 cell_mpmc E64 w4 old rc=0 3.23152 wall=1.32 busy_out=0.004
+[2026-11-29T02:54:01Z] timed rep=11 W11 cell_mpmc E64 w4 main rc=0 3.19526 wall=1.32 busy_out=0.007
+[2026-11-29T02:54:02Z] timed rep=11 W11 cell_mpmc E64 w4 main-aa rc=0 3.18601 wall=1.32 busy_out=0.001
+[2026-11-29T02:54:04Z] timed rep=11 W11 cell_spmc E64 w1 fix rc=0 38.1264 wall=1.35 busy_out=0.002
+[2026-11-29T02:54:05Z] timed rep=11 W11 cell_spmc E64 w1 old rc=0 38.9393 wall=1.35 busy_out=0.004
+[2026-11-29T02:54:06Z] timed rep=11 W11 cell_spmc E64 w1 main rc=0 37.9954 wall=1.35 busy_out=0.015
+[2026-11-29T02:54:08Z] timed rep=11 W11 cell_spmc E64 w1 main-aa rc=0 37.9612 wall=1.35 busy_out=0.006
+[2026-11-29T02:54:09Z] timed rep=11 W11 cell_spmc E64 w4 fix rc=0 7.00012 wall=1.32 busy_out=0.002
+[2026-11-29T02:54:10Z] timed rep=11 W11 cell_spmc E64 w4 old rc=0 7.09596 wall=1.32 busy_out=0.003
+[2026-11-29T02:54:12Z] timed rep=11 W11 cell_spmc E64 w4 main rc=0 6.85064 wall=1.32 busy_out=0.009
+[2026-11-29T02:54:13Z] timed rep=11 W11 cell_spmc E64 w4 main-aa rc=0 7.12959 wall=1.32 busy_out=0.002
+[2026-11-29T02:54:18Z] timed rep=12 W1 shim_generic E64 old rc=0 4.53342 wall=4.63 busy_out=0.005
+[2026-11-29T02:54:23Z] timed rep=12 W1 shim_generic E64 main rc=0 4.16686 wall=5.01 busy_out=0.004
+[2026-11-29T02:54:27Z] timed rep=12 W1 shim_generic E64 main-aa rc=0 4.54365 wall=4.62 busy_out=0.002
+[2026-11-29T02:54:32Z] timed rep=12 W1 shim_generic E64 fix rc=0 4.22836 wall=4.94 busy_out=0.004
+[2026-11-29T02:54:37Z] timed rep=12 W1 shim_generic_move E64 old rc=0 4.19154 wall=4.98 busy_out=0.007
+[2026-11-29T02:54:42Z] timed rep=12 W1 shim_generic_move E64 main rc=0 4.59129 wall=4.57 busy_out=0.005
+[2026-11-29T02:54:47Z] timed rep=12 W1 shim_generic_move E64 main-aa rc=0 4.10766 wall=5.08 busy_out=0.003
+[2026-11-29T02:54:52Z] timed rep=12 W1 shim_generic_move E64 fix rc=0 4.21565 wall=4.96 busy_out=0.003
+[2026-11-29T02:54:53Z] timed rep=12 W1 shim_spsc E64 old rc=0 32.6534 wall=0.83 busy_out=0.002
+[2026-11-29T02:54:54Z] timed rep=12 W1 shim_spsc E64 main rc=0 34.649 wall=0.79 busy_out=0.003
+[2026-11-29T02:54:54Z] timed rep=12 W1 shim_spsc E64 main-aa rc=0 34.9657 wall=0.79 busy_out=0.002
+[2026-11-29T02:54:55Z] timed rep=12 W1 shim_spsc E64 fix rc=0 35.3278 wall=0.78 busy_out=0.001
+[2026-11-29T02:55:04Z] timed rep=12 W10 mpmc_cell E64 old rc=0 4.35325 wall=9.40 busy_out=0.004
+[2026-11-29T02:55:14Z] timed rep=12 W10 mpmc_cell E64 main rc=0 4.35694 wall=9.40 busy_out=0.008
+[2026-11-29T02:55:23Z] timed rep=12 W10 mpmc_cell E64 main-aa rc=0 4.55855 wall=8.99 busy_out=0.003
+[2026-11-29T02:55:31Z] timed rep=12 W10 mpmc_cell E64 fix rc=0 4.88029 wall=8.41 busy_out=0.002
+[2026-11-29T02:55:32Z] timed rep=12 W10 spsc_cell E64 old rc=0 127.646 wall=1.00 busy_out=0.002
+[2026-11-29T02:55:33Z] timed rep=12 W10 spsc_cell E64 main rc=0 124.875 wall=1.02 busy_out=0.002
+[2026-11-29T02:55:34Z] timed rep=12 W10 spsc_cell E64 main-aa rc=0 123.291 wall=1.02 busy_out=0.003
+[2026-11-29T02:55:35Z] timed rep=12 W10 spsc_cell E64 fix rc=0 124.798 wall=1.01 busy_out=0.003
+[2026-11-29T02:55:36Z] timed rep=12 W9 split shim_mpsc 1:1 old rc=0 15.2629 wall=0.34 busy_out=0.002
+[2026-11-29T02:55:36Z] timed rep=12 W9 split shim_mpsc 1:1 main rc=0 15.1015 wall=0.34 busy_out=0.002
+[2026-11-29T02:55:36Z] timed rep=12 W9 split shim_mpsc 1:1 main-aa rc=0 15.1798 wall=0.35 busy_out=0.000
+[2026-11-29T02:55:37Z] timed rep=12 W9 split shim_mpsc 1:1 fix rc=0 14.2366 wall=0.35 busy_out=0.002
+[2026-11-29T02:55:37Z] timed rep=12 W9 split shim_mpsc 2:1 old rc=0 8.08936 wall=0.71 busy_out=0.023
+[2026-11-29T02:55:38Z] timed rep=12 W9 split shim_mpsc 2:1 main rc=0 8.09003 wall=0.71 busy_out=0.015
+[2026-11-29T02:55:39Z] timed rep=12 W9 split shim_mpsc 2:1 main-aa rc=0 8.28613 wall=0.70 busy_out=0.001
+[2026-11-29T02:55:40Z] timed rep=12 W9 split shim_mpsc 2:1 fix rc=0 8.11428 wall=0.71 busy_out=0.007
+[2026-11-29T02:55:40Z] timed rep=12 W9 split shim_mpsc 4:1 old rc=0 12.3639 wall=0.86 busy_out=0.001
+[2026-11-29T02:55:41Z] timed rep=12 W9 split shim_mpsc 4:1 main rc=0 12.426 wall=0.86 busy_out=0.003
+[2026-11-29T02:55:42Z] timed rep=12 W9 split shim_mpsc 4:1 main-aa rc=0 12.2748 wall=0.86 busy_out=0.002
+[2026-11-29T02:55:43Z] timed rep=12 W9 split shim_mpsc 4:1 fix rc=0 12.4155 wall=0.86 busy_out=0.009
+[2026-11-29T02:55:44Z] timed rep=12 W9 split shim_mpsc 8:1 old rc=0 12.9311 wall=1.45 busy_out=0.005
+[2026-11-29T02:55:46Z] timed rep=12 W9 split shim_mpsc 8:1 main rc=0 14.0696 wall=1.35 busy_out=0.001
+[2026-11-29T02:55:47Z] timed rep=12 W9 split shim_mpsc 8:1 main-aa rc=0 13.2543 wall=1.42 busy_out=0.003
+[2026-11-29T02:55:49Z] timed rep=12 W9 split shim_mpsc 8:1 fix rc=0 13.2871 wall=1.42 busy_out=0.002
+[2026-11-29T02:55:50Z] timed rep=12 W11 cell_mpmc E64 w1 old rc=0 4.22386 wall=1.32 busy_out=0.004
+[2026-11-29T02:55:51Z] timed rep=12 W11 cell_mpmc E64 w1 main rc=0 4.08469 wall=1.32 busy_out=0.004
+[2026-11-29T02:55:53Z] timed rep=12 W11 cell_mpmc E64 w1 main-aa rc=0 4.28588 wall=1.32 busy_out=0.003
+[2026-11-29T02:55:54Z] timed rep=12 W11 cell_mpmc E64 w1 fix rc=0 4.2991 wall=1.32 busy_out=0.001
+[2026-11-29T02:55:55Z] timed rep=12 W11 cell_mpmc E64 w4 old rc=0 3.2004 wall=1.32 busy_out=0.002
+[2026-11-29T02:55:57Z] timed rep=12 W11 cell_mpmc E64 w4 main rc=0 3.21448 wall=1.32 busy_out=0.001
+[2026-11-29T02:55:58Z] timed rep=12 W11 cell_mpmc E64 w4 main-aa rc=0 3.18597 wall=1.32 busy_out=0.003
+[2026-11-29T02:55:59Z] timed rep=12 W11 cell_mpmc E64 w4 fix rc=0 3.18008 wall=1.32 busy_out=0.007
+[2026-11-29T02:56:01Z] timed rep=12 W11 cell_spmc E64 w1 old rc=0 38.9612 wall=1.35 busy_out=0.002
+[2026-11-29T02:56:02Z] timed rep=12 W11 cell_spmc E64 w1 main rc=0 38.1499 wall=1.35 busy_out=0.003
+[2026-11-29T02:56:03Z] timed rep=12 W11 cell_spmc E64 w1 main-aa rc=0 37.9169 wall=1.35 busy_out=0.002
+[2026-11-29T02:56:05Z] timed rep=12 W11 cell_spmc E64 w1 fix rc=0 38.337 wall=1.35 busy_out=0.001
+[2026-11-29T02:56:06Z] timed rep=12 W11 cell_spmc E64 w4 old rc=0 7.17426 wall=1.32 busy_out=0.001
+[2026-11-29T02:56:07Z] timed rep=12 W11 cell_spmc E64 w4 main rc=0 7.18509 wall=1.32 busy_out=0.002
+[2026-11-29T02:56:09Z] timed rep=12 W11 cell_spmc E64 w4 main-aa rc=0 7.00591 wall=1.32 busy_out=0.014
+[2026-11-29T02:56:10Z] timed rep=12 W11 cell_spmc E64 w4 fix rc=0 7.03758 wall=1.32 busy_out=0.003
+[2026-11-29T02:56:14Z] timed rep=13 W1 shim_generic E64 main rc=0 4.57103 wall=4.59 busy_out=0.003
+[2026-11-29T02:56:19Z] timed rep=13 W1 shim_generic E64 main-aa rc=0 4.45302 wall=4.70 busy_out=0.004
+[2026-11-29T02:56:24Z] timed rep=13 W1 shim_generic E64 fix rc=0 4.22428 wall=4.95 busy_out=0.002
+[2026-11-29T02:56:29Z] timed rep=13 W1 shim_generic E64 old rc=0 4.36539 wall=4.80 busy_out=0.002
+[2026-11-29T02:56:34Z] timed rep=13 W1 shim_generic_move E64 main rc=0 4.33547 wall=4.83 busy_out=0.004
+[2026-11-29T02:56:39Z] timed rep=13 W1 shim_generic_move E64 main-aa rc=0 4.32438 wall=4.84 busy_out=0.006
+[2026-11-29T02:56:43Z] timed rep=13 W1 shim_generic_move E64 fix rc=0 4.31098 wall=4.85 busy_out=0.005
+[2026-11-29T02:56:48Z] timed rep=13 W1 shim_generic_move E64 old rc=0 4.42253 wall=4.73 busy_out=0.004
+[2026-11-29T02:56:49Z] timed rep=13 W1 shim_spsc E64 main rc=0 34.7334 wall=0.79 busy_out=0.003
+[2026-11-29T02:56:50Z] timed rep=13 W1 shim_spsc E64 main-aa rc=0 34.9222 wall=0.79 busy_out=0.004
+[2026-11-29T02:56:50Z] timed rep=13 W1 shim_spsc E64 fix rc=0 35.2816 wall=0.78 busy_out=0.002
+[2026-11-29T02:56:51Z] timed rep=13 W1 shim_spsc E64 old rc=0 32.6229 wall=0.83 busy_out=0.002
+[2026-11-29T02:57:00Z] timed rep=13 W10 mpmc_cell E64 main rc=0 4.52273 wall=9.06 busy_out=0.003
+[2026-11-29T02:57:10Z] timed rep=13 W10 mpmc_cell E64 main-aa rc=0 4.34525 wall=9.42 busy_out=0.004
+[2026-11-29T02:57:18Z] timed rep=13 W10 mpmc_cell E64 fix rc=0 4.76211 wall=8.61 busy_out=0.002
+[2026-11-29T02:57:27Z] timed rep=13 W10 mpmc_cell E64 old rc=0 4.76274 wall=8.61 busy_out=0.003
+[2026-11-29T02:57:28Z] timed rep=13 W10 spsc_cell E64 main rc=0 130.397 wall=0.98 busy_out=0.002
+[2026-11-29T02:57:29Z] timed rep=13 W10 spsc_cell E64 main-aa rc=0 122.876 wall=1.03 busy_out=0.005
+[2026-11-29T02:57:30Z] timed rep=13 W10 spsc_cell E64 fix rc=0 123.215 wall=1.02 busy_out=0.002
+[2026-11-29T02:57:31Z] timed rep=13 W10 spsc_cell E64 old rc=0 125.997 wall=1.01 busy_out=0.002
+[2026-11-29T02:57:31Z] timed rep=13 W9 split shim_mpsc 1:1 main rc=0 14.9213 wall=0.35 busy_out=0.000
+[2026-11-29T02:57:32Z] timed rep=13 W9 split shim_mpsc 1:1 main-aa rc=0 14.6236 wall=0.35 busy_out=0.002
+[2026-11-29T02:57:32Z] timed rep=13 W9 split shim_mpsc 1:1 fix rc=0 14.2174 wall=0.35 busy_out=0.000
+[2026-11-29T02:57:32Z] timed rep=13 W9 split shim_mpsc 1:1 old rc=0 15.2701 wall=0.34 busy_out=0.002
+[2026-11-29T02:57:33Z] timed rep=13 W9 split shim_mpsc 2:1 main rc=0 8.11111 wall=0.71 busy_out=0.002
+[2026-11-29T02:57:34Z] timed rep=13 W9 split shim_mpsc 2:1 main-aa rc=0 8.23168 wall=0.70 busy_out=0.001
+[2026-11-29T02:57:35Z] timed rep=13 W9 split shim_mpsc 2:1 fix rc=0 7.88696 wall=0.72 busy_out=0.002
+[2026-11-29T02:57:35Z] timed rep=13 W9 split shim_mpsc 2:1 old rc=0 7.95915 wall=0.72 busy_out=0.000
+[2026-11-29T02:57:36Z] timed rep=13 W9 split shim_mpsc 4:1 main rc=0 12.3386 wall=0.86 busy_out=0.001
+[2026-11-29T02:57:37Z] timed rep=13 W9 split shim_mpsc 4:1 main-aa rc=0 12.4294 wall=0.86 busy_out=0.002
+[2026-11-29T02:57:38Z] timed rep=13 W9 split shim_mpsc 4:1 fix rc=0 12.1455 wall=0.87 busy_out=0.003
+[2026-11-29T02:57:39Z] timed rep=13 W9 split shim_mpsc 4:1 old rc=0 12.0032 wall=0.88 busy_out=0.004
+[2026-11-29T02:57:40Z] timed rep=13 W9 split shim_mpsc 8:1 main rc=0 13.4059 wall=1.41 busy_out=0.014
+[2026-11-29T02:57:42Z] timed rep=13 W9 split shim_mpsc 8:1 main-aa rc=0 13.1721 wall=1.43 busy_out=0.009
+[2026-11-29T02:57:43Z] timed rep=13 W9 split shim_mpsc 8:1 fix rc=0 12.7182 wall=1.47 busy_out=0.001
+[2026-11-29T02:57:45Z] timed rep=13 W9 split shim_mpsc 8:1 old rc=0 12.5087 wall=1.49 busy_out=0.006
+[2026-11-29T02:57:46Z] timed rep=13 W11 cell_mpmc E64 w1 main rc=0 4.21245 wall=1.32 busy_out=0.003
+[2026-11-29T02:57:47Z] timed rep=13 W11 cell_mpmc E64 w1 main-aa rc=0 4.24132 wall=1.32 busy_out=0.003
+[2026-11-29T02:57:49Z] timed rep=13 W11 cell_mpmc E64 w1 fix rc=0 4.15774 wall=1.32 busy_out=0.003
+[2026-11-29T02:57:50Z] timed rep=13 W11 cell_mpmc E64 w1 old rc=0 4.371 wall=1.32 busy_out=0.002
+[2026-11-29T02:57:51Z] timed rep=13 W11 cell_mpmc E64 w4 main rc=0 3.19876 wall=1.32 busy_out=0.002
+[2026-11-29T02:57:52Z] timed rep=13 W11 cell_mpmc E64 w4 main-aa rc=0 3.21405 wall=1.32 busy_out=0.004
+[2026-11-29T02:57:54Z] timed rep=13 W11 cell_mpmc E64 w4 fix rc=0 3.19119 wall=1.32 busy_out=0.001
+[2026-11-29T02:57:55Z] timed rep=13 W11 cell_mpmc E64 w4 old rc=0 3.22032 wall=1.32 busy_out=0.001
+[2026-11-29T02:57:56Z] timed rep=13 W11 cell_spmc E64 w1 main rc=0 37.9596 wall=1.35 busy_out=0.003
+[2026-11-29T02:57:58Z] timed rep=13 W11 cell_spmc E64 w1 main-aa rc=0 38.1098 wall=1.35 busy_out=0.006
+[2026-11-29T02:57:59Z] timed rep=13 W11 cell_spmc E64 w1 fix rc=0 38.2758 wall=1.35 busy_out=0.003
+[2026-11-29T02:58:01Z] timed rep=13 W11 cell_spmc E64 w1 old rc=0 38.7543 wall=1.35 busy_out=0.005
+[2026-11-29T02:58:02Z] timed rep=13 W11 cell_spmc E64 w4 main rc=0 7.02962 wall=1.32 busy_out=0.008
+[2026-11-29T02:58:03Z] timed rep=13 W11 cell_spmc E64 w4 main-aa rc=0 6.89744 wall=1.32 busy_out=0.003
+[2026-11-29T02:58:04Z] timed rep=13 W11 cell_spmc E64 w4 fix rc=0 7.08565 wall=1.32 busy_out=0.005
+[2026-11-29T02:58:06Z] timed rep=13 W11 cell_spmc E64 w4 old rc=0 7.00261 wall=1.32 busy_out=0.002
+[2026-11-29T02:58:11Z] timed rep=14 W1 shim_generic E64 main-aa rc=0 4.36272 wall=4.80 busy_out=0.007
+[2026-11-29T02:58:15Z] timed rep=14 W1 shim_generic E64 fix rc=0 4.70531 wall=4.46 busy_out=0.004
+[2026-11-29T02:58:20Z] timed rep=14 W1 shim_generic E64 old rc=0 4.68907 wall=4.48 busy_out=0.003
+[2026-11-29T02:58:24Z] timed rep=14 W1 shim_generic E64 main rc=0 4.69527 wall=4.47 busy_out=0.004
+[2026-11-29T02:58:29Z] timed rep=14 W1 shim_generic_move E64 main-aa rc=0 4.24354 wall=4.93 busy_out=0.004
+[2026-11-29T02:58:34Z] timed rep=14 W1 shim_generic_move E64 fix rc=0 4.45074 wall=4.71 busy_out=0.002
+[2026-11-29T02:58:39Z] timed rep=14 W1 shim_generic_move E64 old rc=0 4.13982 wall=5.05 busy_out=0.002
+[2026-11-29T02:58:44Z] timed rep=14 W1 shim_generic_move E64 main rc=0 4.33029 wall=4.83 busy_out=0.008
+[2026-11-29T02:58:44Z] timed rep=14 W1 shim_spsc E64 main-aa rc=0 34.6516 wall=0.79 busy_out=0.006
+[2026-11-29T02:58:45Z] timed rep=14 W1 shim_spsc E64 fix rc=0 35.3037 wall=0.78 busy_out=0.005
+[2026-11-29T02:58:46Z] timed rep=14 W1 shim_spsc E64 old rc=0 32.568 wall=0.83 busy_out=0.003
+[2026-11-29T02:58:47Z] timed rep=14 W1 shim_spsc E64 main rc=0 34.8894 wall=0.79 busy_out=0.004
+[2026-11-29T02:58:56Z] timed rep=14 W10 mpmc_cell E64 main-aa rc=0 4.2373 wall=9.65 busy_out=0.003
+[2026-11-29T02:59:05Z] timed rep=14 W10 mpmc_cell E64 fix rc=0 4.95575 wall=8.28 busy_out=0.004
+[2026-11-29T02:59:13Z] timed rep=14 W10 mpmc_cell E64 old rc=0 4.69136 wall=8.74 busy_out=0.004
+[2026-11-29T02:59:22Z] timed rep=14 W10 mpmc_cell E64 main rc=0 4.58497 wall=8.94 busy_out=0.002
+[2026-11-29T02:59:23Z] timed rep=14 W10 spsc_cell E64 main-aa rc=0 123.068 wall=1.03 busy_out=0.009
+[2026-11-29T02:59:24Z] timed rep=14 W10 spsc_cell E64 fix rc=0 128.162 wall=0.99 busy_out=0.004
+[2026-11-29T02:59:25Z] timed rep=14 W10 spsc_cell E64 old rc=0 125.921 wall=1.01 busy_out=0.002
+[2026-11-29T02:59:26Z] timed rep=14 W10 spsc_cell E64 main rc=0 126.183 wall=1.00 busy_out=0.002
+[2026-11-29T02:59:27Z] timed rep=14 W9 split shim_mpsc 1:1 main-aa rc=0 14.5495 wall=0.35 busy_out=0.002
+[2026-11-29T02:59:27Z] timed rep=14 W9 split shim_mpsc 1:1 fix rc=0 14.2149 wall=0.35 busy_out=0.001
+[2026-11-29T02:59:27Z] timed rep=14 W9 split shim_mpsc 1:1 old rc=0 15.2616 wall=0.34 busy_out=0.006
+[2026-11-29T02:59:28Z] timed rep=14 W9 split shim_mpsc 1:1 main rc=0 15.0608 wall=0.35 busy_out=0.000
+[2026-11-29T02:59:28Z] timed rep=14 W9 split shim_mpsc 2:1 main-aa rc=0 8.40052 wall=0.69 busy_out=0.003
+[2026-11-29T02:59:29Z] timed rep=14 W9 split shim_mpsc 2:1 fix rc=0 7.93307 wall=0.72 busy_out=0.003
+[2026-11-29T02:59:30Z] timed rep=14 W9 split shim_mpsc 2:1 old rc=0 8.00987 wall=0.71 busy_out=0.002
+[2026-11-29T02:59:31Z] timed rep=14 W9 split shim_mpsc 2:1 main rc=0 7.97418 wall=0.71 busy_out=0.001
+[2026-11-29T02:59:31Z] timed rep=14 W9 split shim_mpsc 4:1 main-aa rc=0 12.4803 wall=0.85 busy_out=0.001
+[2026-11-29T02:59:32Z] timed rep=14 W9 split shim_mpsc 4:1 fix rc=0 12.3108 wall=0.86 busy_out=0.001
+[2026-11-29T02:59:33Z] timed rep=14 W9 split shim_mpsc 4:1 old rc=0 12.2439 wall=0.87 busy_out=0.001
+[2026-11-29T02:59:34Z] timed rep=14 W9 split shim_mpsc 4:1 main rc=0 12.3084 wall=0.86 busy_out=0.004
+[2026-11-29T02:59:35Z] timed rep=14 W9 split shim_mpsc 8:1 main-aa rc=0 13.3803 wall=1.41 busy_out=0.003
+[2026-11-29T02:59:37Z] timed rep=14 W9 split shim_mpsc 8:1 fix rc=0 13.0368 wall=1.44 busy_out=0.002
+[2026-11-29T02:59:38Z] timed rep=14 W9 split shim_mpsc 8:1 old rc=0 12.8616 wall=1.46 busy_out=0.002
+[2026-11-29T02:59:40Z] timed rep=14 W9 split shim_mpsc 8:1 main rc=0 13.3798 wall=1.41 busy_out=0.002
+[2026-11-29T02:59:41Z] timed rep=14 W11 cell_mpmc E64 w1 main-aa rc=0 4.06063 wall=1.32 busy_out=0.001
+[2026-11-29T02:59:42Z] timed rep=14 W11 cell_mpmc E64 w1 fix rc=0 4.1897 wall=1.32 busy_out=0.013
+[2026-11-29T02:59:44Z] timed rep=14 W11 cell_mpmc E64 w1 old rc=0 4.30832 wall=1.32 busy_out=0.007
+[2026-11-29T02:59:45Z] timed rep=14 W11 cell_mpmc E64 w1 main rc=0 4.26405 wall=1.32 busy_out=0.010
+[2026-11-29T02:59:46Z] timed rep=14 W11 cell_mpmc E64 w4 main-aa rc=0 3.17814 wall=1.32 busy_out=0.005
+[2026-11-29T02:59:48Z] timed rep=14 W11 cell_mpmc E64 w4 fix rc=0 3.24813 wall=1.32 busy_out=0.002
+[2026-11-29T02:59:49Z] timed rep=14 W11 cell_mpmc E64 w4 old rc=0 3.2024 wall=1.32 busy_out=0.001
+[2026-11-29T02:59:50Z] timed rep=14 W11 cell_mpmc E64 w4 main rc=0 3.1803 wall=1.32 busy_out=0.004
+[2026-11-29T02:59:52Z] timed rep=14 W11 cell_spmc E64 w1 main-aa rc=0 37.9552 wall=1.35 busy_out=0.001
+[2026-11-29T02:59:53Z] timed rep=14 W11 cell_spmc E64 w1 fix rc=0 38.4765 wall=1.35 busy_out=0.002
+[2026-11-29T02:59:54Z] timed rep=14 W11 cell_spmc E64 w1 old rc=0 39.0448 wall=1.35 busy_out=0.002
+[2026-11-29T02:59:56Z] timed rep=14 W11 cell_spmc E64 w1 main rc=0 37.8404 wall=1.35 busy_out=0.001
+[2026-11-29T02:59:57Z] timed rep=14 W11 cell_spmc E64 w4 main-aa rc=0 6.80882 wall=1.32 busy_out=0.002
+[2026-11-29T02:59:58Z] timed rep=14 W11 cell_spmc E64 w4 fix rc=0 6.99583 wall=1.32 busy_out=0.003
+[2026-11-29T03:00:00Z] timed rep=14 W11 cell_spmc E64 w4 old rc=0 6.99716 wall=1.32 busy_out=0.002
+[2026-11-29T03:00:01Z] timed rep=14 W11 cell_spmc E64 w4 main rc=0 7.09375 wall=1.32 busy_out=0.002
+[2026-11-29T03:00:06Z] timed rep=15 W1 shim_generic E64 fix rc=0 4.28552 wall=4.88 busy_out=0.004
+[2026-11-29T03:00:10Z] timed rep=15 W1 shim_generic E64 old rc=0 4.61412 wall=4.55 busy_out=0.002
+[2026-11-29T03:00:15Z] timed rep=15 W1 shim_generic E64 main rc=0 4.22786 wall=4.94 busy_out=0.006
+[2026-11-29T03:00:20Z] timed rep=15 W1 shim_generic E64 main-aa rc=0 4.44079 wall=4.72 busy_out=0.004
+[2026-11-29T03:00:25Z] timed rep=15 W1 shim_generic_move E64 fix rc=0 4.37256 wall=4.79 busy_out=0.004
+[2026-11-29T03:00:30Z] timed rep=15 W1 shim_generic_move E64 old rc=0 4.40016 wall=4.76 busy_out=0.002
+[2026-11-29T03:00:35Z] timed rep=15 W1 shim_generic_move E64 main rc=0 4.18724 wall=4.99 busy_out=0.003
+[2026-11-29T03:00:39Z] timed rep=15 W1 shim_generic_move E64 main-aa rc=0 4.47377 wall=4.68 busy_out=0.002
+[2026-11-29T03:00:40Z] timed rep=15 W1 shim_spsc E64 fix rc=0 34.8285 wall=0.79 busy_out=0.004
+[2026-11-29T03:00:41Z] timed rep=15 W1 shim_spsc E64 old rc=0 32.5295 wall=0.83 busy_out=0.003
+[2026-11-29T03:00:42Z] timed rep=15 W1 shim_spsc E64 main rc=0 34.4374 wall=0.79 busy_out=0.002
+[2026-11-29T03:00:42Z] timed rep=15 W1 shim_spsc E64 main-aa rc=0 35.1629 wall=0.78 busy_out=0.006
+[2026-11-29T03:00:51Z] timed rep=15 W10 mpmc_cell E64 fix rc=0 4.6374 wall=8.84 busy_out=0.006
+[2026-11-29T03:01:00Z] timed rep=15 W10 mpmc_cell E64 old rc=0 4.57924 wall=8.95 busy_out=0.003
+[2026-11-29T03:01:10Z] timed rep=15 W10 mpmc_cell E64 main rc=0 4.23728 wall=9.64 busy_out=0.003
+[2026-11-29T03:01:19Z] timed rep=15 W10 mpmc_cell E64 main-aa rc=0 4.64666 wall=8.82 busy_out=0.004
+[2026-11-29T03:01:20Z] timed rep=15 W10 spsc_cell E64 fix rc=0 118.266 wall=1.06 busy_out=0.003
+[2026-11-29T03:01:21Z] timed rep=15 W10 spsc_cell E64 old rc=0 125.335 wall=1.01 busy_out=0.004
+[2026-11-29T03:01:22Z] timed rep=15 W10 spsc_cell E64 main rc=0 123.661 wall=1.02 busy_out=0.002
+[2026-11-29T03:01:23Z] timed rep=15 W10 spsc_cell E64 main-aa rc=0 124.441 wall=1.02 busy_out=0.002
+[2026-11-29T03:01:23Z] timed rep=15 W9 split shim_mpsc 1:1 fix rc=0 14.2165 wall=0.35 busy_out=0.000
+[2026-11-29T03:01:24Z] timed rep=15 W9 split shim_mpsc 1:1 old rc=0 15.1262 wall=0.34 busy_out=0.002
+[2026-11-29T03:01:24Z] timed rep=15 W9 split shim_mpsc 1:1 main rc=0 14.9821 wall=0.35 busy_out=0.000
+[2026-11-29T03:01:24Z] timed rep=15 W9 split shim_mpsc 1:1 main-aa rc=0 15.1083 wall=0.35 busy_out=0.001
+[2026-11-29T03:01:25Z] timed rep=15 W9 split shim_mpsc 2:1 fix rc=0 7.89942 wall=0.72 busy_out=0.002
+[2026-11-29T03:01:26Z] timed rep=15 W9 split shim_mpsc 2:1 old rc=0 8.01932 wall=0.71 busy_out=0.000
+[2026-11-29T03:01:26Z] timed rep=15 W9 split shim_mpsc 2:1 main rc=0 8.22488 wall=0.70 busy_out=0.012
+[2026-11-29T03:01:27Z] timed rep=15 W9 split shim_mpsc 2:1 main-aa rc=0 8.01627 wall=0.71 busy_out=0.003
+[2026-11-29T03:01:28Z] timed rep=15 W9 split shim_mpsc 4:1 fix rc=0 12.05 wall=0.88 busy_out=0.003
+[2026-11-29T03:01:29Z] timed rep=15 W9 split shim_mpsc 4:1 old rc=0 12.4826 wall=0.85 busy_out=0.004
+[2026-11-29T03:01:30Z] timed rep=15 W9 split shim_mpsc 4:1 main rc=0 12.492 wall=0.85 busy_out=0.002
+[2026-11-29T03:01:31Z] timed rep=15 W9 split shim_mpsc 4:1 main-aa rc=0 12.1027 wall=0.87 busy_out=0.003
+[2026-11-29T03:01:32Z] timed rep=15 W9 split shim_mpsc 8:1 fix rc=0 13.5374 wall=1.39 busy_out=0.002
+[2026-11-29T03:01:33Z] timed rep=15 W9 split shim_mpsc 8:1 old rc=0 12.7456 wall=1.47 busy_out=0.002
+[2026-11-29T03:01:35Z] timed rep=15 W9 split shim_mpsc 8:1 main rc=0 13.1274 wall=1.43 busy_out=0.002
+[2026-11-29T03:01:36Z] timed rep=15 W9 split shim_mpsc 8:1 main-aa rc=0 13.4514 wall=1.40 busy_out=0.001
+[2026-11-29T03:01:38Z] timed rep=15 W11 cell_mpmc E64 w1 fix rc=0 4.1875 wall=1.32 busy_out=0.001
+[2026-11-29T03:01:39Z] timed rep=15 W11 cell_mpmc E64 w1 old rc=0 4.39791 wall=1.32 busy_out=0.001
+[2026-11-29T03:01:40Z] timed rep=15 W11 cell_mpmc E64 w1 main rc=0 4.17787 wall=1.32 busy_out=0.003
+[2026-11-29T03:01:42Z] timed rep=15 W11 cell_mpmc E64 w1 main-aa rc=0 4.20402 wall=1.32 busy_out=0.003
+[2026-11-29T03:01:43Z] timed rep=15 W11 cell_mpmc E64 w4 fix rc=0 3.19731 wall=1.32 busy_out=0.002
+[2026-11-29T03:01:44Z] timed rep=15 W11 cell_mpmc E64 w4 old rc=0 3.20535 wall=1.32 busy_out=0.011
+[2026-11-29T03:01:45Z] timed rep=15 W11 cell_mpmc E64 w4 main rc=0 3.20755 wall=1.32 busy_out=0.003
+[2026-11-29T03:01:47Z] timed rep=15 W11 cell_mpmc E64 w4 main-aa rc=0 3.18749 wall=1.32 busy_out=0.014
+[2026-11-29T03:01:48Z] timed rep=15 W11 cell_spmc E64 w1 fix rc=0 38.2194 wall=1.35 busy_out=0.004
+[2026-11-29T03:01:49Z] timed rep=15 W11 cell_spmc E64 w1 old rc=0 38.8161 wall=1.35 busy_out=0.002
+[2026-11-29T03:01:51Z] timed rep=15 W11 cell_spmc E64 w1 main rc=0 38.1517 wall=1.35 busy_out=0.003
+[2026-11-29T03:01:52Z] timed rep=15 W11 cell_spmc E64 w1 main-aa rc=0 38.1421 wall=1.35 busy_out=0.002
+[2026-11-29T03:01:54Z] timed rep=15 W11 cell_spmc E64 w4 fix rc=0 7.22038 wall=1.32 busy_out=0.002
+[2026-11-29T03:01:55Z] timed rep=15 W11 cell_spmc E64 w4 old rc=0 6.93759 wall=1.32 busy_out=0.001
+[2026-11-29T03:01:56Z] timed rep=15 W11 cell_spmc E64 w4 main rc=0 6.91319 wall=1.32 busy_out=0.001
+[2026-11-29T03:01:57Z] timed rep=15 W11 cell_spmc E64 w4 main-aa rc=0 7.08687 wall=1.32 busy_out=0.003
+[2026-11-29T03:02:02Z] timed rep=16 W1 shim_generic E64 old rc=0 4.39259 wall=4.77 busy_out=0.002
+[2026-11-29T03:02:07Z] timed rep=16 W1 shim_generic E64 main rc=0 4.27538 wall=4.89 busy_out=0.003
+[2026-11-29T03:02:12Z] timed rep=16 W1 shim_generic E64 main-aa rc=0 4.3486 wall=4.81 busy_out=0.004
+[2026-11-29T03:02:17Z] timed rep=16 W1 shim_generic E64 fix rc=0 4.35555 wall=4.81 busy_out=0.005
+[2026-11-29T03:02:22Z] timed rep=16 W1 shim_generic_move E64 old rc=0 4.35298 wall=4.81 busy_out=0.002
+[2026-11-29T03:02:26Z] timed rep=16 W1 shim_generic_move E64 main rc=0 4.52891 wall=4.63 busy_out=0.002
+[2026-11-29T03:02:31Z] timed rep=16 W1 shim_generic_move E64 main-aa rc=0 4.37667 wall=4.78 busy_out=0.004
+[2026-11-29T03:02:36Z] timed rep=16 W1 shim_generic_move E64 fix rc=0 4.20166 wall=4.97 busy_out=0.002
+[2026-11-29T03:02:37Z] timed rep=16 W1 shim_spsc E64 old rc=0 32.5738 wall=0.83 busy_out=0.001
+[2026-11-29T03:02:38Z] timed rep=16 W1 shim_spsc E64 main rc=0 34.6155 wall=0.79 busy_out=0.003
+[2026-11-29T03:02:38Z] timed rep=16 W1 shim_spsc E64 main-aa rc=0 34.1411 wall=0.80 busy_out=0.005
+[2026-11-29T03:02:39Z] timed rep=16 W1 shim_spsc E64 fix rc=0 34.934 wall=0.79 busy_out=0.002
+[2026-11-29T03:02:48Z] timed rep=16 W10 mpmc_cell E64 old rc=0 4.77852 wall=8.58 busy_out=0.005
+[2026-11-29T03:02:57Z] timed rep=16 W10 mpmc_cell E64 main rc=0 4.30787 wall=9.50 busy_out=0.003
+[2026-11-29T03:03:07Z] timed rep=16 W10 mpmc_cell E64 main-aa rc=0 4.19664 wall=9.74 busy_out=0.003
+[2026-11-29T03:03:16Z] timed rep=16 W10 mpmc_cell E64 fix rc=0 4.77925 wall=8.58 busy_out=0.005
+[2026-11-29T03:03:17Z] timed rep=16 W10 spsc_cell E64 old rc=0 126.611 wall=1.00 busy_out=0.006
+[2026-11-29T03:03:18Z] timed rep=16 W10 spsc_cell E64 main rc=0 123.863 wall=1.02 busy_out=0.003
+[2026-11-29T03:03:19Z] timed rep=16 W10 spsc_cell E64 main-aa rc=0 123.749 wall=1.02 busy_out=0.002
+[2026-11-29T03:03:20Z] timed rep=16 W10 spsc_cell E64 fix rc=0 121.324 wall=1.04 busy_out=0.002
+[2026-11-29T03:03:20Z] timed rep=16 W9 split shim_mpsc 1:1 old rc=0 15.2884 wall=0.34 busy_out=0.002
+[2026-11-29T03:03:20Z] timed rep=16 W9 split shim_mpsc 1:1 main rc=0 14.9987 wall=0.35 busy_out=0.001
+[2026-11-29T03:03:21Z] timed rep=16 W9 split shim_mpsc 1:1 main-aa rc=0 14.7898 wall=0.35 busy_out=0.003
+[2026-11-29T03:03:21Z] timed rep=16 W9 split shim_mpsc 1:1 fix rc=0 14.2565 wall=0.35 busy_out=0.002
+[2026-11-29T03:03:22Z] timed rep=16 W9 split shim_mpsc 2:1 old rc=0 7.94609 wall=0.72 busy_out=0.003
+[2026-11-29T03:03:22Z] timed rep=16 W9 split shim_mpsc 2:1 main rc=0 8.18228 wall=0.70 busy_out=0.001
+[2026-11-29T03:03:23Z] timed rep=16 W9 split shim_mpsc 2:1 main-aa rc=0 7.89469 wall=0.72 busy_out=0.000
+[2026-11-29T03:03:24Z] timed rep=16 W9 split shim_mpsc 2:1 fix rc=0 8.03016 wall=0.71 busy_out=0.004
+[2026-11-29T03:03:25Z] timed rep=16 W9 split shim_mpsc 4:1 old rc=0 12.4003 wall=0.86 busy_out=0.002
+[2026-11-29T03:03:26Z] timed rep=16 W9 split shim_mpsc 4:1 main rc=0 12.1678 wall=0.87 busy_out=0.003
+[2026-11-29T03:03:26Z] timed rep=16 W9 split shim_mpsc 4:1 main-aa rc=0 12.4922 wall=0.85 busy_out=0.002
+[2026-11-29T03:03:27Z] timed rep=16 W9 split shim_mpsc 4:1 fix rc=0 12.3487 wall=0.86 busy_out=0.002
+[2026-11-29T03:03:29Z] timed rep=16 W9 split shim_mpsc 8:1 old rc=0 13.2921 wall=1.42 busy_out=0.002
+[2026-11-29T03:03:30Z] timed rep=16 W9 split shim_mpsc 8:1 main rc=0 13.3634 wall=1.41 busy_out=0.006
+[2026-11-29T03:03:32Z] timed rep=16 W9 split shim_mpsc 8:1 main-aa rc=0 12.522 wall=1.49 busy_out=0.005
+[2026-11-29T03:03:33Z] timed rep=16 W9 split shim_mpsc 8:1 fix rc=0 13.2339 wall=1.42 busy_out=0.001
+[2026-11-29T03:03:34Z] timed rep=16 W11 cell_mpmc E64 w1 old rc=0 4.37817 wall=1.32 busy_out=0.002
+[2026-11-29T03:03:36Z] timed rep=16 W11 cell_mpmc E64 w1 main rc=0 4.15553 wall=1.32 busy_out=0.003
+[2026-11-29T03:03:37Z] timed rep=16 W11 cell_mpmc E64 w1 main-aa rc=0 4.07553 wall=1.32 busy_out=0.002
+[2026-11-29T03:03:38Z] timed rep=16 W11 cell_mpmc E64 w1 fix rc=0 4.22963 wall=1.32 busy_out=0.001
+[2026-11-29T03:03:40Z] timed rep=16 W11 cell_mpmc E64 w4 old rc=0 3.22431 wall=1.32 busy_out=0.001
+[2026-11-29T03:03:41Z] timed rep=16 W11 cell_mpmc E64 w4 main rc=0 3.15035 wall=1.32 busy_out=0.003
+[2026-11-29T03:03:42Z] timed rep=16 W11 cell_mpmc E64 w4 main-aa rc=0 3.18707 wall=1.32 busy_out=0.002
+[2026-11-29T03:03:44Z] timed rep=16 W11 cell_mpmc E64 w4 fix rc=0 3.19065 wall=1.32 busy_out=0.002
+[2026-11-29T03:03:45Z] timed rep=16 W11 cell_spmc E64 w1 old rc=0 38.7788 wall=1.35 busy_out=0.002
+[2026-11-29T03:03:46Z] timed rep=16 W11 cell_spmc E64 w1 main rc=0 37.8792 wall=1.35 busy_out=0.014
+[2026-11-29T03:03:48Z] timed rep=16 W11 cell_spmc E64 w1 main-aa rc=0 37.9642 wall=1.35 busy_out=0.006
+[2026-11-29T03:03:49Z] timed rep=16 W11 cell_spmc E64 w1 fix rc=0 38.1771 wall=1.35 busy_out=0.005
+[2026-11-29T03:03:50Z] timed rep=16 W11 cell_spmc E64 w4 old rc=0 6.83839 wall=1.32 busy_out=0.002
+[2026-11-29T03:03:52Z] timed rep=16 W11 cell_spmc E64 w4 main rc=0 6.94677 wall=1.32 busy_out=0.009
+[2026-11-29T03:03:53Z] timed rep=16 W11 cell_spmc E64 w4 main-aa rc=0 7.17054 wall=1.32 busy_out=0.001
+[2026-11-29T03:03:54Z] timed rep=16 W11 cell_spmc E64 w4 fix rc=0 7.01482 wall=1.32 busy_out=0.003
+[2026-11-29T03:03:59Z] timed rep=17 W1 shim_generic E64 main rc=0 4.20141 wall=4.97 busy_out=0.002
+[2026-11-29T03:04:04Z] timed rep=17 W1 shim_generic E64 main-aa rc=0 4.2016 wall=4.97 busy_out=0.002
+[2026-11-29T03:04:09Z] timed rep=17 W1 shim_generic E64 fix rc=0 4.19729 wall=4.98 busy_out=0.004
+[2026-11-29T03:04:14Z] timed rep=17 W1 shim_generic E64 old rc=0 4.32945 wall=4.83 busy_out=0.004
+[2026-11-29T03:04:19Z] timed rep=17 W1 shim_generic_move E64 main rc=0 4.38118 wall=4.78 busy_out=0.007
+[2026-11-29T03:04:24Z] timed rep=17 W1 shim_generic_move E64 main-aa rc=0 4.29917 wall=4.87 busy_out=0.003
+[2026-11-29T03:04:29Z] timed rep=17 W1 shim_generic_move E64 fix rc=0 4.04015 wall=5.16 busy_out=0.003
+[2026-11-29T03:04:34Z] timed rep=17 W1 shim_generic_move E64 old rc=0 4.34369 wall=4.82 busy_out=0.005
+[2026-11-29T03:04:34Z] timed rep=17 W1 shim_spsc E64 main rc=0 34.7263 wall=0.79 busy_out=0.001
+[2026-11-29T03:04:35Z] timed rep=17 W1 shim_spsc E64 main-aa rc=0 34.8609 wall=0.79 busy_out=0.004
+[2026-11-29T03:04:36Z] timed rep=17 W1 shim_spsc E64 fix rc=0 35.3542 wall=0.78 busy_out=0.004
+[2026-11-29T03:04:37Z] timed rep=17 W1 shim_spsc E64 old rc=0 32.351 wall=0.83 busy_out=0.003
+[2026-11-29T03:04:46Z] timed rep=17 W10 mpmc_cell E64 main rc=0 4.69149 wall=8.74 busy_out=0.002
+[2026-11-29T03:04:55Z] timed rep=17 W10 mpmc_cell E64 main-aa rc=0 4.53755 wall=9.03 busy_out=0.006
+[2026-11-29T03:05:03Z] timed rep=17 W10 mpmc_cell E64 fix rc=0 4.97378 wall=8.25 busy_out=0.004
+[2026-11-29T03:05:12Z] timed rep=17 W10 mpmc_cell E64 old rc=0 4.58212 wall=8.94 busy_out=0.002
+[2026-11-29T03:05:13Z] timed rep=17 W10 spsc_cell E64 main rc=0 125.012 wall=1.01 busy_out=0.005
+[2026-11-29T03:05:14Z] timed rep=17 W10 spsc_cell E64 main-aa rc=0 127.694 wall=1.00 busy_out=0.010
+[2026-11-29T03:05:15Z] timed rep=17 W10 spsc_cell E64 fix rc=0 125.347 wall=1.01 busy_out=0.002
+[2026-11-29T03:05:16Z] timed rep=17 W10 spsc_cell E64 old rc=0 126.242 wall=1.00 busy_out=0.002
+[2026-11-29T03:05:16Z] timed rep=17 W9 split shim_mpsc 1:1 main rc=0 15.1121 wall=0.35 busy_out=0.003
+[2026-11-29T03:05:17Z] timed rep=17 W9 split shim_mpsc 1:1 main-aa rc=0 15.0443 wall=0.35 busy_out=0.003
+[2026-11-29T03:05:17Z] timed rep=17 W9 split shim_mpsc 1:1 fix rc=0 14.2179 wall=0.35 busy_out=0.001
+[2026-11-29T03:05:17Z] timed rep=17 W9 split shim_mpsc 1:1 old rc=0 15.2385 wall=0.34 busy_out=0.000
+[2026-11-29T03:05:18Z] timed rep=17 W9 split shim_mpsc 2:1 main rc=0 8.06492 wall=0.71 busy_out=0.020
+[2026-11-29T03:05:19Z] timed rep=17 W9 split shim_mpsc 2:1 main-aa rc=0 8.01218 wall=0.71 busy_out=0.006
+[2026-11-29T03:05:19Z] timed rep=17 W9 split shim_mpsc 2:1 fix rc=0 7.98254 wall=0.71 busy_out=0.002
+[2026-11-29T03:05:20Z] timed rep=17 W9 split shim_mpsc 2:1 old rc=0 8.35405 wall=0.69 busy_out=0.005
+[2026-11-29T03:05:21Z] timed rep=17 W9 split shim_mpsc 4:1 main rc=0 12.4149 wall=0.86 busy_out=0.021
+[2026-11-29T03:05:22Z] timed rep=17 W9 split shim_mpsc 4:1 main-aa rc=0 12.2625 wall=0.87 busy_out=0.003
+[2026-11-29T03:05:23Z] timed rep=17 W9 split shim_mpsc 4:1 fix rc=0 11.9407 wall=0.88 busy_out=0.003
+[2026-11-29T03:05:24Z] timed rep=17 W9 split shim_mpsc 4:1 old rc=0 12.6874 wall=0.84 busy_out=0.003
+[2026-11-29T03:05:25Z] timed rep=17 W9 split shim_mpsc 8:1 main rc=0 13.2383 wall=1.42 busy_out=0.004
+[2026-11-29T03:05:26Z] timed rep=17 W9 split shim_mpsc 8:1 main-aa rc=0 13.2998 wall=1.41 busy_out=0.005
+[2026-11-29T03:05:28Z] timed rep=17 W9 split shim_mpsc 8:1 fix rc=0 13.2886 wall=1.42 busy_out=0.002
+[2026-11-29T03:05:29Z] timed rep=17 W9 split shim_mpsc 8:1 old rc=0 13.3123 wall=1.41 busy_out=0.001
+[2026-11-29T03:05:31Z] timed rep=17 W11 cell_mpmc E64 w1 main rc=0 4.1691 wall=1.32 busy_out=0.002
+[2026-11-29T03:05:32Z] timed rep=17 W11 cell_mpmc E64 w1 main-aa rc=0 4.14064 wall=1.32 busy_out=0.003
+[2026-11-29T03:05:33Z] timed rep=17 W11 cell_mpmc E64 w1 fix rc=0 4.19468 wall=1.32 busy_out=0.003
+[2026-11-29T03:05:34Z] timed rep=17 W11 cell_mpmc E64 w1 old rc=0 4.36027 wall=1.32 busy_out=0.008
+[2026-11-29T03:05:36Z] timed rep=17 W11 cell_mpmc E64 w4 main rc=0 3.20984 wall=1.32 busy_out=0.002
+[2026-11-29T03:05:37Z] timed rep=17 W11 cell_mpmc E64 w4 main-aa rc=0 3.20177 wall=1.32 busy_out=0.003
+[2026-11-29T03:05:38Z] timed rep=17 W11 cell_mpmc E64 w4 fix rc=0 3.16562 wall=1.32 busy_out=0.002
+[2026-11-29T03:05:40Z] timed rep=17 W11 cell_mpmc E64 w4 old rc=0 3.22849 wall=1.32 busy_out=0.001
+[2026-11-29T03:05:41Z] timed rep=17 W11 cell_spmc E64 w1 main rc=0 37.9144 wall=1.35 busy_out=0.001
+[2026-11-29T03:05:42Z] timed rep=17 W11 cell_spmc E64 w1 main-aa rc=0 37.9955 wall=1.35 busy_out=0.002
+[2026-11-29T03:05:44Z] timed rep=17 W11 cell_spmc E64 w1 fix rc=0 38.3029 wall=1.35 busy_out=0.003
+[2026-11-29T03:05:45Z] timed rep=17 W11 cell_spmc E64 w1 old rc=0 38.7196 wall=1.35 busy_out=0.003
+[2026-11-29T03:05:46Z] timed rep=17 W11 cell_spmc E64 w4 main rc=0 7.15386 wall=1.32 busy_out=0.002
+[2026-11-29T03:05:48Z] timed rep=17 W11 cell_spmc E64 w4 main-aa rc=0 6.8698 wall=1.32 busy_out=0.002
+[2026-11-29T03:05:49Z] timed rep=17 W11 cell_spmc E64 w4 fix rc=0 7.05199 wall=1.32 busy_out=0.019
+[2026-11-29T03:05:50Z] timed rep=17 W11 cell_spmc E64 w4 old rc=0 7.03933 wall=1.32 busy_out=0.003
+[2026-11-29T03:05:55Z] timed rep=18 W1 shim_generic E64 main-aa rc=0 4.36757 wall=4.79 busy_out=0.004
+[2026-11-29T03:06:00Z] timed rep=18 W1 shim_generic E64 fix rc=0 4.24967 wall=4.92 busy_out=0.002
+[2026-11-29T03:06:05Z] timed rep=18 W1 shim_generic E64 old rc=0 4.60453 wall=4.56 busy_out=0.002
+[2026-11-29T03:06:09Z] timed rep=18 W1 shim_generic E64 main rc=0 4.45284 wall=4.71 busy_out=0.002
+[2026-11-29T03:06:14Z] timed rep=18 W1 shim_generic_move E64 main-aa rc=0 4.53267 wall=4.63 busy_out=0.002
+[2026-11-29T03:06:19Z] timed rep=18 W1 shim_generic_move E64 fix rc=0 4.2172 wall=4.96 busy_out=0.006
+[2026-11-29T03:06:24Z] timed rep=18 W1 shim_generic_move E64 old rc=0 4.3432 wall=4.82 busy_out=0.003
+[2026-11-29T03:06:29Z] timed rep=18 W1 shim_generic_move E64 main rc=0 4.28507 wall=4.88 busy_out=0.002
+[2026-11-29T03:06:29Z] timed rep=18 W1 shim_spsc E64 main-aa rc=0 35.0361 wall=0.79 busy_out=0.001
+[2026-11-29T03:06:30Z] timed rep=18 W1 shim_spsc E64 fix rc=0 34.2472 wall=0.80 busy_out=0.005
+[2026-11-29T03:06:31Z] timed rep=18 W1 shim_spsc E64 old rc=0 32.7116 wall=0.82 busy_out=0.002
+[2026-11-29T03:06:32Z] timed rep=18 W1 shim_spsc E64 main rc=0 34.2133 wall=0.80 busy_out=0.001
+[2026-11-29T03:06:41Z] timed rep=18 W10 mpmc_cell E64 main-aa rc=0 4.55994 wall=8.99 busy_out=0.003
+[2026-11-29T03:06:49Z] timed rep=18 W10 mpmc_cell E64 fix rc=0 4.97638 wall=8.25 busy_out=0.003
+[2026-11-29T03:06:58Z] timed rep=18 W10 mpmc_cell E64 old rc=0 4.68004 wall=8.76 busy_out=0.006
+[2026-11-29T03:07:07Z] timed rep=18 W10 mpmc_cell E64 main rc=0 4.40033 wall=9.30 busy_out=0.002
+[2026-11-29T03:07:08Z] timed rep=18 W10 spsc_cell E64 main-aa rc=0 123.458 wall=1.02 busy_out=0.001
+[2026-11-29T03:07:09Z] timed rep=18 W10 spsc_cell E64 fix rc=0 124.102 wall=1.02 busy_out=0.002
+[2026-11-29T03:07:10Z] timed rep=18 W10 spsc_cell E64 old rc=0 126.344 wall=1.00 busy_out=0.001
+[2026-11-29T03:07:11Z] timed rep=18 W10 spsc_cell E64 main rc=0 127.354 wall=1.00 busy_out=0.018
+[2026-11-29T03:07:12Z] timed rep=18 W9 split shim_mpsc 1:1 main-aa rc=0 15.0383 wall=0.35 busy_out=0.003
+[2026-11-29T03:07:12Z] timed rep=18 W9 split shim_mpsc 1:1 fix rc=0 14.1796 wall=0.35 busy_out=0.000
+[2026-11-29T03:07:12Z] timed rep=18 W9 split shim_mpsc 1:1 old rc=0 15.2855 wall=0.34 busy_out=0.001
+[2026-11-29T03:07:13Z] timed rep=18 W9 split shim_mpsc 1:1 main rc=0 15.0843 wall=0.34 busy_out=0.001
+[2026-11-29T03:07:13Z] timed rep=18 W9 split shim_mpsc 2:1 main-aa rc=0 8.26856 wall=0.70 busy_out=0.003
+[2026-11-29T03:07:14Z] timed rep=18 W9 split shim_mpsc 2:1 fix rc=0 7.5578 wall=0.74 busy_out=0.004
+[2026-11-29T03:07:15Z] timed rep=18 W9 split shim_mpsc 2:1 old rc=0 7.78686 wall=0.73 busy_out=0.005
+[2026-11-29T03:07:16Z] timed rep=18 W9 split shim_mpsc 2:1 main rc=0 8.316 wall=0.69 busy_out=0.002
+[2026-11-29T03:07:16Z] timed rep=18 W9 split shim_mpsc 4:1 main-aa rc=0 12.4652 wall=0.85 busy_out=0.001
+[2026-11-29T03:07:17Z] timed rep=18 W9 split shim_mpsc 4:1 fix rc=0 12.4046 wall=0.86 busy_out=0.011
+[2026-11-29T03:07:18Z] timed rep=18 W9 split shim_mpsc 4:1 old rc=0 12.6634 wall=0.84 busy_out=0.001
+[2026-11-29T03:07:19Z] timed rep=18 W9 split shim_mpsc 4:1 main rc=0 12.4506 wall=0.85 busy_out=0.002
+[2026-11-29T03:07:20Z] timed rep=18 W9 split shim_mpsc 8:1 main-aa rc=0 13.1203 wall=1.43 busy_out=0.013
+[2026-11-29T03:07:22Z] timed rep=18 W9 split shim_mpsc 8:1 fix rc=0 13.3206 wall=1.41 busy_out=0.004
+[2026-11-29T03:07:23Z] timed rep=18 W9 split shim_mpsc 8:1 old rc=0 13.106 wall=1.43 busy_out=0.002
+[2026-11-29T03:07:25Z] timed rep=18 W9 split shim_mpsc 8:1 main rc=0 13.6699 wall=1.38 busy_out=0.005
+[2026-11-29T03:07:26Z] timed rep=18 W11 cell_mpmc E64 w1 main-aa rc=0 4.28948 wall=1.32 busy_out=0.002
+[2026-11-29T03:07:27Z] timed rep=18 W11 cell_mpmc E64 w1 fix rc=0 4.24447 wall=1.32 busy_out=0.003
+[2026-11-29T03:07:29Z] timed rep=18 W11 cell_mpmc E64 w1 old rc=0 4.20936 wall=1.32 busy_out=0.002
+[2026-11-29T03:07:30Z] timed rep=18 W11 cell_mpmc E64 w1 main rc=0 4.09521 wall=1.32 busy_out=0.002
+[2026-11-29T03:07:31Z] timed rep=18 W11 cell_mpmc E64 w4 main-aa rc=0 3.19734 wall=1.32 busy_out=0.002
+[2026-11-29T03:07:32Z] timed rep=18 W11 cell_mpmc E64 w4 fix rc=0 3.16164 wall=1.32 busy_out=0.002
+[2026-11-29T03:07:34Z] timed rep=18 W11 cell_mpmc E64 w4 old rc=0 3.21634 wall=1.32 busy_out=0.003
+[2026-11-29T03:07:35Z] timed rep=18 W11 cell_mpmc E64 w4 main rc=0 3.20906 wall=1.32 busy_out=0.001
+[2026-11-29T03:07:36Z] timed rep=18 W11 cell_spmc E64 w1 main-aa rc=0 37.7678 wall=1.35 busy_out=0.001
+[2026-11-29T03:07:38Z] timed rep=18 W11 cell_spmc E64 w1 fix rc=0 38.2067 wall=1.35 busy_out=0.008
+[2026-11-29T03:07:39Z] timed rep=18 W11 cell_spmc E64 w1 old rc=0 38.9552 wall=1.35 busy_out=0.004
+[2026-11-29T03:07:41Z] timed rep=18 W11 cell_spmc E64 w1 main rc=0 38.0266 wall=1.35 busy_out=0.002
+[2026-11-29T03:07:42Z] timed rep=18 W11 cell_spmc E64 w4 main-aa rc=0 6.93996 wall=1.32 busy_out=0.002
+[2026-11-29T03:07:43Z] timed rep=18 W11 cell_spmc E64 w4 fix rc=0 7.15169 wall=1.32 busy_out=0.001
+[2026-11-29T03:07:44Z] timed rep=18 W11 cell_spmc E64 w4 old rc=0 7.07266 wall=1.32 busy_out=0.004
+[2026-11-29T03:07:46Z] timed rep=18 W11 cell_spmc E64 w4 main rc=0 6.95162 wall=1.32 busy_out=0.002
+[2026-11-29T03:07:51Z] timed rep=19 W1 shim_generic E64 fix rc=0 4.36576 wall=4.79 busy_out=0.007
+[2026-11-29T03:07:56Z] timed rep=19 W1 shim_generic E64 old rc=0 4.23394 wall=4.94 busy_out=0.003
+[2026-11-29T03:08:00Z] timed rep=19 W1 shim_generic E64 main rc=0 4.23957 wall=4.93 busy_out=0.004
+[2026-11-29T03:08:05Z] timed rep=19 W1 shim_generic E64 main-aa rc=0 4.42022 wall=4.74 busy_out=0.003
+[2026-11-29T03:08:10Z] timed rep=19 W1 shim_generic_move E64 fix rc=0 4.05378 wall=5.15 busy_out=0.002
+[2026-11-29T03:08:15Z] timed rep=19 W1 shim_generic_move E64 old rc=0 4.4745 wall=4.68 busy_out=0.005
+[2026-11-29T03:08:20Z] timed rep=19 W1 shim_generic_move E64 main rc=0 4.37312 wall=4.79 busy_out=0.004
+[2026-11-29T03:08:25Z] timed rep=19 W1 shim_generic_move E64 main-aa rc=0 4.42666 wall=4.73 busy_out=0.008
+[2026-11-29T03:08:25Z] timed rep=19 W1 shim_spsc E64 fix rc=0 35.2953 wall=0.78 busy_out=0.003
+[2026-11-29T03:08:26Z] timed rep=19 W1 shim_spsc E64 old rc=0 31.5996 wall=0.85 busy_out=0.003
+[2026-11-29T03:08:27Z] timed rep=19 W1 shim_spsc E64 main rc=0 35.0163 wall=0.78 busy_out=0.001
+[2026-11-29T03:08:28Z] timed rep=19 W1 shim_spsc E64 main-aa rc=0 34.5041 wall=0.80 busy_out=0.002
+[2026-11-29T03:08:36Z] timed rep=19 W10 mpmc_cell E64 fix rc=0 4.77353 wall=8.59 busy_out=0.004
+[2026-11-29T03:08:46Z] timed rep=19 W10 mpmc_cell E64 old rc=0 4.44142 wall=9.22 busy_out=0.004
+[2026-11-29T03:08:55Z] timed rep=19 W10 mpmc_cell E64 main rc=0 4.53196 wall=9.04 busy_out=0.005
+[2026-11-29T03:09:04Z] timed rep=19 W10 mpmc_cell E64 main-aa rc=0 4.52732 wall=9.05 busy_out=0.004
+[2026-11-29T03:09:05Z] timed rep=19 W10 spsc_cell E64 fix rc=0 121.273 wall=1.04 busy_out=0.004
+[2026-11-29T03:09:06Z] timed rep=19 W10 spsc_cell E64 old rc=0 125.312 wall=1.01 busy_out=0.002
+[2026-11-29T03:09:07Z] timed rep=19 W10 spsc_cell E64 main rc=0 121.215 wall=1.04 busy_out=0.004
+[2026-11-29T03:09:08Z] timed rep=19 W10 spsc_cell E64 main-aa rc=0 123.167 wall=1.02 busy_out=0.002
+[2026-11-29T03:09:08Z] timed rep=19 W9 split shim_mpsc 1:1 fix rc=0 14.2157 wall=0.35 busy_out=0.001
+[2026-11-29T03:09:08Z] timed rep=19 W9 split shim_mpsc 1:1 old rc=0 15.294 wall=0.34 busy_out=0.004
+[2026-11-29T03:09:09Z] timed rep=19 W9 split shim_mpsc 1:1 main rc=0 14.7766 wall=0.35 busy_out=0.003
+[2026-11-29T03:09:09Z] timed rep=19 W9 split shim_mpsc 1:1 main-aa rc=0 15.1523 wall=0.34 busy_out=0.001
+[2026-11-29T03:09:10Z] timed rep=19 W9 split shim_mpsc 2:1 fix rc=0 7.80326 wall=0.73 busy_out=0.001
+[2026-11-29T03:09:11Z] timed rep=19 W9 split shim_mpsc 2:1 old rc=0 7.92805 wall=0.72 busy_out=0.003
+[2026-11-29T03:09:11Z] timed rep=19 W9 split shim_mpsc 2:1 main rc=0 8.39161 wall=0.69 busy_out=0.001
+[2026-11-29T03:09:12Z] timed rep=19 W9 split shim_mpsc 2:1 main-aa rc=0 8.23475 wall=0.70 busy_out=0.001
+[2026-11-29T03:09:13Z] timed rep=19 W9 split shim_mpsc 4:1 fix rc=0 12.6241 wall=0.85 busy_out=0.002
+[2026-11-29T03:09:14Z] timed rep=19 W9 split shim_mpsc 4:1 old rc=0 12.4099 wall=0.86 busy_out=0.001
+[2026-11-29T03:09:15Z] timed rep=19 W9 split shim_mpsc 4:1 main rc=0 12.3943 wall=0.86 busy_out=0.004
+[2026-11-29T03:09:15Z] timed rep=19 W9 split shim_mpsc 4:1 main-aa rc=0 12.4444 wall=0.85 busy_out=0.004
+[2026-11-29T03:09:17Z] timed rep=19 W9 split shim_mpsc 8:1 fix rc=0 13.6734 wall=1.38 busy_out=0.002
+[2026-11-29T03:09:18Z] timed rep=19 W9 split shim_mpsc 8:1 old rc=0 13.117 wall=1.43 busy_out=0.003
+[2026-11-29T03:09:20Z] timed rep=19 W9 split shim_mpsc 8:1 main rc=0 13.3316 wall=1.41 busy_out=0.002
+[2026-11-29T03:09:21Z] timed rep=19 W9 split shim_mpsc 8:1 main-aa rc=0 12.8173 wall=1.46 busy_out=0.007
+[2026-11-29T03:09:22Z] timed rep=19 W11 cell_mpmc E64 w1 fix rc=0 4.30645 wall=1.32 busy_out=0.013
+[2026-11-29T03:09:24Z] timed rep=19 W11 cell_mpmc E64 w1 old rc=0 4.4157 wall=1.32 busy_out=0.002
+[2026-11-29T03:09:25Z] timed rep=19 W11 cell_mpmc E64 w1 main rc=0 4.02143 wall=1.32 busy_out=0.005
+[2026-11-29T03:09:26Z] timed rep=19 W11 cell_mpmc E64 w1 main-aa rc=0 4.02719 wall=1.32 busy_out=0.001
+[2026-11-29T03:09:28Z] timed rep=19 W11 cell_mpmc E64 w4 fix rc=0 3.18587 wall=1.32 busy_out=0.002
+[2026-11-29T03:09:29Z] timed rep=19 W11 cell_mpmc E64 w4 old rc=0 3.21296 wall=1.32 busy_out=0.002
+[2026-11-29T03:09:30Z] timed rep=19 W11 cell_mpmc E64 w4 main rc=0 3.16546 wall=1.32 busy_out=0.003
+[2026-11-29T03:09:32Z] timed rep=19 W11 cell_mpmc E64 w4 main-aa rc=0 3.1888 wall=1.32 busy_out=0.001
+[2026-11-29T03:09:33Z] timed rep=19 W11 cell_spmc E64 w1 fix rc=0 38.3335 wall=1.35 busy_out=0.002
+[2026-11-29T03:09:34Z] timed rep=19 W11 cell_spmc E64 w1 old rc=0 38.8272 wall=1.35 busy_out=0.001
+[2026-11-29T03:09:36Z] timed rep=19 W11 cell_spmc E64 w1 main rc=0 38.0358 wall=1.35 busy_out=0.004
+[2026-11-29T03:09:37Z] timed rep=19 W11 cell_spmc E64 w1 main-aa rc=0 37.9316 wall=1.35 busy_out=0.001
+[2026-11-29T03:09:38Z] timed rep=19 W11 cell_spmc E64 w4 fix rc=0 7.02999 wall=1.32 busy_out=0.001
+[2026-11-29T03:09:40Z] timed rep=19 W11 cell_spmc E64 w4 old rc=0 7.12866 wall=1.32 busy_out=0.003
+[2026-11-29T03:09:41Z] timed rep=19 W11 cell_spmc E64 w4 main rc=0 7.33457 wall=1.32 busy_out=0.002
+[2026-11-29T03:09:42Z] timed rep=19 W11 cell_spmc E64 w4 main-aa rc=0 7.92755 wall=1.32 busy_out=0.008
+[2026-11-29T03:09:47Z] control-end rep=901 W1 shim_generic E64 old rc=0 4.78372 wall=4.39 busy_out=0.002
+[2026-11-29T03:09:52Z] control-end rep=901 W1 shim_generic E64 old rc=0 4.34762 wall=4.81 busy_out=0.003
+[2026-11-29T03:09:56Z] control-end rep=901 W1 shim_generic E64 old rc=0 4.28167 wall=4.88 busy_out=0.006
+=== end 2026-11-29T03:09:56Z
