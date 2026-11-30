@@ -500,7 +500,16 @@ field-sensitive, inclusion-based points-to analysis (`PointsTo.h`): CTPL's
 `bench.cpp` lifts again, beside ferret, and the CTPL model, g3log and
 spdlog's two programs stay refused, each for a cause the remark names
 (untimed,
-[`2026-11-30-lift-coverage-pointsto`](benchmarks/results/2026-11-30-lift-coverage-pointsto/NOTE.md)). CTPL's pool's own wait still lifts on
+[`2026-11-30-lift-coverage-pointsto`](benchmarks/results/2026-11-30-lift-coverage-pointsto/NOTE.md)).
+The analysis has a work budget, counted in its own steps so that a
+verdict never depends on a clock (the lifting passes' option
+`work-budget`, 200,000,000 steps per class by default, 158 times what
+CTPL's `bench.cpp` needs): spdlog's two programs spend it and are refused
+for it, and their `wtc-cc --lift` builds take 98 s and 84 s at 0.6 and
+1.2 GB, against 225 s and 220 s at 7.2 and 5.8 GB without it (untimed,
+single runs,
+[`2026-11-30-points-to-budget`](benchmarks/results/2026-11-30-points-to-budget/NOTE.md)).
+CTPL's pool's own wait still lifts on
 main (untimed, 28 November): a condition variable and
 mutex that serve only a wait for "a task, or stop" become the runtime's
 eventcount, which the waiting thread takes without the mutex and a push
@@ -616,7 +625,7 @@ the change
 |:--|:--|
 | Compile time | 1.65× the same clang on the workloads; of `wtc-cc`'s 4.9 s, emitting ClangIR takes 2.2 and `wtc-opt` 1.0 |
 | Code size | `.text` 81–175 bytes larger than the general build, 0.4% on the workloads |
-| Tests | 606 lit tests, passing at every commit, among them the lifting's findings of 1 Nov 2026, each closed ([`docs/lifting.md`](docs/lifting.md)); the runtime's own tests in CI, plain, under ThreadSanitizer and with the contract checks |
+| Tests | 608 lit tests, passing at every commit, among them the lifting's findings of 1 Nov 2026, each closed ([`docs/lifting.md`](docs/lifting.md)); the runtime's own tests in CI, plain, under ThreadSanitizer and with the contract checks |
 | Races | ThreadSanitizer on the compiler's own output, every positive test, the W3 and W7 builds, and on the current runtime dedup, ferret and spdlog, 30 runs of each configuration ([`2026-10-28-tsan-apps`](benchmarks/results/2026-10-28-tsan-apps/NOTE.md)): no report from a substituted queue (inline rings, the single-consumer queue with up to eight producers, the lock-free queue for one producer with up to four consumers), every output the original's; ferret's one report is PARSEC's own race on a progress counter, which its own build shows too; the ports of ThreadPool and BS::thread_pool, 30 runs of each of 16 configurations on spsc, the lock-free queue for one producer, the single-consumer queue and the general queue, no report and every check passed ([`2026-10-28-pool-libs`](benchmarks/results/2026-10-28-pool-libs/NOTE.md)); planted races are reported |
 | Output | ferret and dedup as PARSEC's own build computes them, at 1, 2 and 4 threads a stage |
 | Contracts | eight planted violations, each caught: a second producer on the spsc ring and on the spmc queue, a second consumer on the single-consumer queue (each under `WTC_CHECK` and ThreadSanitizer), spsc forced on a queue with two producers and two consumers, a plain race, and a borrowed element kept past the next pop |

@@ -1,0 +1,8 @@
+# The points-to analysis's work per lifting query with no budget (main 12e93f3 plus a probe), 30 Nov 2026, a-p13. ms is the query's wall time, one run.
+spdlog-bench applied 82127336 propagated 1816637588 ms 67674 stopped 1 budget 0
+spdlog-driver applied 763870661 propagated 1301785420 ms 75491 stopped 1 budget 0
+ctpl-bench applied 230825 propagated 1036378 ms 162 stopped 0 budget 0
+ctpl-model applied 8754 propagated 10869 ms 59 stopped 0 budget 0
+g3log applied 35137275 propagated 64557001 ms 5636 stopped 0 budget 0
+ferret applied 1420 propagated 1841 ms 6 stopped 0 budget 0
+dedup applied 3969 propagated 8136 ms 15 stopped 0 budget 0

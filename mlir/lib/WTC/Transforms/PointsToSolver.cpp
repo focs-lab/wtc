@@ -510,7 +510,7 @@ void Solver::detectCycle(Node n, Node s) {
 }
 
 void Solver::solve() {
-    while (!work.empty() && !halted) {
+    while (!work.empty() && !halted && !overBudget()) {
         if (stopNode != kNone && pts[find(stopNode)].test(anything)) {
             halted = true;
             break;
@@ -534,6 +534,7 @@ void Solver::solve() {
                 ++counts.applied;
                 apply(c, l);
             }
+            if (overBudget()) return;
         }
         for (Node s0 : llvm::SmallVector<Node, 4>(succ[n].begin(), succ[n].end())) {
             if (find(n) != n) break;  // merged into another meanwhile, which goes on

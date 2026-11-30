@@ -46,6 +46,13 @@ struct ClosedWorldOptions {
     // Of those, the symbols they define (nm's other than undefined), one
     // per line: a function of a library's name there is the program's.
     std::string definedElsewhereFile;
+    // The work the points-to analysis may do for one class or struct
+    // (PointsToSolver.h, Options::workBudget); spent, (f) refuses it. The
+    // default, set on 30 Nov 2026, is 158 times what CTPL's bench.cpp
+    // needs and twice what g3log's needs; spdlog's programs spend it
+    // (benchmarks/results/2026-11-30-points-to-budget).
+    unsigned long workBudget = kDefaultWorkBudget;
+    static constexpr unsigned long kDefaultWorkBudget = 200000000;
 };
 
 class ClosedWorld {
@@ -55,6 +62,7 @@ public:
     LogicalResult init(ModuleOp module, const ClosedWorldOptions &options);
 
     bool openWorld() const { return options.openWorld; }
+    unsigned long workBudget() const { return options.workBudget; }
     bool hasMain() const { return main; }
     // Whether any file is linked with this one (a list was given, even an
     // empty one).

@@ -1839,6 +1839,14 @@ std::optional<std::string> PointsTo::Builder::cause(Loc l, unsigned depth) {
 EscapeResult PointsTo::Builder::answer() {
     EscapeResult r;
     LocSet objects;
+    // The work budget spent, the sets are incomplete: refused whatever
+    // they hold.
+    if (s.budgetSpent()) {
+        r.escape = "the points-to analysis spent its work budget of " + std::to_string(s.settings().workBudget) +
+                   " steps (the option work-budget) before its sets were complete, so code the pass does not see "
+                   "may name anything";
+        return r;
+    }
     for (Node n : objectNodes) objects |= s.pointsTo(n);
     // Stopped early, the sets are incomplete, but the outside may name
     // anything: refused whatever the objects are.
@@ -2149,7 +2157,9 @@ void PointsTo::Builder::print(llvm::raw_ostream &os) {
 }
 
 EscapeResult PointsTo::closedWorld(ModuleOp module, const EscapeQuery &q, const ClosedWorld *world) {
-    Builder b(module, Options(), world);
+    Options o;
+    if (world) o.workBudget = world->workBudget();
+    Builder b(module, o, world);
     b.query = &q;
     b.stopEarly = true;
     b.build();

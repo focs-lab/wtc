@@ -1437,6 +1437,10 @@ public:
         *this, "defined-elsewhere", llvm::cl::init(""),
         llvm::cl::desc("A file listing the symbols the other files linked with this module define: a function "
                        "of a library's name there is the program's, and escapes what it is handed")};
+    Option<unsigned long> workBudget{
+        *this, "work-budget", llvm::cl::init(ClosedWorldOptions::kDefaultWorkBudget),
+        llvm::cl::desc("The work the points-to analysis may do for one class, in constraints applied and "
+                       "locations propagated: spent, the class does not lift (0: no budget)")};
 
     void runOnOperation() override;
 
@@ -1469,7 +1473,7 @@ void LiftLockedQueuesPass::runOnOperation() {
         gSections = nullptr;
     });
 
-    if (failed(world.init(module, ClosedWorldOptions{openWorld, namedElsewhereFile, definedElsewhereFile})))
+    if (failed(world.init(module, ClosedWorldOptions{openWorld, namedElsewhereFile, definedElsewhereFile, workBudget})))
         return signalPassFailure();
 
     // Member names, and the records that hold a std::mutex.

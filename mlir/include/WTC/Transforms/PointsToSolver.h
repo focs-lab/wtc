@@ -87,6 +87,12 @@ struct Options {
     unsigned cycleSearchSteps = 20000;
     // The client's type filters (PointsTo.h), on or off.
     bool typeFilters = true;
+    // The work solving may do, counted as constraints applied to a
+    // location and locations passed along copy edges, summed (Stats:
+    // applied + propagated): when it is spent, solving stops and the sets
+    // are left incomplete (0: no budget). The count is the same on every
+    // run of one module, whatever the host.
+    unsigned long workBudget = 0;
 };
 
 // How the client lays out an object: which offset a byte offset stands for
@@ -163,6 +169,9 @@ public:
     // left incomplete.
     void stopWhenAnything(Node n) { stopNode = n; }
     bool stopped() const { return halted; }
+    // Whether solving stopped because the work budget was spent.
+    bool budgetSpent() const { return spent; }
+    unsigned long workDone() const { return counts.applied + counts.propagated; }
 
     // The answers, once solved.
     const LocSet &pointsTo(Node n) { return pts[find(n)]; }
@@ -255,7 +264,12 @@ private:
     Node writtenAnywhere = kNone;  // what is stored through "anything"
     bool storedAnywhere = false;
     Node stopNode = kNone;
-    bool halted = false;
+    bool halted = false, spent = false;
+    // Whether the work budget is spent, and if so, solving stops.
+    bool overBudget() {
+        if (options.workBudget && workDone() > options.workBudget) halted = spent = true;
+        return spent;
+    }
     const char *reason = "the client";  // what a collapse now is for
     unsigned site = kNone, applying = kNone;
 

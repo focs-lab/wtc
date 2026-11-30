@@ -160,6 +160,10 @@ class ClosedWorld;
 // collapsed object, what collapsed it. Apart from escaping, the module
 // itself may read the object as another type (a cast, a slot read through a
 // cast, a union's member, a copied pointer), checked as the contract says.
+// Solving stops, and the object escapes, when the outside's set grows to
+// "anything" or when the work budget the closed world gives
+// (ClosedWorld::workBudget, the lifting passes' option work-budget) is
+// spent; the remark says which.
 struct EscapeQuery {
     llvm::DenseSet<Operation *> own;
     llvm::DenseSet<Operation *> objectFns;

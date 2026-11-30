@@ -1208,6 +1208,10 @@ public:
                        "of a library's name there is the program's, and escapes what it is handed")};
     Option<bool> openWorld{*this, "open-world", llvm::cl::init(false),
                            llvm::cl::desc("Other units may name any external symbol of this one")};
+    Option<unsigned long> workBudget{
+        *this, "work-budget", llvm::cl::init(ClosedWorldOptions::kDefaultWorkBudget),
+        llvm::cl::desc("The work the points-to analysis may do for one struct, in constraints applied and "
+                       "locations propagated: spent, the struct does not lift (0: no budget)")};
 
     void runOnOperation() override;
 
@@ -1246,7 +1250,7 @@ void LiftCQueuesPass::runOnOperation() {
         auto rec = pt ? dyn_cast<cir::RecordType>(pt.getPointee()) : cir::RecordType();
         if (rec) names.try_emplace({rec, static_cast<unsigned>(gm.getIndex())}, gm.getName().str());
     });
-    if (failed(world.init(module, ClosedWorldOptions{openWorld, namedElsewhere, definedElsewhereFile}))) return signalPassFailure();
+    if (failed(world.init(module, ClosedWorldOptions{openWorld, namedElsewhere, definedElsewhereFile, workBudget}))) return signalPassFailure();
 
     // Structs with a pthread mutex and a condition variable, directly or in
     // a member struct, and the functions that take a pointer to them.

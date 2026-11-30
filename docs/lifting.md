@@ -344,8 +344,30 @@ prefixed by the condition it fails.
   members, read its storage without a member step the confinement sees,
   and refuse it under (a). On the applications of 30 Nov 2026
   (`benchmarks/results/2026-11-30-lift-coverage-pointsto/`) CTPL's
-  `bench.cpp` and ferret lift; the CTPL model, g3log and spdlog's two
+  `bench.cpp`, the CTPL model and ferret lift; g3log and spdlog's two
   programs are refused, each for the cause that note gives.
+
+  The analysis has a work budget, the passes' option `work-budget`
+  (`--wtc-lift-locked-queues=work-budget=N`, the same for
+  `--wtc-lift-c-queues`; 0 for none), by default 200,000,000 steps per
+  class or struct. A step is a constraint applied to a location or a
+  location passed along a copy edge: the count is the same on every run of
+  one module, whatever the host and its load, so a verdict never depends
+  on a clock. When the budget is spent, solving stops with the sets
+  incomplete, and the class is refused: "the points-to analysis spent its
+  work budget of 200000000 steps (the option work-budget) before its sets
+  were complete, so code the pass does not see may name anything". A
+  refusal is always sound. Solving also stops, with the remark of the
+  4,096 bound, once the outside's set grows to "anything", since (f) is
+  then decided. Set on 30 Nov 2026
+  (`benchmarks/results/2026-11-30-points-to-budget/`): CTPL's `bench.cpp`
+  needs 1,267,203 steps (158 times under the default), the CTPL model
+  19,623, ferret 3,261, dedup 12,105, and g3log, refused for another
+  cause, 99,694,276 (twice under it). spdlog's two programs need about 1.9
+  and 2.1 billion before the early stop and now spend the budget, which
+  brings their `wtc-cc --lift` builds from 225 s and 7.2 GB to 98 s and
+  0.6 GB (the benchmark's driver), and from 220 s and 5.8 GB to 84 s and
+  1.2 GB (the SIGTERM driver).
 
 The pass also counts, per class, every container operation and wait form
 it saw (the "uses" remark), so that a refusal says what a class would need.
