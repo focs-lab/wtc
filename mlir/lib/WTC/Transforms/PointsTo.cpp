@@ -16,6 +16,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringSet.h"
 #include "llvm/Support/Path.h"
 
 #include <map>
@@ -25,6 +26,8 @@ using namespace mlir::wtc;
 using namespace mlir::wtc::pointsto;
 
 class PointsTo::Builder {
+    friend class PointsTo;
+
 public:
     Builder(ModuleOp module, Options o, const ClosedWorld *world) : module(module), dl(module), s(o), world(world) {}
 
@@ -164,6 +167,15 @@ private:
         bool done = false;
     };
     llvm::DenseSet<Object> moduleVtables;  // the vtables defined here
+    llvm::DenseSet<Object> declaredTables;            // the vtables only declared here
+    // The constructors of the complete objects constructed in each object:
+    // a constructor called on an object that is no base subobject of
+    // another's being constructed.
+    llvm::DenseMap<Object, llvm::SmallVector<Operation *, 2>> completeAt;
+    // Whether a constructor stores, into the object it builds, a vtable only
+    // declared here (its own class's, read from its body's address points).
+    llvm::DenseMap<Operation *, bool> storesDeclaredTable;
+    bool storesDeclared(cir::FuncOp ctor);
     std::vector<AbiCall> abiCalls;
     llvm::DenseSet<Operation *> abiCallSites;
     std::map<std::string, unsigned> unmodelled;  // operations not modelled that take or make an address
@@ -255,11 +267,65 @@ private:
     bool isRuntime(cir::FuncOp g) { return !definedElsewhere(g.getSymName()) && runtimeFiles.contains(g); }
     // The outside can name the object (all of it: a pointer to its first
     // byte reaches every byte).
-    void root(Object o) { s.addressOf(outside, s.firstLocation(o)); }
+    void root(Object o, const std::string &why) {
+        rootGlobals.try_emplace(o, why);
+        s.addressOf(outside, s.firstLocation(o));
+    }
     void expose(Loc l);
-    void exposeFunction(cir::FuncOp g);
+    // `named`: why the outside may call it; empty, because its address
+    // reaches the outside.
+    void exposeFunction(cir::FuncOp g, const std::string &named = "");
     // A call of code the pass does not see.
-    void unknown(llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results);
+    void unknown(llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results, const std::string &at,
+                 const std::string &target);
+
+    // ---- causes, for the closed world's remarks ----
+    // A function's name in a remark, and where an operation is.
+    std::string where(cir::FuncOp f) {
+        if (!f) return "a global's initialiser";
+        return query && query->nameOf ? query->nameOf(f) : pretty(f.getSymName());
+    }
+    // A node whose values the outside names, for one reason: the cause a
+    // remark gives when the object is among them.
+    llvm::StringMap<Node> rootNodes;
+    std::vector<std::pair<Node, std::string>> roots;
+    Operation *visiting = nullptr;  // the operation whose constraints are being made, for remarks
+    std::string at() { return visiting ? " (" + where(visiting) + ")" : std::string(); }
+    llvm::StringMap<cir::FuncOp> exposureWhy;  // a remark's text for a function whose address reaches the outside
+    Node handed(const std::string &reason) {
+        const std::string why = reason + at();
+        auto [it, fresh] = rootNodes.try_emplace(why, 0);
+        if (fresh) {
+            it->second = s.addNode();
+            s.copy(it->second, outside);
+            roots.push_back({it->second, why});
+        }
+        return it->second;
+    }
+    // A node of the outside's values, for one reason: what a remark says of
+    // an object that may be one of them, found by the edges back from what
+    // the operations are handed (answer()).
+    llvm::StringMap<Node> takenNodes;
+    std::vector<std::pair<Node, std::string>> takenWhy;
+    Node taken(const std::string &why);
+    bool isMade(Loc l) const { return l == made; }
+    llvm::DenseMap<Object, std::string> rootGlobals;  // the globals the outside names, and why
+
+    // ---- the query of the closed world (escapes(), PointsTo.h) ----
+    const EscapeQuery *query = nullptr;
+    // Stop once the outside may name anything: (f) is decided then.
+    bool stopEarly = false;
+    std::vector<Node> objectNodes;  // what the own functions and constructors are handed as the object
+    Node elementsNode = kNone;      // the elements going in and out of the own functions
+    std::vector<std::pair<cir::CastOp, cir::FuncOp>> casts;
+    std::vector<std::pair<cir::GetMemberOp, cir::FuncOp>> unionSteps;
+    std::vector<std::tuple<Value, Value, cir::FuncOp, Operation *>> copies;  // memcpy's destination and source
+    bool own(Operation *g) const { return query && query->own.contains(g); }
+    std::optional<std::string> cause(Loc l, unsigned depth = 0);
+    std::string where(Operation *op);
+    EscapeResult answer();
+    std::optional<std::string> reread();
+    bool wholeBytes(Value v, unsigned depth);
     void callFunction(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results, Operation *site,
                       cir::FuncOp f);
     void callSymbol(StringRef sym, llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results, Operation *site,
@@ -538,19 +604,24 @@ void PointsTo::Builder::global(cir::GlobalOp g) {
     // A global placed in a section of its own, or kept by llvm.used, is
     // found by code that walks the section or the list, in any file.
     auto section = g->getAttrOfType<StringAttr>("section");
-    if ((section && section.getValue() != "llvm.metadata") || sym == "llvm.used" || sym == "llvm.compiler.used")
-        root(o);
+    if (section && section.getValue() != "llvm.metadata")
+        root(o, "the global " + sym.str() + ", in the section " + section.getValue().str() + ", may hold it");
+    else if (sym == "llvm.used" || sym == "llvm.compiler.used")
+        root(o, "the global " + sym.str() + ", which the program keeps for the linker, may hold it");
     // The C++ ABI's data, a vtable, a type_info and its name, a VTT, only
     // declared here, is a read-only table of the library's functions and
     // data: no root, and what it holds is the library's.
     const bool abiData =
         sym.starts_with("_ZTV") || sym.starts_with("_ZTI") || sym.starts_with("_ZTS") || sym.starts_with("_ZTT");
     if (!g.isDeclaration() && (sym.starts_with("_ZTV") || sym.starts_with("_ZTC"))) moduleVtables.insert(o);
+    if (g.isDeclaration() && sym.starts_with("_ZTV")) declaredTables.insert(o);
     if (g.isDeclaration() && abiData) {
         readOnly.insert(o);
         for (auto &[off, l] : s.fieldsOf(o)) s.addressOf(s.contents(l), abi);
-    } else if (g.isDeclaration() || (!cir::isLocalLinkage(g.getLinkage()) && world && world->names(sym))) {
-        root(o);
+    } else if (g.isDeclaration()) {
+        root(o, "the global " + sym.str() + ", which is only declared here, may hold it");
+    } else if (!cir::isLocalLinkage(g.getLinkage()) && world && world->names(sym)) {
+        root(o, "the global " + sym.str() + ", which a file linked with this one names, may hold it");
     }
     // Nobody writes into a constant (a string literal, a vtable defined
     // here).
@@ -594,7 +665,10 @@ std::optional<unsigned> PointsTo::Builder::thisArg(cir::FuncOp g) {
         if (!a || !slot || slot.getName() != "this") continue;
         auto pt = dyn_cast<cir::PointerType>(a.getType());
         auto c = pt ? dyn_cast<cir::RecordType>(pt.getPointee()) : cir::RecordType();
-        if (c && c.getName() && isMemberOf(g, c)) thisArgs[g] = a.getArgNumber();
+        // A constructor's is its object whatever its name demangles to (a
+        // lambda's class is named by where it is, its functions by where
+        // it is used).
+        if (c && c.getName() && (g.isCxxConstructor() || isMemberOf(g, c))) thisArgs[g] = a.getArgNumber();
         break;
     }
     return thisArgs[g];
@@ -652,7 +726,7 @@ unsigned PointsTo::Builder::classOf(cir::RecordType c) {
 }
 
 bool PointsTo::Builder::mayBe(Loc l, cir::RecordType c) {
-    if (l == s.anything || l == made || l == abi || l == runtimeStorage) return true;
+    if (l == s.anything || isMade(l) || l == abi || l == runtimeStorage) return true;
     const unsigned id = classOf(c);
     if (constructed.contains({id, l})) return true;
     const Object o = s.objectOf(l);
@@ -725,25 +799,55 @@ void PointsTo::Builder::expose(Loc l) {
         if (m != l) s.addressOf(outside, m);
 }
 
-void PointsTo::Builder::exposeFunction(cir::FuncOp g) {
-    if (!g || !exposedFunctions.insert(g).second) return;
+void PointsTo::Builder::exposeFunction(cir::FuncOp g, const std::string &named) {
+    if (!g || !exposedFunctions.insert(g).second || own(g)) return;
     // The outside may call it with what it makes, and names what it
     // returns. A function with no body here is the outside's own.
+    const std::string why = named.empty() ? where(g) + ", whose address may reach code the pass does not see" : named;
+    // "F, whose address ..., may be handed it"; "a file ... names F, which may be handed it".
+    const std::string may = named.empty() ? ", may be handed it" : ", which may be handed it";
+    if (named.empty()) exposureWhy[why] = g;
+    Operation *was = visiting;
+    visiting = nullptr;  // the remark names the function, not where it was reached
     if (isRuntime(g)) {
-        s.addressOf(runtime(), made);
-        s.copy(runtime(), outside);
+        s.copy(taken(why + may), runtime());
+        s.copy(runtime(), handed(why + may + " or hand it back"));
+        visiting = was;
         return;
     }
-    if (g.getBody().empty()) return;
-    for (BlockArgument a : g.getBody().front().getArguments()) s.addressOf(node(a), made);
-    s.addressOf(vararg(g), made);
-    s.copy(ret(g), outside);
+    if (g.getBody().empty()) {
+        visiting = was;
+        return;
+    }
+    const Node from = taken(why + may + " or hand it back");
+    for (BlockArgument a : g.getBody().front().getArguments()) s.copy(from, node(a));
+    s.copy(from, vararg(g));
+    s.copy(ret(g), handed(why + may + " or hand it back"));
+    visiting = was;
 }
 
-void PointsTo::Builder::unknown(llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results) {
+void PointsTo::Builder::unknown(llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results, const std::string &at,
+                                const std::string &target) {
     ++unknownCalls;
-    for (Node a : args) s.copy(a, outside);
-    for (Node r : results) s.addressOf(r, made);
+    if (!args.empty()) {
+        const Node to = handed(at + " hands a value that may point to it to " + target);
+        for (Node a : args) s.copy(a, to);
+    }
+    if (!results.empty()) {
+        const Node from = taken(at + " takes a value that may point to it from " + target);
+        for (Node r : results) s.copy(from, r);
+    }
+}
+
+Node PointsTo::Builder::taken(const std::string &reason) {
+    const std::string why = reason + at();
+    auto [it, fresh] = takenNodes.try_emplace(why, kNone);
+    if (fresh) {
+        it->second = s.addNode();
+        s.addressOf(it->second, made);
+        takenWhy.push_back({it->second, why});
+    }
+    return it->second;
 }
 
 void PointsTo::Builder::runtimeCall(llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results) {
@@ -759,11 +863,52 @@ void PointsTo::Builder::runtimeCall(llvm::ArrayRef<Node> args, llvm::ArrayRef<No
 void PointsTo::Builder::callFunction(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results,
                                      Operation *site, cir::FuncOp f) {
     if (isRuntime(g)) return runtimeCall(args, results);
+    if (query && (own(g) || query->objectFns.contains(g))) {
+        // The candidate's own functions, whose bodies the rewrite replaces:
+        // a call hands them the object, and the elements go in and out by
+        // value, or through what an argument that points to an element
+        // points to; its constructors and destructors are walked as
+        // written, and handed the object too.
+        const std::optional<unsigned> self = query->self ? query->self(g) : std::nullopt;
+        if (self && *self < args.size()) objectNodes.push_back(args[*self]);
+        if (own(g)) {
+            if (elementsNode == kNone) elementsNode = s.addNode();
+            auto c = dyn_cast_or_null<cir::CIRCallOpInterface>(site);
+            for (auto [i, a] : llvm::enumerate(args)) {
+                if (self && i == *self) continue;
+                Type t = c && i < c.getNumArgOperands() ? c.getArgOperand(i).getType() : Type();
+                auto pt = dyn_cast_or_null<cir::PointerType>(t);
+                const bool byRef = query->elementType && pt && pt.getPointee() == query->elementType;
+                if (!query->elementType || !byRef) s.copy(a, elementsNode);
+                if (!query->elementType || byRef) {
+                    s.loadRange(a, elementsNode, 0);
+                    s.storeRange(a, elementsNode, 0);
+                }
+            }
+            for (Node r : results) s.copy(elementsNode, r);
+            return;
+        }
+    }
     if (!g.getBody().empty()) {
+        // A constructor's complete object: one not handed a base subobject
+        // (cir.base_class_addr) of another object under construction.
+        if (cxx && g.isCxxConstructor())
+            if (std::optional<unsigned> self = thisArg(g); self && *self < args.size())
+                if (auto c = dyn_cast_or_null<cir::CIRCallOpInterface>(site);
+                    c && *self < c.getNumArgOperands() &&
+                    !c.getArgOperand(*self).getDefiningOp<cir::BaseClassAddrOp>()) {
+                    Operation *ctor = g;
+                    s.onLocation(args[*self], [this, ctor](Loc l) {
+                        if (l == s.anything || isMade(l)) return;
+                        auto &v = completeAt[s.objectOf(l)];
+                        if (!llvm::is_contained(v, ctor)) v.push_back(ctor);
+                    });
+                }
         link(g, args, results);
         // A function a linked file defines too (a weak or inline one): the
         // link may bind the call to that file's copy.
-        if (definedElsewhere(g.getSymName())) unknown(args, results);
+        if (definedElsewhere(g.getSymName()))
+            unknown(args, results, where(f), where(g) + ", which a file linked with this one defines too");
         return;
     }
     library(g, args, results, site, f);
@@ -772,7 +917,7 @@ void PointsTo::Builder::callFunction(cir::FuncOp g, llvm::ArrayRef<Node> args, l
 void PointsTo::Builder::callSymbol(StringRef sym, llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results,
                                    Operation *site, cir::FuncOp f) {
     cir::FuncOp g = throughAliases(module, module.lookupSymbol<cir::FuncOp>(sym));
-    if (!g) return unknown(args, results);
+    if (!g) return unknown(args, results, where(f), "a function the pass cannot find");
     callFunction(g, args, results, site, f);
 }
 
@@ -818,7 +963,7 @@ void PointsTo::Builder::recordStarts(Type t, Type want, uint64_t base, std::vect
 void PointsTo::Builder::dynamicCast(Node src, Node dst, Type want) {
     if (!want || !isa<cir::RecordType>(want)) want = Type();  // void: a most derived object, of any type
     s.onLocation(src, [this, dst, want](Loc l) {
-        if (l == s.anything || l == made || l == abi) return s.addressOf(dst, l);
+        if (l == s.anything || isMade(l) || l == abi) return s.addressOf(dst, l);
         const Object o = s.objectOf(l);
         auto t = types.find(o);
         if (t == types.end() || s.isCollapsed(o)) return s.addressOf(dst, s.firstLocation(o));
@@ -843,7 +988,9 @@ void PointsTo::Builder::dynamicCast(Node src, Node dst, Type want) {
 void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results,
                                 Operation *site, cir::FuncOp f) {
     const StringRef sym = g.getSymName();
-    if (definedElsewhere(sym)) return unknown(args, results);
+    const std::string name = pretty(sym);
+    if (site) visiting = site;
+    if (definedElsewhere(sym)) return unknown(args, results, where(f), name + ", which has no body here");
     // The Itanium ABI's __dynamic_cast(src, src_type, dst_type, hint): a
     // pointer to a subobject of the object src is in, or null; it keeps
     // nothing.
@@ -894,7 +1041,8 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
         // Storage the library hands out as its own (a FILE, an environment
         // string, a table of its locale) is its too: the outside names it,
         // and may have written into it.
-        if (!isAllocator(g) && sym != "__cxa_allocate_exception") root(o);
+        if (!isAllocator(g) && sym != "__cxa_allocate_exception")
+            root(o, where(f) + " takes storage " + name + " keeps as its own, which may hold it");
         return;
     }
     case Lib::Inert:
@@ -929,6 +1077,8 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
             }
             return;
         }
+        if (query && c && sym.contains("mem") && c.getNumArgOperands() >= 2)
+            copies.push_back({c.getArgOperand(0), c.getArgOperand(1), f, site});
         if (args.size() >= 2) {
             // strcat and strncat copy to the destination's end, any byte of
             // it; stpcpy returns its end.
@@ -952,13 +1102,14 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
             for (Node r : results) s.loadRange(args[0], r, 0);
         return;
     case Lib::PutValue:
-        if (m.arg < args.size()) s.copy(args[m.arg], outside);
+        if (m.arg < args.size()) s.copy(args[m.arg], handed(where(f) + " writes a value that may point to it with " + name));
         return;
     case Lib::Insert:
         // The stream, then what it writes: the value and its memory.
         if (args.size() >= 2) {
-            s.copy(args[1], outside);
-            s.loadRange(args[1], outside, 0);
+            const Node to = handed(where(f) + " writes a value that may point to it with " + name);
+            s.copy(args[1], to);
+            s.loadRange(args[1], to, 0);
         }
         if (!args.empty())
             for (Node r : results) s.copy(args[0], r);
@@ -980,16 +1131,18 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
             if (args.size() >= 2) {
                 const Node values = s.addNode();
                 s.loadRange(args[1], values, 0);
-                s.copy(values, outside);
-                s.loadRange(values, outside, 0);
+                const Node to = handed(where(f) + " prints a value that may point to it with " + name);
+                s.copy(values, to);
+                s.loadRange(values, to, 0);
             }
             return;
         }
         auto cv = conv(m.arg);
         for (unsigned i = m.arg + 1, k = 0; i < args.size(); ++i, ++k) {
             const char what = cv && k < cv->size() ? (*cv)[k] : 'x';
-            if (what == 's' || what == 'x') s.loadRange(args[i], outside, 0);
-            if (what == 'v' || what == 'x') s.copy(args[i], outside);
+            const Node to = handed(where(f) + " prints a value that may point to it with " + name);
+            if (what == 's' || what == 'x') s.loadRange(args[i], to, 0);
+            if (what == 'v' || what == 'x') s.copy(args[i], to);
         }
         return;
     }
@@ -1017,7 +1170,8 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
     }
     case Lib::WriteOut: {
         const uint64_t len = sym == "fwrite" ? constArg(1) * constArg(2) : sym == "write" ? constArg(2) : 0;
-        if (m.arg < args.size()) s.loadRange(args[m.arg], outside, len);
+        if (m.arg < args.size())
+            s.loadRange(args[m.arg], handed(where(f) + " writes memory that may hold it with " + name), len);
         return;
     }
     case Lib::ReadIn:
@@ -1040,17 +1194,20 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
         if (m.hasArg && m.arg < args.size()) cbArgs.push_back(args[m.arg]);
         llvm::SmallVector<Node, 1> cbResults;
         if (sym == "pthread_create") cbResults.push_back(threads());
-        s.onLocation(args[m.fn], [this, site, cbArgs, cbResults](Loc l) {
-            auto it = l == s.anything || l == made || l == abi ? functionOf.end() : functionOf.find(s.objectOf(l));
+        s.onLocation(args[m.fn], [this, site, f, cbArgs, cbResults](Loc l) {
+            visiting = site;
+            auto it = l == s.anything || isMade(l) || l == abi ? functionOf.end() : functionOf.find(s.objectOf(l));
             if (it == functionOf.end()) {
                 // A function the pass does not see; data calls nothing.
-                if (l == s.anything || l == made || l == abi) unknown(cbArgs, cbResults);
+                if (l == s.anything || isMade(l) || l == abi)
+                    unknown(cbArgs, cbResults, where(f), "a callback that may be code the pass does not see");
                 return;
             }
             auto fn = cast<cir::FuncOp>(it->second);
             if (!linked.insert({site, fn}).second) return;
             if (isRuntime(fn)) return runtimeCall(cbArgs, cbResults);
-            if (fn.getBody().empty()) return unknown(cbArgs, cbResults);
+            if (fn.getBody().empty())
+                return unknown(cbArgs, cbResults, where(f), where(fn) + ", a callback with no body here");
             link(fn, cbArgs, cbResults);
         });
         return;
@@ -1074,7 +1231,7 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
     case Lib::Unknown:
         break;
     }
-    unknown(args, results);
+    unknown(args, results, where(f), name + ", which has no body here");
 }
 
 void PointsTo::Builder::call(cir::CIRCallOpInterface c, cir::FuncOp f) {
@@ -1091,11 +1248,13 @@ void PointsTo::Builder::call(cir::CIRCallOpInterface c, cir::FuncOp f) {
             if (auto vf = ld.getAddr().getDefiningOp<cir::VTableGetVirtualFnAddrOp>())
                 if (auto ld2 = vf.getVptr().getDefiningOp<cir::LoadOp>()) vptr = node(ld2.getAddr());
         s.onLocation(callee, [this, op, f, vptr, args, results](Loc l) {
-            if (l == s.anything || l == made) {
+            visiting = op;
+            if (l == s.anything || isMade(l)) {
                 // A function of the outside's, or any.
                 if (l == s.anything)
                     for (Node r : results) s.addressOf(r, s.anything);
-                if (unknownSites.insert(op).second) unknown(args, results);
+                if (unknownSites.insert(op).second)
+                    unknown(args, results, where(f), "an indirect call that may reach code the pass does not see");
                 return;
             }
             if (l == abi) {
@@ -1119,7 +1278,7 @@ void PointsTo::Builder::call(cir::CIRCallOpInterface c, cir::FuncOp f) {
         g = module.lookupSymbol<cir::FuncOp>(sym.getLeafReference());
     // An alias calls its aliasee, unless the link may replace it.
     g = throughAliases(module, g);
-    if (!g) return unknown(args, results);
+    if (!g) return unknown(args, results, where(f), "a function the pass cannot find");
     callFunction(g, args, results, c, f);
 }
 
@@ -1160,6 +1319,7 @@ bool PointsTo::Builder::reinterprets(Value v, unsigned depth) {
 }
 
 void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
+    visiting = op;
     s.setSite(sites.size());
     sites.push_back(op);
     auto N = [&](Value v) { return node(v); };
@@ -1275,18 +1435,21 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
     // Exceptions: what is thrown, and what a resumed unwind carries, may
     // be caught by another file's code; what is caught may come from it.
     if (isa<cir::ThrowOp, cir::TryThrowOp>(op)) {
-        for (Value v : op->getOperands()) s.copy(N(v), outside);
+        for (Value v : op->getOperands())
+            s.copy(N(v), handed(where(f) + " throws a value that may point to it, and the handler may be another file's"));
         // The runtime destroys the exception with its destructor.
         if (auto d = op->getAttrOfType<FlatSymbolRefAttr>("dtor"))
             exposeFunction(throughAliases(module, module.lookupSymbol<cir::FuncOp>(d.getValue())));
         return;
     }
     if (isa<cir::ResumeOp, cir::ResumeFlatOp>(op)) {
-        for (Value v : op->getOperands()) s.copy(N(v), outside);
+        for (Value v : op->getOperands())
+            s.copy(N(v), handed(where(f) + " resumes an unwind that may carry it, and the handler may be another file's"));
         return;
     }
     if (isa<cir::BeginCatchOp, cir::CatchParamOp, cir::EhInflightOp>(op)) {
-        for (Value r : op->getResults()) s.addressOf(N(r), made);
+        for (Value r : op->getResults())
+            s.copy(taken(where(f) + " catches a value that may point to it, which another file's code may throw"), N(r));
         return;
     }
     if (auto ic = dyn_cast<cir::InitCatchParamOp>(op)) {
@@ -1320,6 +1483,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
         return s.addressOf(result(), l);
     }
     if (auto c = dyn_cast<cir::CastOp>(op)) {
+        if (query && isa<cir::PointerType>(c.getResult().getType())) casts.push_back({c, f});
         switch (c.getKind()) {
         case cir::CastKind::ptr_to_bool:
         case cir::CastKind::int_to_bool:
@@ -1365,6 +1529,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
     if (auto cp = dyn_cast<cir::CopyOp>(op))
         return s.copyBytes(N(cp.getDst()), N(cp.getSrc()), sizeOf(cp.getDst().getType().getPointee()));
     if (isa<cir::MemCpyOp, cir::MemMoveOp>(op) && op->getNumOperands() >= 2) {
+        if (query) copies.push_back({op->getOperand(0), op->getOperand(1), f, op});
         uint64_t len = 0;
         if (op->getNumOperands() >= 3)
             if (auto k = op->getOperand(2).getDefiningOp<cir::ConstantOp>())
@@ -1374,6 +1539,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
     if (auto gm = dyn_cast<cir::GetMemberOp>(op)) {
         auto pt = dyn_cast<cir::PointerType>(gm.getAddr().getType());
         auto r = pt ? dyn_cast<cir::RecordType>(pt.getPointee()) : cir::RecordType();
+        if (query && r && r.isUnion()) unionSteps.push_back({gm, f});
         if (!r || r.isIncomplete()) return s.fieldAnywhere(N(gm.getAddr()), result());
         Node base = N(gm.getAddr());
         // A member of a class is reached only on an object of it. A member
@@ -1467,8 +1633,9 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
     // Inline assembly does what it likes with its operands and the
     // memory they reach.
     if (isa<cir::InlineAsmOp>(op)) {
-        for (Value v : op->getOperands()) s.copy(N(v), outside);
-        for (Value v : op->getResults()) s.addressOf(N(v), made);
+        for (Value v : op->getOperands()) s.copy(N(v), handed(where(f) + " hands a value that may point to it to inline assembly"));
+        for (Value v : op->getResults())
+            s.copy(taken(where(f) + " takes a value that may point to it from inline assembly"), N(v));
         return;
     }
     if (auto sel = dyn_cast<cir::SelectOp>(op)) {
@@ -1494,23 +1661,33 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
                 for (BlockArgument a : b.getArguments()) {
                     for (Value v : op->getOperands()) s.copy(N(v), N(a));
                     if (addressLike(a.getType())) {
-                        s.addressOf(N(a), made);
+                        s.copy(taken(where(f) + " takes a value that may point to it from " +
+                                     op->getName().getStringRef().str() + ", which the analysis does not model"),
+                               N(a));
                         makes = true;
                     }
                 }
         if (!takes && !makes) return;
         ++unmodelled[op->getName().getStringRef().str()];
         for (Value v : op->getOperands())
-            if (addressLike(v.getType())) s.copy(N(v), outside);
+            if (addressLike(v.getType()))
+                s.copy(N(v), handed(where(f) + " hands a value that may point to it to " +
+                                    op->getName().getStringRef().str() + ", which the analysis does not model"));
         return;
     }
     for (Value r : op->getResults())
         for (Value v : op->getOperands()) s.copy(N(v), N(r));
     if (!takes && !makes) return;
     ++unmodelled[op->getName().getStringRef().str()];
+    const std::string opName = op->getName().getStringRef().str();
     for (Value v : op->getOperands())
-        if (addressLike(v.getType())) s.copy(N(v), outside);
-    for (Value r : op->getResults()) s.addressOf(N(r), made);
+        if (addressLike(v.getType()))
+            s.copy(N(v), handed(where(f) + " hands a value that may point to it to " + opName +
+                                ", which the analysis does not model"));
+    for (Value r : op->getResults())
+        s.copy(taken(where(f) + " takes a value that may point to it from " + opName +
+                     ", which the analysis does not model"),
+               N(r));
 }
 
 void PointsTo::Builder::build() {
@@ -1530,6 +1707,7 @@ void PointsTo::Builder::build() {
     made = s.firstLocation(madeObject);
     s.onLocation(outside, [this](Loc l) { expose(l); });
     s.addressOf(outside, made);
+    if (stopEarly) s.stopWhenAnything(outside);
     s.copy(s.contents(s.anything), outside);
     abiObject = s.addOpaqueObject("abi", true);
     abi = s.firstLocation(abiObject);
@@ -1549,15 +1727,21 @@ void PointsTo::Builder::build() {
     for (cir::FuncOp f : module.getOps<cir::FuncOp>()) {
         // A function a linked file names, or an alias of one, may be called
         // by that file's code.
-        if (world && !cir::isLocalLinkage(f.getLinkage()) && world->namesFunction(f))
-            exposeFunction(throughAliases(module, f));
-        if (f.getBody().empty() || isRuntime(f)) continue;
+        if (world && !cir::isLocalLinkage(f.getLinkage()) && world->namesFunction(f)) {
+            cir::FuncOp target = throughAliases(module, f);
+            exposeFunction(target, target && target != f
+                                       ? "a file linked with this one names " + where(f) + ", an alias of " + where(target)
+                                       : "a file linked with this one names " + where(f));
+        }
+        if (f.getBody().empty() || isRuntime(f) || own(f)) continue;
         // main is called by the C library, with its own values.
         if (f.getSymName() == "main")
-            for (BlockArgument a : f.getBody().front().getArguments()) s.addressOf(node(a), made);
+            for (BlockArgument a : f.getBody().front().getArguments())
+                s.copy(taken("main is handed a value that may point to it by the C library"), node(a));
         f.getBody().walk([&](Operation *op) { visit(op, f); });
     }
     s.solve();
+    if (s.stopped()) return;  // the outside may name anything: decided
     // A virtual call that may reach a function of a vtable only declared
     // here goes to the module's functions only if every vptr it may read
     // holds one vtable defined here and nothing else; any other such call
@@ -1566,16 +1750,30 @@ void PointsTo::Builder::build() {
     // vptr that holds a declared vtable and a defined one is either a
     // derived object whose base's vtable was overwritten or storage reused
     // for a library class, which the sets cannot tell apart.
+    // A vptr that holds a declared vtable and defined ones is decided by
+    // the complete objects constructed in the object it is in: if every one
+    // is of a class whose vtable is defined here, the declared vtables were
+    // stored by base-subobject constructors and overwritten; a complete
+    // object of a class whose vtable is declared there (storage reused, a
+    // member of a library class), or none seen, leaves the call to the
+    // outside.
     auto libraryBuilt = [&](Loc vp) {
-        if (vp == s.anything || vp == made) return true;
-        Object table = kNone;
+        if (vp == s.anything || isMade(vp)) return true;
+        bool defined = false, declared = false;
         for (Loc v : s.holds(vp)) {
-            if (v == s.anything || v == made || v == abi) return true;
+            if (v == s.anything || isMade(v)) return true;
             const Object o = s.objectOf(v);
-            if (!moduleVtables.contains(o) || (table != kNone && table != o)) return true;
-            table = o;
+            if (v == abi || declaredTables.contains(o)) declared = true;
+            else if (moduleVtables.contains(o)) defined = true;
+            else return true;
         }
-        return table == kNone;
+        if (!defined) return true;
+        if (!declared) return false;
+        auto it = completeAt.find(s.objectOf(vp));
+        if (it == completeAt.end() || it->second.empty()) return true;
+        for (Operation *ctor : it->second)
+            if (storesDeclared(cast<cir::FuncOp>(ctor))) return true;
+        return false;
     };
     auto abiPass = [&]() {
         bool changed = false;
@@ -1590,7 +1788,9 @@ void PointsTo::Builder::build() {
             }
             ac.done = true;
             if (!unknownSites.insert(ac.site).second) continue;
-            unknown(ac.args, ac.results);
+            visiting = ac.site;
+            unknown(ac.args, ac.results, where(ac.site->getParentOfType<cir::FuncOp>()),
+                    "a virtual call that may reach a class whose vtable is only declared here");
             changed = true;
         }
         return changed;
@@ -1600,6 +1800,266 @@ void PointsTo::Builder::build() {
         changed |= abiPass();
         if (changed) s.solve();
     }
+}
+
+std::string PointsTo::Builder::where(Operation *op) {
+    std::string out = op->getName().getStringRef().str();
+    if (auto f = op->getParentOfType<cir::FuncOp>()) out += " in " + where(f);
+    Location loc = op->getLoc();
+    while (auto fl = dyn_cast<FusedLoc>(loc)) {
+        if (fl.getLocations().empty()) break;
+        loc = fl.getLocations().front();
+    }
+    if (auto fl = dyn_cast<FileLineColLoc>(loc))
+        out += ", " + llvm::sys::path::filename(fl.getFilename().getValue()).str() + ":" + std::to_string(fl.getLine());
+    return out;
+}
+
+std::optional<std::string> PointsTo::Builder::cause(Loc l, unsigned depth) {
+    if (isMade(l)) return std::nullopt;  // answer() searches the edges back
+    const Object o = s.objectOf(l);
+    llvm::SmallVector<Loc, 8> all;
+    for (auto &[off, x] : s.fieldsOf(o)) all.push_back(x);
+    // A root that names its allocation; a global the outside names.
+    for (auto &[n, why] : roots)
+        for (Loc x : all)
+            if (s.pointsTo(n).test(x)) return why;
+    if (auto it = rootGlobals.find(o); it != rootGlobals.end()) return it->second;
+    // Held by a location the outside names: that location's cause.
+    if (depth < 4)
+        for (Loc y : s.pointsTo(outside)) {
+            if (y == s.anything || s.objectOf(y) == o) continue;
+            const LocSet held = s.holds(y);
+            if (llvm::any_of(all, [&](Loc x) { return held.test(x); }))
+                if (auto c = cause(y, depth + 1)) return c;
+        }
+    return std::nullopt;
+}
+
+EscapeResult PointsTo::Builder::answer() {
+    EscapeResult r;
+    LocSet objects;
+    for (Node n : objectNodes) objects |= s.pointsTo(n);
+    // Stopped early, the sets are incomplete, but the outside may name
+    // anything: refused whatever the objects are.
+    if (objects.empty() && !s.stopped()) return r;
+    const LocSet &named = s.pointsTo(outside);
+    auto nested = [&](std::string why) {
+        // A function whose address reaches the outside: why it does.
+        for (auto &e : exposureWhy)
+            if (StringRef(why).starts_with(e.getKey())) {
+                Loc at = kNone;
+                if (auto it = functions.find(e.getValue().getOperation()); it != functions.end())
+                    at = s.firstLocation(it->second);
+                if (at != kNone)
+                    if (auto c = cause(at, 1))
+                        return e.getKey().str() + " (" + *c + ")" + why.substr(e.getKey().size());
+            }
+        return why;
+    };
+    auto describe = [&](Loc l) {
+        const Object o = s.objectOf(l);
+        std::string d = "; the object: " + locationName(l);
+        if (s.isCollapsed(o)) {
+            d += ", collapsed by " + std::string(s.collapsedBy(o));
+            if (unsigned at = s.collapseSite(o); at < sites.size()) d += ", at " + where(sites[at]);
+        }
+        return d;
+    };
+    if (named.test(s.anything) || objects.test(s.anything)) {
+        r.escape = std::string("the sets the analysis keeps grew past their bound, so code the pass does not see may "
+                               "name anything");
+        if (!s.stopped()) r.reread = reread();
+        return r;
+    }
+    // A value the outside makes among what the operations are handed: the
+    // first reason found by the edges back from them, or the location the
+    // outside names it was loaded from.
+    if (objects.test(made)) {
+        llvm::DenseMap<Node, llvm::SmallVector<Node, 4>> pred;
+        s.forEachEdge([&](Node a, Node b) { pred[b].push_back(a); });
+        llvm::DenseMap<Node, std::string> takenAt;
+        for (auto &[n, why] : takenWhy) takenAt.try_emplace(s.representative(n), why);
+        llvm::DenseMap<Node, Loc> contentsOf;
+        for (Loc y : named)
+            if (y != s.anything && !isMade(y)) contentsOf.try_emplace(s.representative(s.contents(y)), y);
+        std::vector<Node> work;
+        llvm::DenseSet<Node> seen;
+        for (Node n : objectNodes)
+            if (s.pointsTo(n).test(made) && seen.insert(s.representative(n)).second) work.push_back(s.representative(n));
+        std::optional<std::string> why;
+        for (size_t i = 0; i < work.size() && !why; ++i) {
+            const Node n = work[i];
+            if (auto it = takenAt.find(n); it != takenAt.end()) why = it->second;
+            else if (auto c = contentsOf.find(n); c != contentsOf.end()) {
+                auto inner = cause(c->second);
+                why = "a value its operations are handed is loaded from " + locationName(c->second) +
+                      ", which code the pass does not see may write" + (inner ? " (" + *inner + ")" : std::string());
+            }
+            for (Node p : pred.lookup(n))
+                if (s.pointsTo(p).test(made) && seen.insert(p).second) work.push_back(p);
+        }
+        r.escape = nested(why ? *why : std::string("a value its operations are handed may come from code the pass "
+                                                   "does not see"));
+        r.reread = reread();
+        return r;
+    }
+    for (Loc l : objects) {
+        bool reached = isMade(l);
+        if (!reached)
+            for (auto &[off, x] : s.fieldsOf(s.objectOf(l)))
+                if (named.test(x)) {
+                    reached = true;
+                    break;
+                }
+        if (!reached) continue;
+        std::optional<std::string> c = cause(l);
+        r.escape = nested(c ? *c : std::string("code the pass does not see may name it")) + describe(l);
+        break;
+    }
+    r.reread = reread();
+    return r;
+}
+
+bool PointsTo::Builder::wholeBytes(Value v, unsigned depth) {
+    if (depth > 4) return false;
+    for (OpOperand &u : v.getUses()) {
+        Operation *o = u.getOwner();
+        if (isa<cir::CmpOp, cir::MemSetOp, cir::MemCpyOp, cir::MemMoveOp, cir::LifetimeStartOp, cir::LifetimeEndOp>(o))
+            continue;
+        if (auto cv = dyn_cast<cir::CastOp>(o); cv && isa<cir::PointerType>(cv.getResult().getType())) {
+            auto p = cast<cir::PointerType>(cv.getResult().getType());
+            if (isa<cir::VoidType>(p.getPointee()) && wholeBytes(cv.getResult(), depth + 1)) continue;
+            return false;
+        }
+        if (auto call = dyn_cast<cir::CallOp>(o)) {
+            cir::FuncOp g = lookupCallee(call);
+            StringRef n = g ? g.getSymName() : StringRef();
+            if (n == "memset" || n == "memcpy" || n == "memmove" || n == "free" || n.starts_with("_ZdlPv") ||
+                n.starts_with("_ZdaPv"))
+                continue;
+        }
+        return false;
+    }
+    return true;
+}
+
+std::optional<std::string> PointsTo::Builder::reread() {
+    // The module itself reading the object as another type: a cast of a
+    // value that may point to it to a pointer to another type than its
+    // own, a record that holds it, void or a byte; a cast of a value that
+    // may point to a slot holding a pointer to it; a union's member read
+    // as another pointer type; a pointer to it copied into a pointer of
+    // another type. As the unification analysis did (docs/lifting.md), by
+    // the sets: a value "may point to it" when its set holds the object.
+    LocSet objects;
+    for (Node n : objectNodes) objects |= s.pointsTo(n);
+    // Only the module's own objects: "anything" and the outside's values
+    // are refused by escaping already.
+    objects.reset(s.anything);
+    objects.reset(made);
+    if (objects.empty()) return std::nullopt;
+    // By allocation, not by location: an object that collapses late leaves
+    // a location the object's set keeps beside the one the rest now holds.
+    llvm::DenseSet<Object> allocations;
+    for (Loc l : objects) allocations.insert(s.objectOf(l));
+    auto inAllocation = [&](Loc l) { return l != s.anything && !isMade(l) && allocations.contains(s.objectOf(l)); };
+    auto pointsToObject = [&](Value v) {
+        const Node n = nodeOf(v);
+        if (n == kNone) return false;
+        for (Loc l : s.pointsTo(n))
+            if (inAllocation(l)) return true;
+        return false;
+    };
+    auto slotHoldsObject = [&](Value v) {
+        const Node n = nodeOf(v);
+        if (n == kNone) return false;
+        for (Loc l : s.pointsTo(n)) {
+            if (l == s.anything) continue;
+            for (Loc x : s.holds(l))
+                if (inAllocation(x)) return true;
+        }
+        return false;
+    };
+    auto isByte = [](Type t) {
+        auto i = dyn_cast_or_null<cir::IntType>(t);
+        return i && i.getWidth() == 8;
+    };
+    auto allowed = [&](Type t) { return t && query->allowedPointee && query->allowedPointee(t); };
+    auto typedAsObject = [&](Type t) { return t && !isa<cir::VoidType>(t) && allowed(t); };
+    auto program = [&](Operation *op, cir::FuncOp f) {
+        if (!systemCode(op->getLoc())) return true;
+        if (!f) return false;
+        Name n = nameOf(f.getSymName());
+        return StringRef(n.base).ends_with("pointer_cast");
+    };
+    auto typeName = [](Type to) {
+        std::string t;
+        llvm::raw_string_ostream os(t);
+        if (auto r = dyn_cast<cir::RecordType>(to); r && r.getName()) os << r.getName().getValue();
+        else if (auto i = dyn_cast<cir::IntType>(to))
+            os << (i.isSigned() ? "a signed " : "an unsigned ") << i.getWidth() << "-bit integer";
+        else if (auto p = dyn_cast<cir::PointerType>(to);
+                 p && isa<cir::RecordType>(p.getPointee()) && cast<cir::RecordType>(p.getPointee()).getName())
+            os << cast<cir::RecordType>(p.getPointee()).getName().getValue() << " *";
+        else if (isa<cir::FuncType>(to)) os << "a function";
+        else os << to;
+        return t;
+    };
+    for (auto &[c, f] : casts) {
+        auto fromPtr = dyn_cast<cir::PointerType>(c.getSrc().getType());
+        Type from = fromPtr ? fromPtr.getPointee() : Type();
+        Type to = cast<cir::PointerType>(c.getResult().getType()).getPointee();
+        // Storage an allocator has just returned, typed for what is built
+        // in it, is not the object read as another type.
+        if (auto call = c.getSrc().getDefiningOp<cir::CallOp>(); call && isAllocator(lookupCallee(call))) continue;
+        if (typedAsObject(from) || (program(c, f) && pointsToObject(c.getSrc()))) {
+            if (isByte(to)) {
+                if (!wholeBytes(c.getResult(), 0)) return where(f) + " reads a value that may point to it as bytes";
+            } else if (!allowed(to)) {
+                return where(f) + " makes a value that may point to it a pointer to " + typeName(to);
+            }
+        }
+        auto to1 = dyn_cast<cir::PointerType>(to);
+        auto from1 = from ? dyn_cast<cir::PointerType>(from) : cir::PointerType();
+        if (to1 && !allowed(to1.getPointee()) &&
+            ((from1 && typedAsObject(from1.getPointee())) || (program(c, f) && slotHoldsObject(c.getSrc()))))
+            return where(f) + " reads a pointer that may point to it as a pointer to " + typeName(to1.getPointee());
+    }
+    for (auto &[gm, f] : unionSteps) {
+        auto r = dyn_cast<cir::PointerType>(gm.getResult().getType());
+        auto inner = r ? dyn_cast<cir::PointerType>(r.getPointee()) : cir::PointerType();
+        if (inner && !allowed(inner.getPointee()) && program(gm, f) && slotHoldsObject(gm.getResult()))
+            return where(f) + " reads a pointer that may point to it through a member of a union, as a pointer to " +
+                   typeName(inner.getPointee());
+    }
+    for (auto &[dst, src, f, op] : copies) {
+        auto d = dyn_cast<cir::PointerType>(traceToLocalRoot(dst).getType());
+        auto inner = d ? dyn_cast<cir::PointerType>(d.getPointee()) : cir::PointerType();
+        if (inner && !allowed(inner.getPointee()) && program(op, f) && slotHoldsObject(src))
+            return where(f) + " copies a pointer that may point to it into a pointer to " + typeName(inner.getPointee());
+    }
+    return std::nullopt;
+}
+
+bool PointsTo::Builder::storesDeclared(cir::FuncOp ctor) {
+    auto [it, fresh] = storesDeclaredTable.try_emplace(ctor, false);
+    if (!fresh) return it->second;
+    // Exact: the vtables the constructor's own body stores (an address
+    // point names its global); one that stores the address of a VTT's
+    // slot is taken to store a declared one. Only constructors with a
+    // body are recorded (completeAt): a call of one with no body hands
+    // its object to the outside, which decides the call without this.
+    bool declared = false;
+    ctor.getBody().walk([&](Operation *op) {
+        if (auto vt = dyn_cast<cir::VTableAddrPointOp>(op)) {
+            auto g = module.lookupSymbol<cir::GlobalOp>(vt.getName());
+            if (!g || g.isDeclaration()) declared = true;
+        } else if (isa<cir::VTTAddrPointOp>(op)) {
+            declared = true;
+        }
+    });
+    return storesDeclaredTable[ctor] = declared;
 }
 
 void PointsTo::Builder::printVerdict(llvm::raw_ostream &os, const std::string &cls) {
@@ -1687,6 +2147,20 @@ void PointsTo::Builder::print(llvm::raw_ostream &os) {
        << (outsideAnything ? 1 : 0) << " int-to-ptr " << intToPtr << " exposed " << exposedObjects() << " applied "
        << st.applied << " propagated " << st.propagated << " held " << s.heldCount() << "\n";
 }
+
+EscapeResult PointsTo::closedWorld(ModuleOp module, const EscapeQuery &q, const ClosedWorld *world) {
+    Builder b(module, Options(), world);
+    b.query = &q;
+    b.stopEarly = true;
+    b.build();
+    return b.answer();
+}
+
+namespace mlir::wtc {
+EscapeResult escapes(ModuleOp module, const EscapeQuery &q, const ClosedWorld *world) {
+    return PointsTo::closedWorld(module, q, world);
+}
+}  // namespace mlir::wtc
 
 PointsTo::PointsTo(ModuleOp module, Options options, const ClosedWorld *world, std::vector<std::string> verdict)
     : builder(std::make_unique<Builder>(module, options, world)) {

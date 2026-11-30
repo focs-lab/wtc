@@ -1,5 +1,5 @@
 #include "WTC/Transforms/ClosedWorld.h"
-#include "WTC/Transforms/EscapeAnalysis.h"
+#include "WTC/Transforms/PointsTo.h"
 #include "WTC/Transforms/LiftNames.h"
 #include "WTC/Transforms/Utils.h"
 
@@ -65,7 +65,7 @@ namespace {
 
 // What a value that may point to an object of `rec` may point to as well:
 // the object, a record or array that holds it, void. (A byte may view it
-// only to clear, copy or free it whole, EscapeAnalysis.cpp.)
+// only to clear, copy or free it whole, PointsTo.cpp.)
 bool byteOrHolder(Type t, cir::RecordType rec) {
     if (isa<cir::VoidType>(t)) return true;
     llvm::SmallVector<Type, 8> work{t};
@@ -97,10 +97,11 @@ bool byteOrHolder(Type t, cir::RecordType rec) {
 // Symbols alone cannot show that a linked file leaves the class alone: its
 // copy of an inline member function may be inlined where it is called,
 // leaving no symbol that names the class. So, with any file linked, no
-// object of the class may be reached by that file's code: the escape
-// analysis (EscapeAnalysis.h) follows every value that may carry an
-// object's address, through casts, integers, memory, calls and pointers
-// to functions, to the roots that code can see.
+// object of the class may be reached by that file's code: the
+// inclusion-based points-to sets (escapes(), PointsTo.h) follow every
+// value that may carry an object's address, through casts, integers,
+// memory, calls and pointers to functions, to the roots that code can
+// see.
 void ClosedWorld::closeClass(cir::RecordType rec, const llvm::DenseSet<Operation *> &own,
                              const llvm::DenseSet<Operation *> &objectFns, Type element, Verdict &v) const {
     const std::string cls = recordName(rec).str();
@@ -147,7 +148,7 @@ void ClosedWorld::closeClass(cir::RecordType rec, const llvm::DenseSet<Operation
     q.allowedPointee = [rec](Type t) { return byteOrHolder(t, rec); };
     q.elementType = element;
     q.linked = linked();
-    EscapeResult r = escapes(module, q);
+    EscapeResult r = escapes(module, q, this);
     if (r.escape) v.refuse("(f) an object of " + cls + " may be reached by code the pass does not see: " + *r.escape);
     if (r.reread) v.refuse("(a) " + *r.reread + ", and reads " + cls + " as that type");
     // A pointer to a member of the class reaches the member's storage
@@ -370,7 +371,7 @@ bool ClosedWorld::confineStruct(cir::RecordType rec, const llvm::DenseSet<Operat
     if (!bad.empty()) return no(bad);
     // Nothing another unit sees: the struct's functions by name, and, with
     // any file linked, no value that may point to a queue reaching that
-    // file's code (EscapeAnalysis.h), whatever its type on the way.
+    // file's code (escapes(), PointsTo.h), whatever its type on the way.
     for (Operation *f : ops)
         if (names(cast<cir::FuncOp>(f).getSymName()))
             return no("(a) " + cast<cir::FuncOp>(f).getSymName() + " is named by another file linked with this one");
@@ -384,7 +385,7 @@ bool ClosedWorld::confineStruct(cir::RecordType rec, const llvm::DenseSet<Operat
     q.allowedPointee = [rec](Type t) { return byteOrHolder(t, rec); };
     q.elementType = element;
     q.linked = linked();
-    EscapeResult r = escapes(module, q);
+    EscapeResult r = escapes(module, q, this);
     if (r.escape) return no("(a) a queue may be reached by code the pass does not see: " + *r.escape);
     if (r.reread) return no("(a) " + *r.reread + ", and reads a queue as that type");
     return true;

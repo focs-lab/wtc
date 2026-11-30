@@ -2,8 +2,9 @@
 #define WTC_TRANSFORMS_POINTSTO_H
 
 // The points-to sets of a CIR module, by the inclusion-based solver of
-// PointsToSolver.h. Nothing decides by them yet: `wtc-opt --wtc-points-to`
-// prints them, for the tests.
+// PointsToSolver.h. The closed world of lifting (conditions (f) and (a),
+// ClosedWorld.h) decides by them, through escapes() below; `wtc-opt
+// --wtc-points-to` prints them, for the tests.
 //
 // What the module's operations do with addresses becomes constraints:
 //
@@ -113,27 +114,79 @@
 // never are, and nothing is filtered in C.
 //
 // A virtual call that may reach a function of a vtable only declared here
-// goes to the module's functions only if every vptr it may read holds one
-// vtable defined here and nothing else. Storage may hold objects of
-// several classes over time, and a vptr that holds a declared vtable and a
-// defined one may be storage reused for a library class as well as a
-// derived object whose base's vtable was overwritten; the call is the
-// outside's.
+// goes to the module's functions only if every vptr it may read holds
+// vtables defined here, and, where it holds a declared one too, the
+// constructor of every complete object constructed in its object stores
+// only vtables defined here (read from its body's address points; one
+// that reads a VTT counts as storing a declared one, and one with no body
+// here is handed the object, which is then the outside's): then the declared vtable was stored by a base
+// subobject's constructor (one handed cir.base_class_addr) and overwritten
+// by the derived one's. A complete object of a class whose vtable is only
+// declared constructed there (storage reused, [basic.life]; a member of a
+// library class), no complete object seen, or anything the outside made,
+// leaves the call to the outside. Classes are matched through those
+// address points, never by their names.
 
 #include "WTC/Transforms/PointsToSolver.h"
+
+#include "clang/CIR/Dialect/IR/CIRDialect.h"
 
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/Value.h"
 
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace mlir::wtc {
 
 class ClosedWorld;
+
+// Condition (f) and the escape part of (a) (ClosedWorld.h, docs/lifting.md
+// "A closed world"): whether code the pass does not see may reach an
+// object of a candidate, a C++ class or a C struct, by these sets. The
+// candidate's own functions (`own`), whose bodies the rewrite replaces,
+// are left out: a call of one hands it the object, and the elements go in
+// and out by value, or through what an argument that points to an element
+// points to. Its constructors and destructors (`objectFns`) are walked, and
+// handed the object too. The object escapes when the outside names a
+// location of the allocation it may be in, or when it may be a value the
+// outside makes; the remark names the root that made it so, and, for a
+// collapsed object, what collapsed it. Apart from escaping, the module
+// itself may read the object as another type (a cast, a slot read through a
+// cast, a union's member, a copied pointer), checked as the contract says.
+struct EscapeQuery {
+    llvm::DenseSet<Operation *> own;
+    llvm::DenseSet<Operation *> objectFns;
+    // Which argument of a call of an own function is the object.
+    std::function<std::optional<unsigned>(cir::FuncOp)> self;
+    std::function<bool(llvm::StringRef)> namesSymbol;
+    std::function<bool(cir::FuncOp)> namesFunction;
+    std::function<bool(llvm::StringRef)> definedElsewhere;
+    // A function's name in a remark.
+    std::function<std::string(cir::FuncOp)> nameOf;
+    // The types a value that may point to the object may be cast to point
+    // to: its own, a record that holds it, void, a byte.
+    std::function<bool(mlir::Type)> allowedPointee;
+    // The elements' type, when known: an argument that points to one passes
+    // the element through what it points to, any other as itself.
+    mlir::Type elementType;
+    bool linked = false;
+};
+
+struct EscapeResult {
+    // Why the object may be reached by code the pass does not see.
+    std::optional<std::string> escape;
+    // Where the module itself reads it as another type.
+    std::optional<std::string> reread;
+};
+
+EscapeResult escapes(ModuleOp module, const EscapeQuery &q, const ClosedWorld *world);
 
 class PointsTo {
 public:
@@ -151,6 +204,8 @@ public:
     // What the outside can name, and the location of what it makes.
     pointsto::Node outside() const;
     pointsto::Loc outsideValues() const;
+    // The closed world's query (escapes()).
+    static EscapeResult closedWorld(ModuleOp module, const EscapeQuery &q, const ClosedWorld *world);
 
     // Every location of every alloca and global that holds something, and
     // what; what the outside names; the operations not modelled; then the

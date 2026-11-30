@@ -3,7 +3,6 @@ add_mlir_library(MLIRWTCTransforms
   ClosedWorld.cpp
   CriticalSections.cpp
   DelegateSections.cpp
-  EscapeAnalysis.cpp
   LibraryModels.cpp
   LiftCIRToWTC.cpp
   LiftCQueues.cpp

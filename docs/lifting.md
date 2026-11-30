@@ -34,7 +34,8 @@ function that returns the object, storage another file hands over. Each
 finding was closed by another refusal, and the next review found more of
 the same kind (20, then 11, then 9). In main since 23 Nov 2026 (PR #67)
 the rule is an escape analysis that follows the object's address instead
-(`mlir/include/WTC/Transforms/EscapeAnalysis.h`; condition (f) below), and
+(condition (f) below; since 30 Nov 2026 the inclusion-based points-to sets
+of `mlir/include/WTC/Transforms/PointsTo.h`), and
 the findings of the last review are closed ("Findings of 1 Nov 2026",
 below). The substitution stays a choice a build makes until the analysis
 has had a review of its own, and the tests that exercise it pass `--lift`.
@@ -181,10 +182,12 @@ test under `test/Integration/` that failed before the fix:
 | the link, without lifting: an inline variable initialised once per file, an `extern` array of no size, common symbols of two sizes, an `extern template`, an alias of a static the front end did not emit, a macro of the program's reaching the runtime's header | "Several files" | `Link/*`, `Lifted/macro_before_runtime.cpp` |
 
 A false refusal the review found is gone too (a local C queue's lifetime
-markers, `LiftedC/local_lifetime.c`). Others remain, at the cost of
-precision the field-insensitive analysis has: a class that holds a
-container of elements that point back to it is one class with them, and
-a C channel of channels handed as `void *` stays refused.
+markers, `LiftedC/local_lifetime.c`). Others remained, at the cost of
+precision the field-insensitive analysis used until 30 Nov 2026 had: a
+class that holds a container of elements that point back to it was one
+class with them, and a C channel of channels handed as `void *` stayed
+refused. They have not been measured with the points-to sets that
+replaced it.
 
 ## The shape
 
@@ -298,38 +301,51 @@ prefixed by the condition it fails.
   of a member function may be inlined where it is called (`-O2`), and
   then no symbol names the class. So, with any file linked, the module's
   own code must keep the object out of that file's reach, and an escape
-  analysis decides it (`EscapeAnalysis.h`). It follows values, not types:
-  a unification-based points-to analysis over the whole module, in which
-  an assignment, a cast of any kind (an integer made from a pointer
-  included), a member or element step, arithmetic, a call's argument and
-  the callee's parameter, a return and the call's result put two values
-  in one class, and a load, a store or a copy relate a class to what its
-  values point to. The code the pass does not see is one more class, the
-  outside, and its roots are the globals a linked file names, those only
-  declared here (but the C++ ABI's vtables and type_info) and those in a
-  section of their own or kept by `llvm.used`; the parameters and results
-  of the functions a linked file names, aliases included; the arguments
-  and results of calls of functions with no body here; the indirect calls
-  whose callee may be the outside's; the parameters and results of a
-  function whose address reaches it; inline assembly; and a thrown
-  exception. The library models are deny-by-default (in main since 23 Nov
-  2026, PR #67): a short, audited list of the C library's and libstdc++'s
-  functions says what each does with its pointers (allocation,
-  deallocation, the mutexes and condition variables, the string and memory
-  functions, formatted output and input by the conversions of a literal
-  format, files read and written, `pthread_join`'s result, a callback's
-  argument), and any other function with no body here, or one a linked
-  file defines under a name on the list, may keep and hand on what it is
-  handed. The analysis runs whether or not a file is linked: with none,
-  the system's libraries may still hand the object back. The class's own
-  operations, whose bodies the rewrite replaces, are left out: a call of
-  one hands it the object. The class is refused when the class of a value
-  handed to one of them as the object reaches the outside, and the remark
-  names the root that made it so. Within the module, a cast of a value
-  that may point to the object to a pointer to another type (its first
-  member, by `reinterpret_cast`), and a pointer to one of its members,
-  read its storage without a member step the confinement sees, and refuse
-  it under (a).
+  analysis decides it: the inclusion-based, field-sensitive points-to sets
+  of `PointsTo.h` (`escapes()`), which replaced a unification-based
+  analysis on 30 Nov 2026. Each flow keeps its direction: an assignment, a
+  cast, a member or element step, a call's argument and the callee's
+  parameter, a return and the call's result put what one value may point
+  to into another's set, and a load, a store or a copy move sets between
+  values and the fields of objects, which stay apart. The code the pass
+  does not see is the outside, in two parts: the locations it can name,
+  and one location for every value it makes. A location it can name is
+  read by it, so what it holds is named too, and so is the rest of its
+  allocation; it may be written with what the outside makes, unless it is
+  a constant or the C++ ABI's data. The outside's roots are the globals a
+  linked file names, those only declared here (but the C++ ABI's vtables
+  and type_info) and those in a section of their own or kept by
+  `llvm.used`; the parameters and results of the functions a linked file
+  names, aliases included, and of a function with a body here that a
+  linked file also defines; the arguments and results of calls of
+  functions with no body here; the indirect calls whose callee may be the
+  outside's, and the virtual calls that may reach a vtable only declared
+  here; the parameters and results of a function whose address reaches
+  it; inline assembly; any operation the analysis does not model that is
+  handed an address; and a thrown exception. The library models are
+  deny-by-default (in main since 23 Nov 2026, PR #67): a short, audited
+  list of the C library's and libstdc++'s functions says what each does
+  with its pointers, and in which direction (allocation, deallocation, the
+  mutexes and condition variables, the string and memory functions,
+  formatted output and input by the conversions of a literal format, files
+  read and written, `pthread_join`'s result, a callback's argument), and
+  any other function with no body here, or one a linked file defines under
+  a name on the list, may keep and hand on what it is handed. The analysis
+  runs whether or not a file is linked: with none, the system's libraries
+  may still hand the object back. The class's own operations, whose
+  bodies the rewrite replaces, are left out: a call of one hands it the
+  object. The class is refused when the outside may name a location of
+  the allocation a value handed to one of them as the object may point
+  to, or when that value may be one the outside makes; the remark names
+  the root that made it so, with its function and line, and the object,
+  with what collapsed it if anything did. Within the module, a cast of a
+  value that may point to the object to a pointer to another type (its
+  first member, by `reinterpret_cast`), and a pointer to one of its
+  members, read its storage without a member step the confinement sees,
+  and refuse it under (a). On the applications of 30 Nov 2026
+  (`benchmarks/results/2026-11-30-lift-coverage-pointsto/`) CTPL's
+  `bench.cpp` and ferret lift; the CTPL model, g3log and spdlog's two
+  programs are refused, each for the cause that note gives.
 
 The pass also counts, per class, every container operation and wait form
 it saw (the "uses" remark), so that a refusal says what a class would need.
@@ -350,7 +366,7 @@ seen under it (`wtc-opt --wtc-critical-sections` prints them).
 Lifting is a soundy front end: it is faithful for every program that
 meets the contract above and the assumptions below, and for no other is
 anything claimed. This is the complete list of what the proof of
-conditions (a) and (f) takes for granted (`EscapeAnalysis.h`,
+conditions (a) and (f) takes for granted (`PointsTo.h`,
 `ClosedWorld.h`, `tools/wtc-cc`, `tools/wtc-link`); each says why it is
 reasonable and what a program that breaks it looks like. Where an
 assumption is sound, breaking it only refuses more; breaking any other is
@@ -372,14 +388,32 @@ pass decides that a program is inside that contract.
   analysis follows what the program does with its values, and a program
   that reaches the object by guessing its address, or through memory it
   does not own, is outside the contract.
-- **Field insensitivity, context insensitivity (sound, imprecise).** The
-  analysis keeps one class for every member of an object and for every
-  value that may point to it, and one class for a function's parameters
-  and result across all its calls; a small function of the system's
-  headers that calls nothing (an accessor, an iterator's step) is
-  summarised once and copied at each call. It can only merge more than
-  the program does, so it never misses a path; it refuses programs that
-  are faithful to lift ("Known limitations", below).
+- **Context insensitivity (sound, imprecise).** The points-to sets keep
+  one set for a function's parameters and result across all its calls,
+  and one object for each allocation site, an alloca, a global or a heap
+  call. They can only hold more than the program does, so they never miss
+  a path; they refuse programs that are faithful to lift ("Known
+  limitations", below).
+- **A typed pointer moved by arithmetic stays in its element** (from "The
+  program is free of undefined behaviour"). An array's elements are one
+  location, at the first element's fields, so a typed stride stays at the
+  field it was at ([expr.add]: arithmetic stays in the array, and a
+  pointer to an element's member is not moved to another member by
+  pointer arithmetic on the member's type). A program that steps a typed
+  pointer from one member to another breaks it.
+- **The layout rules (sound).** A union's bytes are one location, which
+  stands for every byte of it. Storage of bytes up to 4,096 bytes keeps
+  cells of a pointer's size apart, and a vtable's, a construction vtable's
+  and a VTT's slots are apart. A record value is a temporary of its own
+  type. A copy and a range follow every byte, from every offset a location
+  stands for. Any of these, broken, only refuses more.
+- **A byte pointer handed in walks its object; one the module makes from
+  another type collapses it (sound).** A byte pointer's stride outside
+  storage of bytes reaches every location of its object, which stay
+  apart, when the pointer came in (a parameter, a load, a call's result);
+  when the function made it from a pointer to another type (a cast,
+  container_of, offsetof), the object collapses to one location. Both
+  reach every byte; collapsing also merges what the fields hold.
 - **Constructors and destructors are the program's code.** The rewrite
   replaces only the container's construction and destruction in them, so
   the analysis walks them as written, and a call of one hands it the
@@ -392,13 +426,37 @@ pass decides that a program is inside that contract.
   one.** A base class's constructor stores the base's vtable into the
   vptr, the derived class's constructor then the derived one; a virtual
   call on the object may reach the functions of every vtable stored
-  there, and one that can reach only a vtable only declared here (a class
-  of libstdc++'s) is a call of code the pass does not see. The assumption
-  is that the virtual calls of a fully built object go to the most derived
-  class's functions, which the module has whenever it builds the object.
-  A program breaks it by calling, from a base class's constructor or
-  destructor, a virtual function the base's file defines, and handing it
-  the object.
+  there. One that can reach only a vtable only declared here (a class of
+  libstdc++'s) is a call of code the pass does not see. One that can
+  reach both a declared vtable and ones defined here goes to the module's
+  functions only if every complete construction of the object was by a
+  constructor that stores only vtables defined here:
+  - a constructor is matched to the vtables it stores by its own body,
+    the globals its `cir.vtable.address_point` operations name, never by
+    a class's name;
+  - a construction is complete when the constructor's object is not a
+    `cir.base_class_addr` (the next item);
+  - a constructor that reads a VTT (a class with virtual bases) counts as
+    storing a declared vtable;
+  - an object no complete construction is seen for stays the outside's,
+    and so does one a constructor with no body here builds, which is
+    handed the object.
+
+  The assumption is that the virtual calls of a fully built object go to
+  the most derived class's functions. A program breaks it by calling,
+  from a base class's constructor or destructor, a virtual function the
+  base's file defines, and handing it the object.
+- **The front end hands a base's constructor its subobject through
+  `cir.base_class_addr`.** The type filters and the rule for calls of a
+  declared vtable's functions take a constructor call whose object is not
+  a `cir.base_class_addr` for the construction of a complete object, and
+  one whose object is, for a base subobject's. If the front end folded a
+  base subobject's address, cast and cast back, into the operand of a
+  complete object's constructor (a placement new on a base subobject), a
+  complete object of a library class would be taken for a base's, and a
+  call of its virtual functions for the module's. ClangIR does not fold
+  them today; `test/Integration/Lifted/escape_abi_reuse_base.cpp` pins
+  that.
 - **The C++ ABI's data holds no object of the program's.** A vtable, a
   `type_info` and its name, a VTT, declared here and defined in a
   library, are no root: they are read-only tables of functions and
@@ -648,21 +706,24 @@ these shapes is expected, not a finding:
   memory, `pread`, `recv`, `dlopen`/`dlsym`, signal handlers, `setjmp`,
   `qsort` and other callback interfaces, inline assembly;
 - what the program prints, writes or reads, when its class may hold the
-  object's address: printed values are the outside's, and with the
-  analysis field-insensitive a value computed from a class that holds the
-  queue may be one class with it. CTPL is refused this way since 23 Nov
-  2026, its model (`Lifted/ctpl.cpp`, "main prints a value that may point
-  to it") and the library with the leg's driver ("the global
-  `__once_callable`, which is only declared here, may hold it", from
-  `std::call_once` inside `std::packaged_task`). Diagnosed on 23 Nov 2026:
-  a lambda's captures are one class (the worker's `[this, i, flag]` makes
-  the thread index one class with the pool, the driver's `[&]` every local
-  of `main`); a small function of the system's headers that calls another
+  object's address: printed values are the outside's, and under the
+  field-insensitive analysis used until 30 Nov 2026 a value computed from
+  a class that holds the queue could be one class with it (the points-to
+  sets that replaced it keep an object's fields apart). CTPL was refused
+  this way from 23 to 30 Nov 2026 (since 30 Nov the points-to sets keep
+  them apart, and CTPL's library build and its model lift), its model
+  (`Lifted/ctpl.cpp`, "main prints a value that may point to it") and the
+  library with the leg's driver ("the global `__once_callable`, which is
+  only declared here, may hold it", from `std::call_once` inside
+  `std::packaged_task`). Diagnosed on 23 Nov 2026: a lambda's captures are
+  one class (the worker's `[this, i, flag]` makes the thread index one
+  class with the pool, the driver's `[&]` every local of `main`); a small
+  function of the system's headers that calls another
   (`std::atomic<bool>`'s conversion calls its `load`) is linked once for
-  all its callers, which joins every `std::atomic<bool>` the program reads;
-  the container's own construction, which the rewrite replaces, makes the
-  container's class point to itself; and at `-O1` and above the vtables
-  the front end emits join every virtual call's targets (through
+  all its callers, which joins every `std::atomic<bool>` the program
+  reads; the container's own construction, which the rewrite replaces,
+  makes the container's class point to itself; and at `-O1` and above the
+  vtables the front end emits join every virtual call's targets (through
   `__cxa_pure_virtual`, in every abstract class's vtable). Following a
   closure's captures one by one and summarising such functions makes the
   model lift at `-O0`, not above; the rest needs a context-sensitive
@@ -698,8 +759,10 @@ these shapes is expected, not a finding:
   diagnosed further. Lifting these again needs a more precise analysis,
   one that follows where values flow rather than joining both ends, and
   keeps an object's members apart;
-- a class that holds the queue and a container of elements that point
-  back to it is one class with them, and so are the objects of every
+- under the field-insensitive analysis used until 30 Nov 2026, not
+  measured since with the points-to sets: a class that holds the queue
+  and a container of elements that point back to it is one class with
+  them, and so are the objects of every
   std::function a small function of the system's headers with calls
   merges (a template accessor is not summarised);
 - C: a queue in a union read through another member, a ring whose index
@@ -991,14 +1054,14 @@ reduced. Read as written, without source edits (29 Oct 2026):
 
 | program, class | verdict | why |
 |---|---|---|
-| CTPL, `detail::Queue` (`ctpl_stl.h`) | refused since 23 Nov 2026, lifted before; the pool's wait lifts | a false refusal of the escape analysis ("Known limitations"): the pool is one class with the tasks and what main prints. Its operations match: push and try-pop, and the element, a pointer, is copied out, which is moving it. The pool's own condition variable and mutex, which serve only the workers' wait for "a task or stop", are lifted apart since 23 Nov 2026 ("Lifting a wait"), in the model and in the library with the leg's driver. The model's topology is many to many (two threads submit; the pool's workers and the stopping thread pop), so the general-purpose queue. The real library with the leg's driver (`benchmarks/apps/ctpl`), one submitter, is spmc: the workers and the stopping thread pop |
-| g3log, `shared_queue` (`shared_queue.hpp`) | the model lifts; the real program lifted on 30 Oct 2026 and is refused since 23 Nov 2026 | push and a blocking pop; shutdown is a message, so no stop flag. In the model, with one `Active` object, the queue is proved many producers to one consumer and becomes the single-consumer queue; the model runs correctly under ThreadSanitizer and `WTC_CHECK`. The real program (`benchmarks/apps/g3log`, the logger and its performance test as one unit) builds one `Active` per sink type and one for the worker, each popped by its own thread; the queue stands for all of them, so many to many (30 Oct 2026, when it lifted) |
+| CTPL, `detail::Queue` (`ctpl_stl.h`) | lifts since 30 Nov 2026 (refused from 23 Nov, lifted before); the pool's wait lifts | from 23 to 30 Nov 2026 a false refusal of the unification-based escape analysis ("Known limitations"): the pool was one class with the tasks and what main prints; the points-to sets keep them apart. Its operations match: push and try-pop, and the element, a pointer, is copied out, which is moving it. The pool's own condition variable and mutex, which serve only the workers' wait for "a task or stop", are lifted apart since 23 Nov 2026 ("Lifting a wait"), in the model and in the library with the leg's driver. The model's topology is many to many (two threads submit; the pool's workers and the stopping thread pop), so the general-purpose queue. The real library with the leg's driver (`benchmarks/apps/ctpl`), one submitter, is spmc: the workers and the stopping thread pop |
+| g3log, `shared_queue` (`shared_queue.hpp`) | the model is refused since 30 Nov 2026 (`std::function`'s storage, a union, is one location, so its manager may be the C++ ABI's), and lifted before; the real program lifted on 30 Oct 2026 and is refused since 23 Nov 2026 | push and a blocking pop; shutdown is a message, so no stop flag. In the model, with one `Active` object, the queue is proved many producers to one consumer and becomes the single-consumer queue; the model runs correctly under ThreadSanitizer and `WTC_CHECK`. The real program (`benchmarks/apps/g3log`, the logger and its performance test as one unit) builds one `Active` per sink type and one for the worker, each popped by its own thread; the queue stands for all of them, so many to many (30 Oct 2026, when it lifted) |
 | BS::thread_pool, `tasks` (`BS_thread_pool.hpp`) | refused | (c) the mutex also guards the running count, the waiting flag, the thread count and the stop flag; (a) the worker pops through `pop_task()`, which takes no lock itself and runs only under the mutex the worker holds, but is none of the operations; (d) `get_tasks_queued()` reads `size()`, and `wait()` sleeps until the queue is empty and nothing runs, a joint invariant of the queue and the pool |
 | Bitcoin, `CCheckQueue::queue` (`checkqueue.h`) | refused | (e) a `std::vector` taken from the back, with range insert and erase; (d) the batch size is computed from `size()`; (c) the mutex also guards the idle, total and unfinished counts and the result |
 | cpp-httplib, `ThreadPool::jobs_` (`httplib.h`) | refused | (c) the mutex also guards the idle count, the admission bound and the dynamic threads; (d) `enqueue` decides on `jobs_.size()`; dynamic workers wait with a time-out. Its shutdown flag alone would have been supported |
 | spdlog, `mpmc_blocking_queue::q_` (`mpmc_blocking_q.h`) | the model lifts; the real program refused since 23 Nov 2026, lifted before | `circular_q` is read as a ring of capacity `max_items`; `enqueue` waits for room, `enqueue_if_have_room` may decline (its discard count stays the class's), `enqueue_nowait` overruns, `dequeue` is the blocking pop (`dequeue_for`, used by spdlog before 1.10, the pop with a time limit). The overrun cannot run in the model, whose loggers are built with `block`, so it is left out there, and the model's queue is chosen when the pool builds it: single-consumer with one worker, else general-purpose (below). The real program, `benchmarks/apps/spdlog/bench.cpp` over spdlog's own headers, lifted until 23 Nov 2026 and ran correctly with `WTC_CHECK` and under ThreadSanitizer; since 31 Oct 2026 its overrun is kept (the policy is read through `std::make_shared`'s control block, which the pass does not follow), so its loggers were consumers too and its queue general-purpose |
 
-So two of the six lift as models, and a third (CTPL) matches but is refused for want of precision.
+So two of the six lift as models (spdlog's and CTPL's), and a third (g3log's) matches but is refused for want of precision.
 The real programs of all three, read from their own sources, are false
 refusals of the escape analysis since 23 Nov 2026 ("Known limitations").
 
@@ -1198,10 +1261,12 @@ As for a queue, every doubt refuses and the remark names the condition
   another member. With nothing linked (g), the code with no body here is
   the system's libraries. The rule sees the conversion, the call and the
   member step, not what a pointer becomes after them; the shapes it
-  misses are under "Known limitations". The escape analysis of the
-  queue's (f) follows the values, but, field-insensitive, it puts a pool
-  in one class with whatever its workers' captures reach, and refuses
-  every pool whose program prints a count, CTPL's among them.
+  misses are under "Known limitations". The queue's (f) asks the
+  points-to sets (`PointsTo.h`), which follow the values and keep an
+  object's fields apart; until 30 Nov 2026 a field-insensitive analysis
+  put a pool in one class with whatever its workers' captures reached,
+  and refused every pool whose program printed a count, CTPL's among
+  them.
 
 Calls through a pointer, in (k), reach every function whose address the
 module takes (a vtable's entry, a function made a pointer, a pointer to a
@@ -1651,9 +1716,12 @@ from the pinned PARSEC tree, unedited, by `benchmarks/apps/*/build.sh`
 So of the eight queues read from real programs, C++ and C, one lifts
 (ferret's), four are refused, each for a reason the remark names
 (BS::thread_pool's, Bitcoin's, cpp-httplib's, dedup's), and three that
-lifted before (CTPL's, g3log's, spdlog's) are false refusals of the
-escape analysis since 23 Nov 2026 ("Known limitations";
-`benchmarks/results/2026-11-28-lift-coverage`).
+lifted before (CTPL's, g3log's, spdlog's) were false refusals of the
+escape analysis from 23 Nov 2026 ("Known limitations";
+`benchmarks/results/2026-11-28-lift-coverage`). Since 30 Nov 2026 CTPL's
+lifts again, and g3log's and spdlog's are refused by the points-to sets
+for the causes `benchmarks/results/2026-11-30-lift-coverage-pointsto`
+gives.
 
 The runs below are of 30 Oct 2026, when dedup's assertions were dropped
 with the replaced bodies and dedup lifted; it is refused since. Both

@@ -3,9 +3,8 @@
 
 // An inclusion-based points-to solver: the constraint system and its
 // fixpoint, with no knowledge of CIR (PointsTo.h builds the constraints
-// from a module). It is the first part of a directional, field-sensitive
-// replacement for the unification-based escape analysis
-// (EscapeAnalysis.h); nothing decides by it yet.
+// from a module), on which the closed world of lifting decides
+// (escapes(), PointsTo.h).
 //
 // The memory is made of objects, each with its locations: one per field,
 // at the byte offsets the client gives when it creates the object, so that
@@ -159,6 +158,11 @@ public:
     unsigned long heldCount() const { return held.size(); }
 
     void solve();
+    // Stop solving once n holds "anything": a client whose answer is then
+    // decided (the closed world's, PointsTo.h) need not go on. The sets are
+    // left incomplete.
+    void stopWhenAnything(Node n) { stopNode = n; }
+    bool stopped() const { return halted; }
 
     // The answers, once solved.
     const LocSet &pointsTo(Node n) { return pts[find(n)]; }
@@ -166,6 +170,22 @@ public:
     // "anything", which every location may hold. A client that reads a
     // location's contents itself, not through a load, asks this.
     LocSet holds(Loc l);
+    // The node that stands for n (cycles are merged), and each copy edge
+    // between such nodes, for a client's diagnostics.
+    Node representative(Node n) { return find(n); }
+    // A constraint that derives a node's values from a pointer's (a load,
+    // a step, a filter) counts as an edge from the pointer.
+    void forEachEdge(const std::function<void(Node, Node)> &f) {
+        for (Node a = 0; a < succ.size(); ++a)
+            if (rep[a] == a)
+                for (Node b : succ[a]) f(a, find(b));
+        for (const Constraint &c : constraints)
+            if (c.other != kNone &&
+                (c.kind == Kind::Load || c.kind == Kind::Field || c.kind == Kind::FieldAnywhere ||
+                 c.kind == Kind::Stride || c.kind == Kind::ByteStride || c.kind == Kind::ByteWalk ||
+                 c.kind == Kind::Filter || c.kind == Kind::LoadRange))
+                f(find(c.ptr), find(c.other));
+    }
     bool anywhere(Node n) { return pts[find(n)].test(anything); }
     Object objectOf(Loc l) const { return locations[l].object; }
     uint64_t offsetOf(Loc l) const { return locations[l].offset; }
@@ -234,6 +254,8 @@ private:
     std::vector<Node> loads;  // every load's destination, for what is stored anywhere
     Node writtenAnywhere = kNone;  // what is stored through "anything"
     bool storedAnywhere = false;
+    Node stopNode = kNone;
+    bool halted = false;
     const char *reason = "the client";  // what a collapse now is for
     unsigned site = kNone, applying = kNone;
 

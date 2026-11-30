@@ -4,8 +4,8 @@
 // What the code the pass does not see is taken to do: the audited list of
 // the C library's and libstdc++'s functions (docs/lifting.md,
 // "Assumptions"), the formats they read, the system's headers and the
-// lifted runtime's. Shared by the unification-based escape analysis
-// (EscapeAnalysis.h) and the inclusion-based points-to sets (PointsTo.h).
+// lifted runtime's, as the inclusion-based points-to sets (PointsTo.h)
+// read them.
 
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 

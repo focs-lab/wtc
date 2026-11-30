@@ -1,0 +1,16 @@
+# main, 0e47ee7: the lifted builds, untimed verdicts, 30 Nov 2026 (a-p13, docker, 16 GB cap).
+== spdlog-bench TIME 92.85 s MAXRSS 433880 KB
+locked queue q_ in spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> not lifted: (f) an object of spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> may be reached by code the pass does not see: the global _ZSt15__once_callable, which is only declared here, may hold it
+== spdlog-driver TIME 68.54 s MAXRSS 391520 KB
+locked queue q_ in spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> not lifted: (f) an object of spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> may be reached by code the pass does not see: the global stdout, which is only declared here, may hold it
+== ctpl-bench TIME 10.41 s MAXRSS 190648 KB
+locked queue q in ctpl::detail::Queue<std::function<void (int)> *> not lifted: (f) an object of ctpl::detail::Queue<std::function<void (int)> *> may be reached by code the pass does not see: the global _ZSt15__once_callable, which is only declared here, may hold it
+== ctpl-model TIME 6.30 s MAXRSS 170852 KB
+locked queue q in ctpl::detail::Queue<std::function<void (int)> *> not lifted: (f) an object of ctpl::detail::Queue<std::function<void (int)> *> may be reached by code the pass does not see: main prints a value that may point to it with printf
+== g3log TIME 27.16 s MAXRSS 204444 KB
+locked queue queue_ in shared_queue<std::function<void ()>> not lifted: (f) an object of shared_queue<std::function<void ()>> may be reached by code the pass does not see: the global _ZSt4cerr, which is only declared here, may hold it
+== ferret TIME 2.78 s MAXRSS 151584 KB
+C queue struct queue lifted
+== dedup TIME 2.65 s MAXRSS 144180 KB
+C queue struct _queue_t not lifted: (a) a queue may be reached by code the pass does not see: the global conf, which a file linked with this one names, may hold it
+C queue struct _queue_t not lifted: (d) queue_terminate ends the program when (q->nProducers < (1 + q->nTerminated)), a check the substitute does not make

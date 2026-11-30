@@ -105,6 +105,7 @@ void Solver::add(Node n, Loc l) {
 
 void Solver::widen(Node n, bool byBound) {
     n = find(n);
+    if (stopNode != kNone && find(stopNode) == n) halted = true;
     if (pts[n].test(anything) && pts[n].count() == 1) return;
     pts[n].clear();
     pts[n].set(anything);
@@ -509,7 +510,11 @@ void Solver::detectCycle(Node n, Node s) {
 }
 
 void Solver::solve() {
-    while (!work.empty()) {
+    while (!work.empty() && !halted) {
+        if (stopNode != kNone && pts[find(stopNode)].test(anything)) {
+            halted = true;
+            break;
+        }
         const Node n0 = work.back();
         work.pop_back();
         queued[n0] = false;

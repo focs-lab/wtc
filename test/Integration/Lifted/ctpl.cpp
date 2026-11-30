@@ -8,10 +8,12 @@
 // structure and drops the futures. Nothing is written for the compiler.
 //
 // The queue class's operations match: push and the try-pop, the element,
-// a pointer, copied out, which is moving it. Since 23 Nov 2026 it is
+// a pointer, copied out, which is moving it. From 23 to 30 Nov 2026 it was
 // refused all the same, a false refusal of the field-insensitive escape
-// analysis (docs/lifting.md, "Known limitations"): the worker's captures
-// make the pool one class with the tasks and the counters main prints.
+// analysis: the worker's captures made the pool one class with the tasks
+// and the counters main prints. The inclusion-based sets keep them apart,
+// and the class lifts; the runs below check every task runs once, lifted,
+// under ThreadSanitizer and with WTC_CHECK.
 //
 // The pool's own wait lifts (docs/lifting.md, "Lifting a wait"): its
 // mutex and condition variable serve only the workers' wait for "a task,
@@ -30,7 +32,7 @@
 // RUN: %if tsan %{ %wtc_cc --lift --tsan -O1 -g %s -o %t.tsan.exe 2>&1 | FileCheck %s %}
 // RUN: %if tsan %{ env TSAN_OPTIONS=halt_on_error=1:symbolize=0 %t.tsan.exe 4 2>&1 | FileCheck %s --check-prefixes=TSAN,OUT %}
 //
-// CHECK: locked queue q in ctpl::detail::Queue<std::function<void (int)> *> not lifted: (f) an object of ctpl::detail::Queue<std::function<void (int)> *> may be reached by code the pass does not see
+// CHECK: locked queue q in ctpl::detail::Queue<std::function<void (int)> *> lifted
 // CHECK: locked wait cv in ctpl::thread_pool lifted (wait in ctpl::thread_pool::set_thread(int)::'lambda'()::operator(), 2 notify_one, 1 notify_all; 2 producers, waiters read when it is built)
 // TSAN-NOT: ThreadSanitizer
 // OUT: tasks 20000 sum 200010000

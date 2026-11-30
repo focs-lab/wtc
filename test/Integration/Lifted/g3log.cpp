@@ -6,11 +6,15 @@
 // the queue has no stop flag of its own. Nothing is written for the
 // compiler.
 //
-// The class lifts: push, try_and_pop and the blocking wait_and_pop match,
-// and the condition variable is notified after every push. wait_and_pop
-// becomes wtc::queue's pop_wait, which sleeps as the original did. The
-// worker is the one consumer and the loggers are many producers, so the
-// queue is the single-consumer one. Every message arrives once, under
+// push, try_and_pop and the blocking wait_and_pop match, and the condition
+// variable is notified after every push. Until 30 Nov 2026 the class lifted
+// (wait_and_pop becoming wtc::queue's pop_wait, the queue the
+// single-consumer one). Since then the closed world is decided by the
+// inclusion-based sets, which refuse it: std::function's manager, called
+// through a pointer in its storage, may be a function of the C++ ABI's
+// data (a precision loss, the storage being a union, one location), so the
+// worker's destructor, whose address the closures hold, may be the
+// outside's. Every message still arrives once, as written, under
 // ThreadSanitizer and with WTC_CHECK.
 //
 // The code kept is the upstream code, reduced; g3log is in the public domain (Unlicense).
@@ -20,10 +24,7 @@
 // RUN: %if tsan %{ %wtc_cc --lift --tsan -O1 -g %s -o %t.tsan.exe 2>&1 | FileCheck %s --check-prefix=CHECK %}
 // RUN: %if tsan %{ env TSAN_OPTIONS=halt_on_error=1:symbolize=0 %t.tsan.exe 2>&1 | FileCheck %s --check-prefixes=TSAN,OUT %}
 //
-// CHECK-NOT: locked queue {{.*}} not lifted: (
-// CHECK: locked queue queue_ in shared_queue<std::function<void ()>> lifted (shared_queue<std::function<void ()>>::push: push, shared_queue<std::function<void ()>>::wait_and_pop: blocking pop)
-// CHECK: queue queue_ in any shared_queue<std::function<void ()>>: mpsc (producers: many, consumers: 1)
-// CHECK: specialised: constructor tag rewritten to mpsc
+// CHECK: locked queue queue_ in shared_queue<std::function<void ()>> not lifted: (f) an object of shared_queue<std::function<void ()>> may be reached by code the pass does not see: kjellkod::Active::~Active, whose address may reach code the pass does not see
 // TSAN-NOT: ThreadSanitizer
 // OUT: messages 40000 done 1
 

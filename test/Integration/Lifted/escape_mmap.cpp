@@ -9,7 +9,10 @@
 //
 // CHECK: pending 3
 // CHECK: sum 3
-// WHY: locked queue q_ in LQ<int> not lifted: (f) an object of LQ<int> may be reached by code the pass does not see: main takes a value that may point to it from mmap, which has no body here
+// The address stored through what mmap returns (the outside's) is named by
+// the outside, and so is what is loaded back through the other mapping: the
+// remark names the call that hands that on.
+// WHY: locked queue q_ in LQ<int> not lifted: (f) an object of LQ<int> may be reached by code the pass does not see: main hands a value that may point to it to their_pending, which has no body here
 
 #include "Inputs/other_unit.h"
 #include <cstdio>
