@@ -31,10 +31,15 @@
 //     its elements apart may reach any of them, and, when the array begins
 //     where an enclosing subobject does, any field of the largest such
 //     subobject (a pointer to its first byte may have been formed from
-//     it). A stride of a byte pointer anywhere else, an integer made a
-//     pointer, and a step into an incomplete record collapse the object (it
-//     may be any byte of it); a step out of an object collapses it too, an
-//     object being a whole allocation;
+//     it). A stride of a byte pointer anywhere else may reach any byte of
+//     the object: when the function made that pointer from a pointer to
+//     another type (a cast, container_of, offsetof arithmetic), through the
+//     steps and local slots it went through since, the object collapses;
+//     a byte pointer handed in (a parameter, a load of memory, a call's
+//     result) holds every location of the object instead, which keeps its
+//     fields apart. An integer made a pointer and a step into an
+//     incomplete record collapse the object; a step out of an object
+//     collapses it too, an object being a whole allocation;
 //   - an integer made a pointer may be any byte of what the integer was
 //     made from, and of any object whose address the module converts to an
 //     integer anywhere (exposed, as C's provenance model has it): the

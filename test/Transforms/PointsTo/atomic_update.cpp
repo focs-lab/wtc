@@ -1,6 +1,7 @@
 // An atomic update of a pointer in memory (PointsTo.h): fetch_add moves the
 // pointer the atomic holds from s.a to s.b, so a store through what it then
-// holds may reach any byte of s.
+// holds may reach any field of s (a byte walk: the pointer is not one the
+// module made from another type, so s keeps its fields apart).
 //
 // RUN: %clangxx -std=c++17 -fclangir -emit-cir %s -o %t.cir
 // RUN: wtc-opt %t.cir --wtc-points-to -o /dev/null | FileCheck %s
@@ -17,4 +18,5 @@ int main() {
   return s.b == 0;
 }
 
-// CHECK: points-to: @s (collapsed) -> {@x}{{$}}
+// CHECK-DAG: points-to: @s -> {@x}{{$}}
+// CHECK-DAG: points-to: @s+8 -> {@x}{{$}}

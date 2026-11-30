@@ -56,6 +56,7 @@ void Solver::collapse(Object o) {
     if (ob.collapsed) return;
     ob.collapsed = true;
     ob.why = reason;
+    ob.whySite = applying;
     ++counts.collapsed;
     // One location: every field's contents become the first's.
     const Node keep = locations[ob.fields.front().second].contents;
@@ -127,6 +128,7 @@ void Solver::edge(Node a, Node b) {
 void Solver::addConstraint(Node n, Constraint c) {
     n = find(n);
     const unsigned id = constraints.size();
+    if (c.site == kNone) c.site = site;
     constraints.push_back(c);
     cons[n].push_back(id);
     ++counts.constraints;
@@ -156,8 +158,8 @@ void Solver::field(Node ptr, Node dst, int64_t offset) {
 
 void Solver::fieldAnywhere(Node ptr, Node dst) { addConstraint(ptr, {Kind::FieldAnywhere, ptr, dst}); }
 
-void Solver::stride(Node ptr, Node dst, bool bytes) {
-    addConstraint(ptr, {bytes ? Kind::ByteStride : Kind::Stride, ptr, dst});
+void Solver::stride(Node ptr, Node dst, bool bytes, bool reinterpreting) {
+    addConstraint(ptr, {!bytes ? Kind::Stride : reinterpreting ? Kind::ByteStride : Kind::ByteWalk, ptr, dst});
 }
 
 void Solver::loadRange(Node ptr, Node dst, uint64_t length) {
@@ -358,6 +360,7 @@ void Solver::copyPair(Loc dst, Loc src, uint64_t length) {
 }
 
 void Solver::apply(const Constraint &c, Loc l) {
+    applying = c.site;
     switch (c.kind) {
     case Kind::Load:
         if (l == anything) return add(c.other, anything);
@@ -388,7 +391,8 @@ void Solver::apply(const Constraint &c, Loc l) {
         reason = "the client";
         return add(c.other, firstLocation(objectOf(l)));
     case Kind::Stride:
-    case Kind::ByteStride: {
+    case Kind::ByteStride:
+    case Kind::ByteWalk: {
         if (l == anything) return add(c.other, anything);
         const Object o = objectOf(l);
         const ObjectData &ob = objects[o];
@@ -404,7 +408,13 @@ void Solver::apply(const Constraint &c, Loc l) {
         // element, which the copy edge carries; a byte pointer may be at any
         // byte of the object.
         if (c.kind == Kind::Stride) return;
-        reason = "a byte pointer's stride outside storage of bytes";
+        // A byte pointer the client has not seen made from a pointer to
+        // another type walks the object it is in: any of its locations.
+        if (c.kind == Kind::ByteWalk) {
+            for (Loc x : fieldsIn(o, 0, UINT64_MAX)) add(c.other, x);
+            return;
+        }
+        reason = "a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes";
         collapse(o);
         reason = "the client";
         return add(c.other, firstLocation(o));

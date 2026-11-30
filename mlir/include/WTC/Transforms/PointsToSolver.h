@@ -28,11 +28,15 @@
 //   store(p, s)           every location p holds holds what s holds
 //   field(p, d, k)        d holds the location k bytes past each one p holds
 //   fieldAnywhere(p, d)   d holds each object p holds, collapsed
-//   stride(p, d, bytes)   a pointer moved along an array: where the array
+//   stride(p, d, bytes, reinterpreting)
+//                         a pointer moved along an array: where the array
 //                         keeps its elements apart, d holds every location
 //                         a move may reach; elsewhere a typed pointer stays
 //                         at its element (the client adds the copy p -> d),
-//                         and a byte pointer collapses the object
+//                         and a byte pointer may reach any byte of the
+//                         object: it collapses the object when the client
+//                         says the pointer reinterprets it, and otherwise
+//                         holds every location of it
 //   loadRange(p, d, n)    d holds what the locations of the n bytes from each
 //                         location p holds hold (0: to the object's end)
 //   storeRange(p, s, n)   those locations hold what s holds
@@ -137,7 +141,7 @@ public:
     void store(Node ptr, Node src);
     void field(Node ptr, Node dst, int64_t offset);
     void fieldAnywhere(Node ptr, Node dst);
-    void stride(Node ptr, Node dst, bool bytes);
+    void stride(Node ptr, Node dst, bool bytes, bool reinterpreting = true);
     void loadRange(Node ptr, Node dst, uint64_t length);
     void storeRange(Node ptr, Node src, uint64_t length);
     void copyBytes(Node dstPtr, Node srcPtr, uint64_t length);
@@ -169,6 +173,9 @@ public:
     bool isCollapsed(Object o) const { return objects[o].collapsed; }
     // What collapsed an object, for diagnostics.
     const char *collapsedBy(Object o) const { return objects[o].why ? objects[o].why : ""; }
+    unsigned collapseSite(Object o) const { return objects[o].whySite; }
+    // The client's site of the constraints added from now on.
+    void setSite(unsigned s) { site = s; }
     llvm::ArrayRef<std::pair<uint64_t, Loc>> fieldsOf(Object o) const { return objects[o].fields; }
     unsigned numObjects() const { return objects.size(); }
     Stats stats() const;
@@ -183,6 +190,7 @@ private:
         uint64_t size = 0;
         bool collapsed = false;
         const char *why = nullptr;  // what collapsed it
+        unsigned whySite = kNone;   // the site of the constraint that did
         std::vector<std::pair<uint64_t, Loc>> fields;  // by offset, ascending
         Layout layout;
     };
@@ -192,8 +200,8 @@ private:
         Node contents;
     };
     enum class Kind : uint8_t {
-        Load, Store, Field, FieldAnywhere, Stride, ByteStride, LoadRange, StoreRange, CopyDst, CopySrc, Callback,
-        Filter
+        Load, Store, Field, FieldAnywhere, Stride, ByteStride, ByteWalk, LoadRange, StoreRange, CopyDst, CopySrc,
+        Callback, Filter
     };
     struct Constraint {
         Kind kind;
@@ -201,6 +209,7 @@ private:
         int64_t offset = 0;
         uint64_t length = 0;
         unsigned callback = kNone;
+        unsigned site = kNone;  // the client's, for diagnostics
     };
 
     Options options;
@@ -226,6 +235,7 @@ private:
     Node writtenAnywhere = kNone;  // what is stored through "anything"
     bool storedAnywhere = false;
     const char *reason = "the client";  // what a collapse now is for
+    unsigned site = kNone, applying = kNone;
 
     Node find(Node n);
     void push(Node n);

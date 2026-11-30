@@ -16,6 +16,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/Support/Path.h"
 
 #include <map>
 
@@ -36,6 +37,7 @@ public:
     // For each class whose name contains one of these, whether the outside
     // names an object that holds one (`--wtc-points-to=verdict=...`).
     std::vector<std::string> verdictClasses;
+    std::vector<Operation *> sites;  // the operation each constraint came from, by its site
     void printVerdict(llvm::raw_ostream &os, const std::string &cls);
 
     ModuleOp module;
@@ -131,6 +133,10 @@ private:
 
     void global(cir::GlobalOp g);
     void visit(Operation *op, cir::FuncOp f);
+    // Whether a byte pointer was made, in this function, from a pointer to
+    // another type than a byte or void: by a cast, through the steps and
+    // the local slots it went through since.
+    bool reinterprets(Value v, unsigned depth = 0);
     void call(cir::CIRCallOpInterface c, cir::FuncOp f);
     void link(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results);
 
@@ -869,7 +875,7 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
     auto anyByte = [&](Node p) {
         const Node at = s.addNode();
         s.copy(p, at);
-        s.stride(p, at, true);
+        s.stride(p, at, true, false);
         return at;
     };
     switch (m.kind) {
@@ -937,7 +943,7 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
             // A pointer into the string, at any byte of it.
             const Node end = s.addNode();
             s.copy(args[0], end);
-            s.stride(args[0], end, true);
+            s.stride(args[0], end, true, false);
             s.store(args[1], end);
         }
         [[fallthrough]];
@@ -1117,7 +1123,45 @@ void PointsTo::Builder::call(cir::CIRCallOpInterface c, cir::FuncOp f) {
     callFunction(g, args, results, c, f);
 }
 
+bool PointsTo::Builder::reinterprets(Value v, unsigned depth) {
+    auto opaque = [](Type t) {
+        auto i = dyn_cast<cir::IntType>(t);
+        return isa<cir::VoidType>(t) || (i && i.getWidth() == 8);
+    };
+    for (unsigned hop = 0; v && hop < 32 && depth < 8; ++hop) {
+        Operation *d = v.getDefiningOp();
+        if (!d) return false;  // a parameter: made elsewhere
+        if (auto cs = dyn_cast<cir::CastOp>(d)) {
+            if (cs.getKind() == cir::CastKind::int_to_ptr) return true;
+            if (cs.getKind() != cir::CastKind::bitcast) return false;
+            auto from = dyn_cast<cir::PointerType>(cs.getSrc().getType());
+            if (!from) return true;
+            if (!opaque(from.getPointee())) return true;
+            v = cs.getSrc();
+            continue;
+        }
+        if (auto ps = dyn_cast<cir::PtrStrideOp>(d)) {
+            v = ps.getBase();
+            continue;
+        }
+        // A local slot: what any store into it put there.
+        if (auto ld = dyn_cast<cir::LoadOp>(d)) {
+            auto slot = ld.getAddr().getDefiningOp<cir::AllocaOp>();
+            if (!slot) return false;  // memory: made elsewhere
+            for (Operation *u : slot->getUsers())
+                if (auto st = dyn_cast<cir::StoreOp>(u); st && st.getAddr() == slot.getResult() &&
+                                                            reinterprets(st.getValue(), depth + 1))
+                    return true;
+            return false;
+        }
+        return false;  // a call's result, a member: made elsewhere
+    }
+    return true;  // too deep to tell: as reinterpreted
+}
+
 void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
+    s.setSite(sites.size());
+    sites.push_back(op);
     auto N = [&](Value v) { return node(v); };
     auto result = [&]() { return node(op->getResult(0)); };
     auto isRecord = [](Type t) { return isa<cir::RecordType, cir::ArrayType>(t); };
@@ -1189,7 +1233,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
     if (auto mc = dyn_cast<cir::MemChrOp>(op)) {
         // Any byte of its argument.
         s.copy(N(mc.getSrc()), result());
-        return s.stride(N(mc.getSrc()), result(), true);
+        return s.stride(N(mc.getSrc()), result(), true, false);
     }
     if (auto vtt = dyn_cast<cir::VTTAddrPointOp>(op)) {
         // An address point of a VTT: the global's slot, or a step from the
@@ -1348,7 +1392,10 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
         // byte pointer may reach any byte of the object.
         const bool bytes = !e || isa<cir::VoidType>(e) || (i && i.getWidth() == 8);
         if (!bytes) s.copy(N(ps.getBase()), result());
-        return s.stride(N(ps.getBase()), result(), bytes);
+        // A byte pointer the module made from a pointer to another type
+        // reinterprets the object, and collapses it; one handed in (a
+        // parameter, a load of memory) walks it.
+        return s.stride(N(ps.getBase()), result(), bytes, bytes && reinterprets(ps.getBase()));
     }
     if (auto ge = dyn_cast<cir::GetElementOp>(op)) {
         s.copy(N(ge.getBase()), result());
@@ -1370,7 +1417,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
         if (isa<cir::AtomicFetchOp>(op)) {
             const Node old = s.addNode(), moved = s.addNode();
             s.load(p, old);
-            s.stride(old, moved, true);
+            s.stride(old, moved, true, false);
             s.store(p, moved);
         }
         return;
@@ -1586,8 +1633,22 @@ void PointsTo::Builder::printVerdict(llvm::raw_ostream &os, const std::string &c
     for (size_t i = 0; i < escaped.size() && i < 8; ++i) os << (i ? ", " : ": ") << escaped[i];
     os << "\n";
     for (auto &[o, t] : types)
-        if (holds(t, 0) && s.isCollapsed(o))
-            os << "points-to: verdict " << cls << ": " << s.nameOf(o) << " collapsed by " << s.collapsedBy(o) << "\n";
+        if (holds(t, 0) && s.isCollapsed(o)) {
+            os << "points-to: verdict " << cls << ": " << s.nameOf(o) << " collapsed by " << s.collapsedBy(o);
+            if (unsigned at = s.collapseSite(o); at < sites.size()) {
+                Operation *op = sites[at];
+                os << ", at " << op->getName().getStringRef() << " in "
+                   << pretty(op->getParentOfType<cir::FuncOp>() ? op->getParentOfType<cir::FuncOp>().getSymName() : "");
+                Location loc = op->getLoc();
+                while (auto fl = dyn_cast<FusedLoc>(loc)) {
+                    if (fl.getLocations().empty()) break;
+                    loc = fl.getLocations().front();
+                }
+                if (auto fl = dyn_cast<FileLineColLoc>(loc))
+                    os << " (" << llvm::sys::path::filename(fl.getFilename().getValue()) << ":" << fl.getLine() << ")";
+            }
+            os << "\n";
+        }
 }
 
 std::string PointsTo::Builder::locationName(Loc l) {
