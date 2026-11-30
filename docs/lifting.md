@@ -413,9 +413,13 @@ pass decides that a program is inside that contract.
     `posix_memalign`, the global `operator new` forms,
     `__cxa_allocate_exception`, `fopen`, `fdopen`, `tmpfile`,
     `__errno_location`, the `__ctype_*_loc` functions, `strerror`,
-    `getenv`, and DPDK's `rte_malloc` family and its ring, stack and
-    mempool constructors; `strdup` and `strndup`, whose copy holds what the
-    argument held;
+    `getenv`, and DPDK's `rte_malloc` family; `strdup` and `strndup`,
+    whose copy holds what the argument held. DPDK's ring, stack and
+    mempool constructors (`rte_ring_create`, `rte_stack_create`,
+    `rte_mempool_create`, the `rte_pktmbuf_pool_create` forms) are not on
+    the list: they register what they make by its name, which
+    `rte_ring_lookup` and the like find from any file, so it is the
+    outside's;
   - deallocation, and functions that keep nothing and return nothing they
     are handed: `free`, `rte_free`, the global `operator delete` forms,
     `__cxa_free_exception`, `memcmp`, `strcmp`, `strncmp`, `strlen`,
@@ -502,6 +506,23 @@ pass decides that a program is inside that contract.
   not async-signal-safe either), and the pass does not decide it.
 - **Inline assembly does what it likes.** Its operands and results are
   roots, and memory it may touch through them is the outside's.
+- **No address is rebuilt from values selected by its bits.** A soundy
+  assumption of its own. The analyses follow an address through what the
+  program computes from it: the pointer, an integer made from it, and
+  arithmetic and bitwise operations on that integer; any of these handed
+  to code the pass does not see makes the object the outside's. They do
+  not follow a value the program selects by such an integer, a digit read
+  from a table at an index taken from the address's bits, or a branch on
+  them, into the outside. Such a round trip is defined (C's provenance
+  model, PNVI-ae-udi, and Clang's exposure semantics in C++ let an
+  integer that equals an exposed address be made a pointer to it), so a
+  program breaks the assumption by formatting a pointer that way and
+  handing the text to code that parses it back and writes through it
+  ("Known limitations"). Within the module itself the round trip is
+  followed: an integer made a pointer that carries no address the
+  inclusion-based sets know of may be any object whose address the module
+  converts to an integer. `%p` and the other conversions of the list are
+  values, and are followed.
 - **A reinterpretation of the object is in the program's own code, or in
   libstdc++'s pointer casts.** The module itself may not read the object
   as another type. Refused, for a value that may point to the object: a
@@ -683,6 +704,16 @@ these shapes is expected, not a finding:
   front end did not emit (the link stops), the runtime's unit meaning a
   type of the program's otherwise (nothing lifts);
 - anything the driver does not understand (open world, nothing lifts).
+
+And one shape the analyses do not see, by the assumption "No address is
+rebuilt from values selected by its bits": a pointer formatted through a
+digit table and handed to code the pass does not see as text. The
+formatters that do so include `std::to_chars` of an integer made from a
+pointer, `std::format` and fmt's `{}` and `{:p}` of a pointer, and
+spdlog's formatting, which is fmt's. A program whose other file, or a
+library off the list, parses such text back into a pointer and writes
+through it may have a queue lifted that the code it cannot see still
+reaches.
 
 ## What the substitution keeps, and what it changes
 

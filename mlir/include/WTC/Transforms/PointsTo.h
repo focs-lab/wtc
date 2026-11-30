@@ -14,10 +14,11 @@
 //     storage of bytes (up to 4096 bytes, cut into cells of a pointer's
 //     size), in which the program may build objects whose members must
 //     stay apart (std::function's buffer, an aligned buffer, an optional),
-//     and a vtable's slots. A heap object is typed by the one pointer type
-//     its result is cast to, as an array of that type; storage cast to
-//     several types, or to none, has one location. A union's bytes are
-//     one location, its members overlapping each in its own layout;
+//     and a vtable's, a construction vtable's and a VTT's slots. A heap
+//     object is typed by the one pointer type its result is cast to, as an
+//     array of that type; storage cast to several types, or to none, has
+//     one location. A union's bytes are one location, its members
+//     overlapping each in its own layout;
 //   - a load and a store of a scalar move it between a value and a field.
 //     A record value (a struct loaded, passed or returned whole) is the
 //     address of a temporary of its own type, written where the value is
@@ -48,12 +49,54 @@
 //     pass what their operands hold to their results;
 //   - a call of a function with a body links arguments to parameters and
 //     the return to the result; a call through a pointer, each function the
-//     pointer may hold; a call of a function with no body here, other than
-//     an allocator, gives results that may be anything. What such a
-//     function does with what it is handed is not modelled here: the code
-//     the pass does not see is modelled by the escape analysis
-//     (EscapeAnalysis.h), and these sets answer only for the module's own
-//     flows.
+//     pointer may hold; a call of a function with no body here, what the
+//     audited list (LibraryModels.h) says it does, in the direction it
+//     does it.
+//
+// The code the pass does not see is the outside, in two parts: what it can
+// name, a node (outside()), and what it makes, one location
+// (outsideValues()), which every value it hands the module holds. A
+// location the outside can name is read by it, so its contents are named
+// too; it may be written with anything the outside makes, unless it is
+// read-only (a global defined here that the front end marks constant, the
+// C++ ABI's data declared here, a function); and the whole allocation it is
+// in is named with it, a pointer into an allocation reaching all of it (a
+// base's, by a static_cast to the derived class; a member's, by
+// container_of). A function the outside can name may be called by it with
+// what it makes, and what it returns is named. A load through what the
+// outside makes gives what it makes, a store through it is named, and a
+// call through it is a call of the outside. What a value of the outside's
+// stands for, a location the module's code reaches or not, is always
+// named, so these sets answer whether a location reaches the outside, not
+// where the outside's values point. The named set is closed: what a named
+// location holds, and every location of its allocation, are named too, so
+// that a client asks only whether a location is in it; a client that reads
+// a location's contents itself asks Solver::holds, which adds what was
+// stored through "anything".
+//
+// The outside names, from the start (docs/lifting.md, condition (f)):
+// the globals a linked file names, those only declared here (but the C++
+// ABI's data), those in a section of their own or kept by llvm.used; the
+// functions a linked file names, aliases included; main's parameters. It
+// is handed the arguments of a call of a function with no body here that
+// is not on the list, or that a linked file defines (the link may bind the
+// call to that file's copy, a function with a body here included), of an
+// indirect call whose callee may be the outside's, of a virtual call on an
+// object that may have been built by the library (below), of inline
+// assembly, and of any operation not modelled that takes an address; and a
+// thrown exception. What any of these returns is what the outside makes,
+// and storage a library function hands out as its own (fopen's FILE,
+// getenv's string) is named. The lifted runtime's functions
+// (LibraryModels.h) are one node apart from it: what any of them is
+// handed, any may hand back.
+//
+// A virtual call that may reach a function of a vtable only declared here
+// goes to the module's functions only if every vptr it may read holds one
+// vtable defined here and nothing else. Storage may hold objects of
+// several classes over time, and a vptr that holds a declared vtable and a
+// defined one may be storage reused for a library class as well as a
+// derived object whose base's vtable was overwritten; the call is the
+// outside's.
 
 #include "WTC/Transforms/PointsToSolver.h"
 
@@ -66,17 +109,25 @@
 
 namespace mlir::wtc {
 
+class ClosedWorld;
+
 class PointsTo {
 public:
-    PointsTo(ModuleOp module, pointsto::Options options = {});
+    // `world` says which symbols the files linked with the module name or
+    // define; without it, none.
+    PointsTo(ModuleOp module, pointsto::Options options = {}, const ClosedWorld *world = nullptr);
     ~PointsTo();
 
     // The node of a value, or pointsto::kNone when the module never uses it.
     pointsto::Node nodeOf(Value v) const;
     pointsto::Solver &solver();
+    // What the outside can name, and the location of what it makes.
+    pointsto::Node outside() const;
+    pointsto::Loc outsideValues() const;
 
     // Every location of every alloca and global that holds something, and
-    // what; then the solver's counts. For the tests.
+    // what; what the outside names; the operations not modelled; then the
+    // counts. For the tests.
     void print(llvm::raw_ostream &os);
 
 private:

@@ -4,6 +4,7 @@ add_mlir_library(MLIRWTCTransforms
   CriticalSections.cpp
   DelegateSections.cpp
   EscapeAnalysis.cpp
+  LibraryModels.cpp
   LiftCIRToWTC.cpp
   LiftCQueues.cpp
   LiftLockedQueues.cpp

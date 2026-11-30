@@ -115,7 +115,9 @@ public:
     static constexpr int64_t kNoOffset = INT64_MIN;
     Object addObject(llvm::ArrayRef<uint64_t> fieldOffsets, uint64_t size, std::string name, Layout layout = {});
     // An object of one location (a function, storage of no known layout).
-    Object addOpaqueObject(std::string name) { return addObject({0}, 0, std::move(name)); }
+    // One that stands for every offset of itself (what the outside makes,
+    // say) is collapsed from the start, and not counted as collapsed.
+    Object addOpaqueObject(std::string name, bool everyOffset = false);
     // The location that holds the byte at `offset` of the object, or kNone
     // when it is outside the object.
     Loc location(Object o, int64_t offset);

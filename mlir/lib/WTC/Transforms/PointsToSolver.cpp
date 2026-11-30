@@ -8,8 +8,7 @@ Solver::Solver(Options o) : options(o) {
     // "anything": one location, standing for every location. What is
     // stored through it is its contents, which every load reads once
     // something has been.
-    const Object any = addOpaqueObject("anything");
-    objects[any].collapsed = true;
+    const Object any = addOpaqueObject("anything", true);
     anything = firstLocation(any);
 }
 
@@ -32,6 +31,12 @@ Object Solver::addObject(llvm::ArrayRef<uint64_t> fieldOffsets, uint64_t size, s
     objects.push_back(std::move(o));
     ++counts.objects;
     return id;
+}
+
+Object Solver::addOpaqueObject(std::string name, bool everyOffset) {
+    const Object o = addObject({0}, 0, std::move(name));
+    objects[o].collapsed = everyOffset;
+    return o;
 }
 
 Loc Solver::location(Object o, int64_t offset) {
