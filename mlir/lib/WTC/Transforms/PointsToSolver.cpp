@@ -477,10 +477,29 @@ void Solver::merge(Node keep, Node gone) {
     if (pts[keep].test(anything)) {
         pts[keep].clear();
         pts[keep].set(anything);
+        done[keep].clear();
+    } else {
+        // Each side's constraints and successors have seen what that side
+        // passed on; each now gets what only the other side passed on
+        // (later, from the solving loop), and the merged node has passed on
+        // both. A successor of both sides has had both.
+        LocSet onlyGone = done[gone], onlyKeep = done[keep];
+        onlyGone.intersectWithComplement(done[keep]);
+        onlyKeep.intersectWithComplement(done[gone]);
+        if (!onlyGone.empty()) {
+            Pending p{std::vector<unsigned>(cons[keep].begin(), cons[keep].end()), {}, std::move(onlyGone)};
+            for (Node s : succ[keep])
+                if (!succSet[gone].contains(s)) p.succs.push_back(s);
+            pending.push_back(std::move(p));
+        }
+        if (!onlyKeep.empty()) {
+            Pending p{std::vector<unsigned>(cons[gone].begin(), cons[gone].end()), {}, std::move(onlyKeep)};
+            for (Node s : succ[gone])
+                if (!succSet[keep].contains(s)) p.succs.push_back(s);
+            pending.push_back(std::move(p));
+        }
+        done[keep] |= done[gone];
     }
-    // What either has not yet passed on, the merged node passes on.
-    done[keep] &= done[gone];
-    done[keep] &= pts[keep];
     for (Node s : succ[gone])
         if (succSet[keep].insert(s).second) succ[keep].push_back(s);
     cons[keep].append(cons[gone].begin(), cons[gone].end());
@@ -522,8 +541,30 @@ void Solver::detectCycle(Node n, Node s) {
     }
 }
 
+void Solver::drainPending() {
+    while (!pending.empty() && !halted && !overBudget()) {
+        Pending p = std::move(pending.back());
+        pending.pop_back();
+        for (unsigned id : p.cons) {
+            const Constraint c = constraints[id];
+            for (Loc l : p.locs) {
+                ++counts.applied;
+                apply(c, l);
+            }
+        }
+        for (Node s0 : p.succs) {
+            const Node s = find(s0);
+            if (pts[s].test(anything)) continue;
+            counts.propagated += p.locs.count();
+            if (pts[s] |= p.locs) push(s);
+        }
+    }
+}
+
 void Solver::solve() {
-    while (!work.empty() && !halted && !overBudget()) {
+    while ((!work.empty() || !pending.empty()) && !halted && !overBudget()) {
+        drainPending();
+        if (work.empty() || halted) continue;
         if (stopNode != kNone && pts[find(stopNode)].test(anything)) {
             halted = true;
             break;

@@ -198,7 +198,7 @@ public:
         }
         return {{"set locations", held_}, {"passed-on locations", done_}, {"edges", edges}, {"constraints on nodes", consN},
                 {"copied pairs", copiedPairs.size()}, {"cycle checks", cycleChecked.size()},
-                {"held back", held.size()}, {"starts", starts.size()}};
+                {"held back", held.size()}, {"starts", starts.size()}, {"pending", pending.size()}};
     }
     // The first node the bound widened, or kNone.
     Node firstWidened() const { return firstBound; }
@@ -299,6 +299,15 @@ private:
     bool storedAnywhere = false;
     Node stopNode = kNone;
     bool halted = false, spent = false;
+    // What a merge left to pass on: locations one side had passed on, to
+    // the other side's constraints and successors (merge).
+    struct Pending {
+        std::vector<unsigned> cons;
+        std::vector<Node> succs;
+        LocSet locs;
+    };
+    std::vector<Pending> pending;
+    void drainPending();
     StopWiden stopWiden;
     Node firstBound = kNone;
     Node widening = kNone;  // the node whose "anything" an edge passes on

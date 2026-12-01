@@ -73,3 +73,25 @@ most are fmt's (`format_float`, `do_write_float`, `parse_format_specs`,
 `write_int`). Those sets come from analysing each of these functions once
 for all its callers and each class's member functions once for all its
 objects: what one caller's buffer holds, every caller's does.
+
+## The solver's own waste
+
+What the solver did, against what its final sets need, on the SIGTERM
+driver (`experiment-driver-lower-bounds.txt`, an experiment on the
+read-only build of vtables alone, which left the outside unbounded so as
+to run to the end): the constraints were applied 763,460,211 times where
+the final sets, each applied once to each constraint of its node, come to
+50,252,133, and locations were passed along edges 1,211,078,495 times
+where each edge's final set comes to 214,715,640. A node of a large cycle
+was merged many times, one node at a time, and each time the cycle's
+whole set went again to its whole, growing list of constraints.
+
+`analysis: Pass on at a merge only what each side lacks` hands each side
+only what the other had passed on (`explain-*-merge.txt`):
+
+| program, no budget | read-only constants | merges |
+|---|---|---|
+| spdlog, bench.cpp | 1,425,887,324 steps | 184,722,835 steps; 72 s, 7.4 GB |
+| spdlog, SIGTERM driver | 1,853,397,785 steps | 302,469,768 steps; 43 s, 4.1 GB |
+
+(the query alone, with `explain`, `/usr/bin/time`).
