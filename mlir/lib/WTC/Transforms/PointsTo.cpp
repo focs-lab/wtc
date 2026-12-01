@@ -140,7 +140,12 @@ private:
     // Whether a byte pointer was made, in this function, from a pointer to
     // another type than a byte or void: by a cast, through the steps and
     // the local slots it went through since.
+    // Whether a byte pointer was made in this function from a pointer to
+    // another type. `slots` are the local slots being followed: a slot
+    // reached again from its own stores (p = p - 1) adds nothing to what
+    // its other stores make it.
     bool reinterprets(Value v, unsigned depth = 0);
+    bool reinterprets(Value v, unsigned depth, llvm::SmallPtrSetImpl<Operation *> &slots);
     void call(cir::CIRCallOpInterface c, cir::FuncOp f);
     void link(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results);
 
@@ -1291,16 +1296,28 @@ void PointsTo::Builder::call(cir::CIRCallOpInterface c, cir::FuncOp f) {
 }
 
 bool PointsTo::Builder::reinterprets(Value v, unsigned depth) {
+    llvm::SmallPtrSet<Operation *, 8> slots;
+    return reinterprets(v, depth, slots);
+}
+
+bool PointsTo::Builder::reinterprets(Value v, unsigned depth, llvm::SmallPtrSetImpl<Operation *> &slots) {
     auto opaque = [](Type t) {
         auto i = dyn_cast<cir::IntType>(t);
         return isa<cir::VoidType>(t) || (i && i.getWidth() == 8);
     };
+    // Deny by default: a byte pointer counts as made by a reinterpretation
+    // unless every way this function made it is one of those below.
     for (unsigned hop = 0; v && hop < 32 && depth < 8; ++hop) {
         Operation *d = v.getDefiningOp();
-        if (!d) return false;  // a parameter: made elsewhere
+        if (!d) {
+            // A parameter came in; another block's argument (a branch's
+            // value) is not followed.
+            auto a = cast<BlockArgument>(v);
+            return !(a.getOwner()->isEntryBlock() && isa<cir::FuncOp>(a.getOwner()->getParentOp()));
+        }
         if (auto cs = dyn_cast<cir::CastOp>(d)) {
-            if (cs.getKind() == cir::CastKind::int_to_ptr) return true;
-            if (cs.getKind() != cir::CastKind::bitcast) return false;
+            if (cs.getKind() == cir::CastKind::array_to_ptrdecay) return false;  // an array's own elements
+            if (cs.getKind() != cir::CastKind::bitcast) return true;
             auto from = dyn_cast<cir::PointerType>(cs.getSrc().getType());
             if (!from) return true;
             if (!opaque(from.getPointee())) return true;
@@ -1314,14 +1331,43 @@ bool PointsTo::Builder::reinterprets(Value v, unsigned depth) {
         // A local slot: what any store into it put there.
         if (auto ld = dyn_cast<cir::LoadOp>(d)) {
             auto slot = ld.getAddr().getDefiningOp<cir::AllocaOp>();
-            if (!slot) return false;  // memory: made elsewhere
-            for (Operation *u : slot->getUsers())
-                if (auto st = dyn_cast<cir::StoreOp>(u); st && st.getAddr() == slot.getResult() &&
-                                                            reinterprets(st.getValue(), depth + 1))
+            if (!slot) return false;  // memory: it came in
+            // A slot already being followed: what it holds is what its other
+            // stores put there, moved along (p = p - 1).
+            if (!slots.insert(slot).second) return false;
+            for (Operation *u : slot->getUsers()) {
+                // A slot used otherwise than loaded from or stored into
+                // (its address taken, handed to a call) may hold anything;
+                // its lifetime markers are no use.
+                if (isa<cir::LifetimeStartOp, cir::LifetimeEndOp>(u)) continue;
+                auto st = dyn_cast<cir::StoreOp>(u);
+                auto l2 = dyn_cast<cir::LoadOp>(u);
+                if (!(st && st.getAddr() == slot.getResult() && st.getValue() != slot.getResult()) &&
+                    !(l2 && l2.getAddr() == slot.getResult()))
                     return true;
+                if (st && reinterprets(st.getValue(), depth + 1, slots)) return true;
+            }
             return false;
         }
-        return false;  // a call's result, a member: made elsewhere
+        // A callee's result came in; an address of a member, a global or a
+        // local is of its own type.
+        if (isa<cir::CIRCallOpInterface, cir::GetMemberOp, cir::GetGlobalOp, cir::AllocaOp>(d)) return false;
+        // Either value of a select or a conditional expression.
+        if (auto sel = dyn_cast<cir::SelectOp>(d))
+            return reinterprets(sel.getTrueValue(), depth + 1, slots) ||
+                   reinterprets(sel.getFalseValue(), depth + 1, slots);
+        if (d->getNumRegions() > 0) {
+            // Structured control flow (cir.ternary): what its yields hand on.
+            const unsigned idx = cast<OpResult>(v).getResultNumber();
+            bool any = false, made = false;
+            d->walk([&](cir::YieldOp y) {
+                if (y->getParentOp() != d || idx >= y->getNumOperands()) return;
+                any = true;
+                made = made || reinterprets(y->getOperand(idx), depth + 1, slots);
+            });
+            return made || !any;
+        }
+        return true;  // anything else: as reinterpreted
     }
     return true;  // too deep to tell: as reinterpreted
 }

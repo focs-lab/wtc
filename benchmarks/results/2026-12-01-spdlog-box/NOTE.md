@@ -167,3 +167,30 @@ The default budget is 147 times what CTPL's bench.cpp needs and 6.7
 times g3log; spdlog's benchmark builds in 1.29 times main 0e47ee7's
 92.9 s at 0.9 GB.
 
+## A slot that moves its own pointer
+
+On the benchmark, with the solver's changes, 515 objects collapsed at one
+stride, in `std::reverse_iterator<char const*>::operator*`
+(`explain-bench-t85.txt`, "collapsed by"): `*--tmp`, where `tmp` is a
+local slot that the stride stores back into. Following the slot's
+stores back to the slot ran out of depth, and the pointer was taken for
+one the function had made by a reinterpretation, which collapses what it
+strides over. `analysis: Follow a byte pointer's slot back to itself
+once` takes a slot reached again from its own stores to hold what its
+other stores put there (a member's value here, which came in, so the
+stride walks the object instead of collapsing it); and, since the depth
+no longer runs out there, it makes the check deny by default (a review
+of 1 Dec 2026 built a select of two reinterpreted pointers that it took
+for one that came in): any way of making the pointer the check does not
+know counts as a reinterpretation.
+
+`explain-*-slot.txt`, `cost-slot.txt`: no budget, spdlog's benchmark
+needs 381,908,795 steps (the SIGTERM driver 401,245,752; 401,148,272
+once the check also counts a slot whose address is taken as reinterpreted,
+`explain-driver-slot-hardened.txt`), 1,071 objects
+collapse instead of 1,320 (1,101 instead of 1,118), and the most at one
+site are now 448 at a stride in `fmt::v10::basic_memory_buffer<unsigned
+int, 32>::grow`. The bound first widens `fmt::v10::detail::buffer<char>::
+append`'s `begin`. With the default budget no verdict changes, and the
+other programs' steps are the same; spdlog's benchmark builds in 103.2 s
+at 0.6 GB, its SIGTERM driver in 77.3 s at 0.5 GB.

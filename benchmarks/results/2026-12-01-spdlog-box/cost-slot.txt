@@ -1,0 +1,23 @@
+## top of #86 (cov-m-fix-after, default budget; steps from cov-mx-fix-after, no budget)
+spdlog-bench TIME 103.20 s MAXRSS 596784 KB explain steps 381908795 (applied 20373081, propagated 208352667, scanned 153183047), nodes 154
+spdlog-driver TIME 77.34 s MAXRSS 474404 KB explain steps 401245752 (applied 21318643, propagated 249382774, scanned 130544335), nodes 133
+ctpl-bench TIME 16.09 s MAXRSS 204296 KB explain steps 1362328 (applied 124899, propagated 763174, scanned 474255), nodes 20383, locati
+ctpl-model TIME 10.63 s MAXRSS 186760 KB explain steps 23167 (applied 8754, propagated 10847, scanned 3566), nodes 14816, locations 282
+g3log TIME 32.79 s MAXRSS 255592 KB explain steps 30001236 (applied 2268306, propagated 14908289, scanned 12824641), nodes 40201, 
+ferret TIME 2.76 s MAXRSS 150748 KB explain steps 3543 (applied 1420, propagated 1810, scanned 313), nodes 2048, locations 418, wi
+dedup TIME 2.69 s MAXRSS 144184 KB explain steps 17522 (applied 3966, propagated 7933, scanned 5623), nodes 6000, locations 1070,
+== spdlog-bench
+locked queue q_ in spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> not lifted: (f) an object of spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> may be reached by code the pass does not see: the points-to analysis spent its work budget of 200000000 steps (the option work-budget) before its sets were complete, so code the pass does not see may name anything
+== spdlog-driver
+locked queue q_ in spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> not lifted: (f) an object of spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> may be reached by code the pass does not see: the points-to analysis spent its work budget of 200000000 steps (the option work-budget) before its sets were complete, so code the pass does not see may name anything
+== ctpl-bench
+locked queue q in ctpl::detail::Queue<std::function<void (int)> *> lifted
+== ctpl-model
+locked queue q in ctpl::detail::Queue<std::function<void (int)> *> lifted
+== g3log
+locked queue queue_ in shared_queue<std::function<void ()>> not lifted: (a) g3::LogWorkerImpl::bgSave makes a value that may point to it a pointer to a function, and reads shared_queue<std::function<void ()>> as that type
+locked queue queue_ in shared_queue<std::function<void ()>> not lifted: (f) an object of shared_queue<std::function<void ()>> may be reached by code the pass does not see: kjellkod::Active::run, whose address may reach code the pass does not see (std::operator<< writes a value that may point to it with std::basic_ostream<char, std::char_traits<char>>& std::__ostream_insert<char, std::char_traits<char>>(std::basic_ostream<char, std::char_traits<char>>&, char const*, long) (cir.call in std::operator<<, basic_string.h:4037)), may be handed it or hand it back
+== ferret
+C queue struct queue lifted
+== dedup
+C queue struct _queue_t not lifted: (d) queue_terminate ends the program when (q->nProducers < (1 + q->nTerminated)), a check the substitute does not make

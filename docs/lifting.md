@@ -372,9 +372,9 @@ prefixed by the condition it fails.
   (`benchmarks/results/2026-12-01-spdlog-box/`; the steps counted as
   above), CTPL's `bench.cpp` needs 1,362,328 steps (147 times under the
   default), the CTPL model 23,167, ferret 3,543, dedup 17,522 and g3log
-  30,000,902 (6.7 times under it); spdlog's two programs need 408 and 421
+  30,001,236 (6.7 times under it); spdlog's two programs need 382 and 401
   million before the early stop and spend the budget, and their builds
-  take 119 s at 0.9 GB and 76 s at 0.5 GB.
+  take 103 s at 0.6 GB and 77 s at 0.5 GB.
 
   The passes' option `explain` prints, for each class or struct, what the
   analysis did: its steps, what the outside held when the bound widened
@@ -447,7 +447,17 @@ pass decides that a program is inside that contract.
   storage of bytes reaches every location of its object, which stay
   apart, when the pointer came in (a parameter, a load, a call's result);
   when the function made it from a pointer to another type (a cast,
-  container_of, offsetof), the object collapses to one location. Both
+  container_of, offsetof), the object collapses to one location. Came in
+  means a parameter, a load from memory, a callee's result, or the address
+  of a member, a global or a local (a function's own parameter, not
+  another block's argument); a local slot the pointer is kept in holds
+  what its stores put there, a slot reached again from its own stores
+  (`*--tmp`) adding nothing, unless the slot is used otherwise than
+  loaded from or stored into (its address taken); a select or a conditional expression
+  is followed through each value; anything else counts as made by a
+  reinterpretation (since 1 Dec 2026; before, a slot reached again from
+  itself counted as a reinterpretation, and an operation not handled as
+  having come in). Both
   reach every byte; collapsing also merges what the fields hold.
 - **Constructors and destructors are the program's code.** The rewrite
   replaces only the container's construction and destruction in them, so
@@ -784,7 +794,7 @@ these shapes is expected, not a finding:
   work budget of 200000000 steps (the option work-budget) before its sets
   were complete" (`benchmarks/results/2026-11-30-points-to-budget`). With
   no budget (`benchmarks/results/2026-12-01-spdlog-box`) the benchmark's
-  query takes 408 million steps as they are counted since 1 Dec 2026 (1.9
+  query takes 382 million steps as they are counted since 1 Dec 2026 (1.9
   billion of the old count on main 9e97a97) before the outside's set
   passes the bound. The
   work is in byte pointers that each point to the characters of every
