@@ -1,0 +1,10 @@
+## bench, bound 16384, no budget
+points-to: explain steps 220029695 (applied 30223157, propagated 189806538), nodes 155527, locations 44132, widened 0, holding anything 0, collapsed 1320, stopped 0, budget spent 0
+TIME 54.28 s MAXRSS 1408364 KB
+not lifted: (f) an object of spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> may be reached by code the pass does not see: a value its operations are handed is loaded from @_ZZN6spdlog7details13console_mutex5mutexEvE7s_mutex (collapsed), which code the pass does not see may write (main prints a value that may point to it with fprintf (cir.call in main, bench.cpp:132))
+not lifted: (a) spdlog::pattern_formatter::clone makes a value that may point to it a pointer to a function, and reads spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> as that type
+## driver, bound 16384, no budget
+points-to: explain steps 303630137 (applied 23259945, propagated 280370192), nodes 134523, locations 38452, widened 0, holding anything 0, collapsed 1118, stopped 0, budget spent 0
+TIME 35.37 s MAXRSS 1182632 KB
+not lifted: (f) an object of spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> may be reached by code the pass does not see: a value its operations are handed is loaded from @_ZZN6spdlog7details13console_mutex5mutexEvE7s_mutex (collapsed), which code the pass does not see may write (main hands a value that may point to it to pthread_kill, which has no body here (cir.call in main, sigdemo_spd.cpp:95))
+not lifted: (a) spdlog::pattern_formatter::clone makes a value that may point to it a pointer to a function, and reads spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> as that type

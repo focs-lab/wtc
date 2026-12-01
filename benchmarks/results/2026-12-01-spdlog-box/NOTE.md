@@ -112,3 +112,58 @@ review of 1 Dec 2026 found that the first change, as first written, lost
 the delta of a node merged away while being passed on (a narrower form of
 which main had too); the fix before both changes passes it on, and the
 comparison and the check were run again with it (`solver-check.txt`).
+
+With the default budget, the copies now ran so much further within it
+that spdlog's benchmark took 167 s (`cost-solver.txt`, "solver-t1"): the
+work copies do, a pair at a time and a byte at a time, was not counted.
+`analysis: Count the scanning of copies as work` adds the pairs copied and
+the bytes a copy or a range scans to the steps (`explain-*-scanned.txt`,
+`cost-solver.txt`):
+
+| program | steps, no budget | main 9e97a97, default budget | with the three changes |
+|---|---|---|---|
+| spdlog, bench.cpp | 370,628,376 | 99.4 s, 635 MB; refused (budget) | 122.1 s, 941 MB; refused (budget) |
+| spdlog, SIGTERM driver | 408,398,029 | 85.9 s, 1,160 MB; refused (budget) | 79.1 s, 487 MB; refused (budget) |
+| CTPL, bench.cpp | 1,362,451 | 16.5 s, 204 MB; lifted | 16.5 s, 204 MB; lifted |
+| CTPL model | 23,167 | 11.1 s; lifted | 10.9 s; lifted |
+| g3log | 27,701,378 | 38.8 s, 509 MB; refused | 33.4 s, 254 MB; refused, the same causes |
+| ferret | 3,543 | 2.7 s; lifted | 2.8 s; lifted |
+| dedup | 17,522 | 2.7 s; refused (d) | 2.7 s; refused (d) |
+
+(the two default-budget columns ran back to back; `verdicts-solver.txt`).
+The default budget, 200,000,000 steps, is now 147 times what CTPL's
+bench.cpp needs, about 8,600 times the CTPL model, 56,000 times ferret,
+and 7 times g3log; spdlog's benchmark builds in 1.31 times main
+0e47ee7's 92.9 s (before the points-to analysis) at 0.9 GB.
+
+Run to its end, with no budget and the bound raised so that nothing is
+widened (an experiment, `experiment-bound-16384.txt`), spdlog's queries
+take 220 million (benchmark) and 304 million (SIGTERM driver) steps of
+the old count, and both are refused by precision, not by the bound: "(f)
+... a value its operations are handed is loaded from
+`spdlog::details::console_mutex::mutex()::s_mutex` (collapsed), which code
+the pass does not see may write", and "(a)
+spdlog::pattern_formatter::clone makes a value that may point to it a
+pointer to a function".
+
+### Measured again with the review's fix
+
+The numbers above were measured before the fix at the bottom of the
+stack (`analysis: Pass a merged node's delta on to its successors`).
+With it, at this commit (`cost-fixed.txt`, "t85"; `explain-*-t85.txt`; no
+verdict changes):
+
+| program | steps, no budget | default budget |
+|---|---|---|
+| spdlog, bench.cpp | 407,654,305 | 119.5 s, 909 MB; refused (budget) |
+| spdlog, SIGTERM driver | 420,640,326 | 76.0 s, 485 MB; refused (budget) |
+| CTPL, bench.cpp | 1,362,328 | 16.2 s, 204 MB; lifted |
+| CTPL model | 23,167 | 10.9 s; lifted |
+| g3log | 30,000,902 | 32.5 s, 255 MB; refused, the same causes |
+| ferret | 3,543 | 2.8 s; lifted |
+| dedup | 17,522 | 2.7 s; refused (d) |
+
+The default budget is 147 times what CTPL's bench.cpp needs and 6.7
+times g3log; spdlog's benchmark builds in 1.29 times main 0e47ee7's
+92.9 s at 0.9 GB.
+

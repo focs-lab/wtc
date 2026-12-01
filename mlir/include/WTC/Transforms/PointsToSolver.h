@@ -88,10 +88,11 @@ struct Options {
     // The client's type filters (PointsTo.h), on or off.
     bool typeFilters = true;
     // The work solving may do, counted as constraints applied to a
-    // location and locations passed along copy edges, summed (Stats:
-    // applied + propagated): when it is spent, solving stops and the sets
-    // are left incomplete (0: no budget). The count is the same on every
-    // run of one module, whatever the host.
+    // location, locations passed along copy edges, and pairs copied and
+    // bytes a copy or a range scanned, summed (Stats: applied + propagated
+    // + scanned): when it is spent, solving stops and the sets are left
+    // incomplete (0: no budget). The count is the same on every run of one
+    // module, whatever the host.
     unsigned long workBudget = 0;
 };
 
@@ -114,6 +115,7 @@ struct Stats {
     unsigned long outOfBounds = 0;   // steps and copies that left an object (and collapsed it)
     unsigned long applied = 0;       // constraints applied to a location
     unsigned long propagated = 0;    // locations passed along copy edges
+    unsigned long scanned = 0;       // pairs copied, and bytes a copy or a range scanned
 };
 
 class Solver {
@@ -204,7 +206,7 @@ public:
     Node firstWidened() const { return firstBound; }
     // Whether solving stopped because the work budget was spent.
     bool budgetSpent() const { return spent; }
-    unsigned long workDone() const { return counts.applied + counts.propagated; }
+    unsigned long workDone() const { return counts.applied + counts.propagated + counts.scanned; }
 
     // The answers, once solved.
     const LocSet &pointsTo(Node n) { return pts[find(n)]; }

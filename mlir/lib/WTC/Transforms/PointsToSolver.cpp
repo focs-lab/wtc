@@ -300,6 +300,7 @@ llvm::SmallVector<Loc, 8> Solver::bytesFrom(Loc l, uint64_t length) {
         const uint64_t n = length ? length : (size > off ? size - off : 0);
         if (!n || n > 4096 || (steps += n) > kScanBytes) return fieldsIn(o, 0, UINT64_MAX);
         for (uint64_t k = 0; k < n; ++k) {
+            ++counts.scanned;
             const Loc x = location(o, int64_t(off + k));
             if (x == kNone) break;
             if (!llvm::is_contained(out, x)) out.push_back(x);
@@ -309,6 +310,7 @@ llvm::SmallVector<Loc, 8> Solver::bytesFrom(Loc l, uint64_t length) {
 }
 
 void Solver::copyPair(Loc dst, Loc src, uint64_t length) {
+    ++counts.scanned;
     const Object od = objectOf(dst), os = objectOf(src);
     if (dst != anything && isReadOnly(od)) return;
     if (src == anything) {
@@ -344,7 +346,10 @@ void Solver::copyPair(Loc dst, Loc src, uint64_t length) {
     llvm::SmallVector<uint64_t, 4> from = startsOf(src), to = startsOf(dst);
     auto everything = [&]() {
         for (Loc x : fieldsIn(os, 0, UINT64_MAX))
-            for (Loc t : fieldsIn(od, 0, UINT64_MAX)) edge(contents(x), contents(t));
+            for (Loc t : fieldsIn(od, 0, UINT64_MAX)) {
+                ++counts.scanned;
+                edge(contents(x), contents(t));
+            }
     };
     if (from.empty() || to.empty()) return everything();
     uint64_t steps = 0;
@@ -357,6 +362,7 @@ void Solver::copyPair(Loc dst, Loc src, uint64_t length) {
             const uint64_t n = length ? length : size - s0;
             Loc lastFrom = kNone, lastTo = kNone;
             for (uint64_t k = 0; k < n; ++k) {
+                ++counts.scanned;
                 const Loc x = location(os, int64_t(s0 + k));
                 if (x == kNone) break;  // past the source's end
                 Loc t = location(od, int64_t(d0 + k));

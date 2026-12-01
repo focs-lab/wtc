@@ -350,10 +350,11 @@ prefixed by the condition it fails.
   The analysis has a work budget, the passes' option `work-budget`
   (`--wtc-lift-locked-queues=work-budget=N`, the same for
   `--wtc-lift-c-queues`; 0 for none), by default 200,000,000 steps per
-  class or struct. A step is a constraint applied to a location or a
-  location passed along a copy edge: the count is the same on every run of
-  one module, whatever the host and its load, so a verdict never depends
-  on a clock. When the budget is spent, solving stops with the sets
+  class or struct. A step is a constraint applied to a location, a
+  location passed along a copy edge, a pair of locations a copy copies, or
+  a byte a copy or a range scans (since 1 Dec 2026; before, the last two
+  were not counted): the count is the same on every run of one module,
+  whatever the host and its load, so a verdict never depends on a clock. When the budget is spent, solving stops with the sets
   incomplete, and the class is refused: "the points-to analysis spent its
   work budget of 200000000 steps (the option work-budget) before its sets
   were complete, so code the pass does not see may name anything". A
@@ -367,7 +368,13 @@ prefixed by the condition it fails.
   and 2.1 billion before the early stop and now spend the budget, which
   brings their `wtc-cc --lift` builds from 225 s and 7.2 GB to 98 s and
   0.6 GB (the benchmark's driver), and from 220 s and 5.8 GB to 84 s and
-  1.2 GB (the SIGTERM driver).
+  1.2 GB (the SIGTERM driver). With the solver's changes of 1 Dec 2026
+  (`benchmarks/results/2026-12-01-spdlog-box/`; the steps counted as
+  above), CTPL's `bench.cpp` needs 1,362,328 steps (147 times under the
+  default), the CTPL model 23,167, ferret 3,543, dedup 17,522 and g3log
+  30,000,902 (6.7 times under it); spdlog's two programs need 408 and 421
+  million before the early stop and spend the budget, and their builds
+  take 119 s at 0.9 GB and 76 s at 0.5 GB.
 
   The passes' option `explain` prints, for each class or struct, what the
   analysis did: its steps, what the outside held when the bound widened
@@ -777,9 +784,9 @@ these shapes is expected, not a finding:
   work budget of 200000000 steps (the option work-budget) before its sets
   were complete" (`benchmarks/results/2026-11-30-points-to-budget`). With
   no budget (`benchmarks/results/2026-12-01-spdlog-box`) the benchmark's
-  query takes 1.9 billion steps (1.4 billion since nothing is written into
-  constants and the C++ ABI's tables) before the outside's set passes the
-  bound. The
+  query takes 408 million steps as they are counted since 1 Dec 2026 (1.9
+  billion of the old count on main 9e97a97) before the outside's set
+  passes the bound. The
   work is in byte pointers that each point to the characters of every
   string, every fmt buffer and every log message, about 4,000 locations,
   held by some 12,000 of its nodes: fmt's and libstdc++'s functions are

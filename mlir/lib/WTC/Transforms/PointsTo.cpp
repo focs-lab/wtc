@@ -2134,8 +2134,8 @@ void PointsTo::Builder::printVerdict(llvm::raw_ostream &os, const std::string &c
 // sets that hold "anything" are. Decides nothing.
 void PointsTo::Builder::explain(llvm::raw_ostream &os) {
     const Stats st = s.stats();
-    os << "points-to: explain steps " << st.applied + st.propagated << " (applied " << st.applied << ", propagated "
-       << st.propagated << "), nodes " << st.nodes << ", locations " << st.locations << ", widened " << st.widened
+    os << "points-to: explain steps " << st.applied + st.propagated + st.scanned << " (applied " << st.applied
+       << ", propagated " << st.propagated << ", scanned " << st.scanned << "), nodes " << st.nodes << ", locations " << st.locations << ", widened " << st.widened
        << ", holding anything " << st.anywhere << ", collapsed " << st.collapsed << ", stopped " << s.stopped()
        << ", budget spent " << s.budgetSpent() << "\n";
     // An object's family: its class, or its name without its number.

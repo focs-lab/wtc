@@ -48,9 +48,10 @@ struct ClosedWorldOptions {
     std::string definedElsewhereFile;
     // The work the points-to analysis may do for one class or struct
     // (PointsToSolver.h, Options::workBudget); spent, (f) refuses it. The
-    // default, set on 30 Nov 2026, is 158 times what CTPL's bench.cpp
-    // needs and twice what g3log's needs; spdlog's programs spend it
-    // (benchmarks/results/2026-11-30-points-to-budget).
+    // default, set on 30 Nov 2026, is 147 times what CTPL's bench.cpp
+    // needs and 6.7 times what g3log's needs, as the steps are counted since
+    // 1 Dec; spdlog's programs spend it
+    // (benchmarks/results/2026-12-01-spdlog-box).
     unsigned long workBudget = kDefaultWorkBudget;
     static constexpr unsigned long kDefaultWorkBudget = 200000000;
     // Print what the points-to analysis did for each query (diagnostics).

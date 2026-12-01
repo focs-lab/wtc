@@ -505,12 +505,13 @@ spdlog's two programs stay refused, each for a cause the remark names
 [`2026-11-30-lift-coverage-pointsto`](benchmarks/results/2026-11-30-lift-coverage-pointsto/NOTE.md)).
 The analysis has a work budget, counted in its own steps so that a
 verdict never depends on a clock (the lifting passes' option
-`work-budget`, 200,000,000 steps per class by default, 158 times what
+`work-budget`, 200,000,000 steps per class by default, 147 times what
 CTPL's `bench.cpp` needs): spdlog's two programs spend it and are refused
-for it, and their `wtc-cc --lift` builds take 98 s and 84 s at 0.6 and
-1.2 GB, against 225 s and 220 s at 7.2 and 5.8 GB without it (untimed,
-single runs,
-[`2026-11-30-points-to-budget`](benchmarks/results/2026-11-30-points-to-budget/NOTE.md)).
+for it, and their `wtc-cc --lift` builds take 119 s and 76 s at 0.9 and
+0.5 GB, against 225 s and 220 s at 7.2 and 5.8 GB without a budget
+(untimed, single runs,
+[`2026-11-30-points-to-budget`](benchmarks/results/2026-11-30-points-to-budget/NOTE.md),
+[`2026-12-01-spdlog-box`](benchmarks/results/2026-12-01-spdlog-box/NOTE.md)).
 CTPL's pool's own wait still lifts on
 main (untimed, 28 November): a condition variable and
 mutex that serve only a wait for "a task, or stop" become the runtime's

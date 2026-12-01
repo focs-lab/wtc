@@ -1,0 +1,157 @@
+points-to: explain steps 407654305 (applied 27170384, propagated 208850652, scanned 171633269), nodes 155517, locations 44132, widened 2, holding anything 5, collapsed 1320, stopped 1, budget spent 0
+points-to: explain sizes, set locations 69210078, passed-on locations 69206248, edges 688159, constraints on nodes 142462, cycle checks 43493, held back 358867, starts 14478, pending 0
+points-to: explain the bound first widened a parameter of fmt::v10::detail::buffer<char>::append
+points-to: explain the outside was widened by the bound, holding 6862 locations
+points-to: explain outside held 1242 class fmt::v10::basic_memory_buffer<char,500UL,std::allocator<char>>
+points-to: explain outside held 519 class std::__cxx11::basic_string<char,std::char_traits<char>,std::allocator<char>>
+points-to: explain outside held 336 class spdlog::details::async_msg
+points-to: explain outside held 186 class spdlog::pattern_formatter
+points-to: explain outside held 152 class fmt::v10::basic_memory_buffer<char,250UL,std::allocator<char>>
+points-to: explain outside held 150 class spdlog::details::log_msg_buffer
+points-to: explain outside held 112 class std::basic_ifstream<char,std::char_traits<char>>
+points-to: explain outside held 102 class spdlog::details::full_formatter
+points-to: explain outside held 72 class fmt::v10::detail::digit_grouping<char>
+points-to: explain outside held 55 class std::basic_ofstream<char,std::char_traits<char>>
+points-to: explain outside held 37 class fmt::v10::detail::iterator_buffer<fmt::v10::appender,char,fmt::v10::detail::buffer_traits>
+points-to: explain outside held 36 class fmt::v10::detail::bigint
+points-to: explain outside held 35 class std::unordered_map<char,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>,std::hash<char>,std::equal_to<char>,std::allocator<std::pair<constchar,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>>>>
+points-to: explain outside held 31 class _IO_FILE
+points-to: explain outside held 30 class spdlog::details::registry
+points-to: explain outside held 24 class fmt::v10::format_specs<char>
+points-to: explain outside held 24 class std::_Rb_tree_node<std::pair<conststd::__cxx11::basic_string<char,std::char_traits<char>,std::allocator<char>>,std::__cxx11::basic_string<char,std::char_traits<char>,std::allocator<char>>>>
+points-to: explain outside held 23 class perf_event_attr
+points-to: explain outside held 22 class tm
+points-to: explain outside held 21 class std::function<void()>
+points-to: explain outside held 18 class rusage
+points-to: explain outside held 18 class stat
+points-to: explain outside held 17 @_ZTSSt23_Sp_counted_ptr_inplaceIN6spdlog5sinks21ansicolor_stdout_sinkINS0_7details13console_mutexEEESaIvELN9__gnu_cxx12_Lock_policyE2EE
+points-to: explain outside held 16 @_ZTVSt13basic_filebufIcSt11char_traitsIcEE
+points-to: explain outside held 16 @_ZTVSt15basic_streambufIcSt11char_traitsIcEE
+points-to: explain outside held 16 class fmt::v10::format_int
+points-to: explain outside held 16 wtc_bench::core_id_of(int).path
+points-to: explain outside held 16 wtc_bench::siblings_of(int).path
+points-to: explain outside held 15 @_ZTSN6spdlog7details17elapsed_formatterINS0_18null_scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1000000000EEEEEE
+points-to: explain outside held 15 @_ZTSNSt6thread11_State_implINS_8_InvokerISt5tupleIJZN6spdlog7details11thread_poolC1EmmSt8functionIFvvEES8_EUlvE_EEEEEE
+points-to: explain outside held 15 @_ZTSSt23_Sp_counted_ptr_inplaceIN6spdlog5sinks9null_sinkINS0_7details10null_mutexEEESaIvELN9__gnu_cxx12_Lock_policyE2EE
+points-to: explain outside held 14 @_ZTSN6spdlog7details17elapsed_formatterINS0_13scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1000000000EEEEEE
+points-to: explain outside held 14 @_ZTSN6spdlog7details17elapsed_formatterINS0_13scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1000000EEEEEE
+points-to: explain outside held 14 @_ZTSN6spdlog7details17elapsed_formatterINS0_18null_scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1000000EEEEEE
+points-to: explain outside held 14 @_ZTSN6spdlog7details17elapsed_formatterINS0_18null_scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1000EEEEEE
+points-to: explain outside held 14 @_ZTSN6spdlog7details17elapsed_formatterINS0_18null_scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1EEEEEE
+points-to: explain outside held 14 @_ZTSSt23_Sp_counted_ptr_inplaceIN6spdlog5sinks15basic_file_sinkISt5mutexEESaIvELN9__gnu_cxx12_Lock_policyE2EE
+points-to: explain outside held 13 @_ZTSN6spdlog7details17elapsed_formatterINS0_13scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1000EEEEEE
+points-to: explain outside held 13 @_ZTSN6spdlog7details17elapsed_formatterINS0_13scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1EEEEEE
+points-to: explain outside held 13 @_ZTSSt23_Sp_counted_ptr_inplaceINSt13__future_base13_State_baseV2ESaIvELN9__gnu_cxx12_Lock_policyE2EE
+points-to: explain collapsed vtables 123
+points-to: explain collapsed by 515 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in std::reverse_iterator<char const*>::operator*() const
+points-to: explain collapsed by 192 a step or a copy out of the object in std::_Sp_counted_ptr_inplace<spdlog::sinks::null_sink<spdlog::details::null_mutex>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_Sp_counted_ptr_inplace<>(std::allocator<void>)
+points-to: explain collapsed by 153 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in void fmt::v10::detail::buffer<char>::append<char>(char const*, char const*)
+points-to: explain collapsed by 88 a step or a copy out of the object in spdlog::logger::sink_it_(spdlog::details::log_msg const&)
+points-to: explain collapsed by 82 a step or a copy out of the object in spdlog::sinks::base_sink<std::mutex>::log(spdlog::details::log_msg const&)
+points-to: explain collapsed by 29 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in fmt::v10::basic_memory_buffer<unsigned int, 32ul, std::allocator<unsigned int>>::grow(unsigned long)
+points-to: explain collapsed by 23 a step or a copy out of the object in main::$_0::operator()() const
+points-to: explain collapsed by 23 a step or a copy out of the object in std::_Sp_counted_base<(__gnu_cxx::_Lock_policy)2>::_M_weak_release()
+points-to: explain collapsed by 22 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in fmt::v10::basic_memory_buffer<char, 500ul, std::allocator<char>>::grow(unsigned long)
+points-to: explain collapsed by 18 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in fmt::v10::basic_memory_buffer<char, 500ul, std::allocator<char>>::~basic_memory_buffer()
+points-to: explain collapsed by 18 a step or a copy out of the object in spdlog::async_logger::backend_sink_it_(spdlog::details::log_msg const&)
+points-to: explain collapsed by 15 a step or a copy out of the object in spdlog::sinks::base_sink<spdlog::details::null_mutex>::log(spdlog::details::log_msg const&)
+points-to: explain collapsed by 14 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in void fmt::v10::detail::parse_format_string<false, char, void fmt::v10::detail::vformat_to<char>(fmt::v10::detail::buffer<char>&, fmt::v10::basic_string_view<char>, fmt::v10::detail::vformat_args<char>::type, fmt::v10::detail::locale_ref)::format_handler>(fmt::v10::basic_string_view<char>, void fmt::v10::detail::vformat_to<char>(fmt::v10::detail::buffer<char>&, fmt::v10::basic_string_view<char>, fmt::v10::detail::vformat_args<char>::type, fmt::v10::detail::locale_ref)::format_handler&&)::writer::operator()(char const*, char const*)
+points-to: explain collapsed by 14 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in wtc_bench::args::args(int, char**)
+points-to: explain collapsed by 13 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in spdlog::sinks::base_sink<spdlog::details::null_mutex>::set_formatter(std::unique_ptr<spdlog::formatter, std::default_delete<spdlog::formatter>>)
+points-to: explain collapsed by 13 a step or a copy out of the object in std::error_code::message[abi:cxx11]() const
+points-to: explain collapsed by 8 a step or a copy out of the object in std::_Sp_counted_ptr_inplace<std::__future_base::_State_baseV2, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_Sp_counted_ptr_inplace<>(std::allocator<void>)
+points-to: explain collapsed by 6 a step or a copy out of the object in spdlog::sinks::ansicolor_sink<spdlog::details::console_mutex>::log(spdlog::details::log_msg const&)
+points-to: explain collapsed by 6 a step or a copy out of the object in std::__future_base::_State_baseV2::wait()
+points-to: explain collapsed by 5 a step or a copy out of the object in spdlog::logger::flush()
+points-to: explain collapsed by 5 a step or a copy out of the object in spdlog::pattern_formatter::format(spdlog::details::log_msg const&, fmt::v10::basic_memory_buffer<char, 250ul, std::allocator<char>>&)
+points-to: explain collapsed by 4 
+points-to: explain collapsed by 4 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in fmt::v10::basic_memory_buffer<unsigned int, 32ul, std::allocator<unsigned int>>::~basic_memory_buffer()
+points-to: explain collapsed by 4 a step or a copy out of the object in std::default_delete<spdlog::formatter>::operator()(spdlog::formatter*) const
+points-to: explain collapsed by 4 a step or a copy out of the object in void std::_Function_base::_Base_manager<main::$_0>::_M_create<main::$_0>(std::_Any_data&, main::$_0&&, std::integral_constant<bool, true>)
+points-to: explain collapsed by 3 a step or a copy out of the object in char* fmt::v10::detail::copy_str<char, char const, char, 0>(char const*, char const*, char*)
+points-to: explain collapsed by 3 a step or a copy out of the object in fmt::v10::format_facet<std::locale>::put(fmt::v10::appender, fmt::v10::loc_value, fmt::v10::format_specs<char> const&) const
+points-to: explain collapsed by 3 a step or a copy out of the object in spdlog::details::log_msg_buffer::log_msg_buffer(spdlog::details::log_msg_buffer const&)
+points-to: explain collapsed by 3 a step or a copy out of the object in spdlog::logger::set_formatter(std::unique_ptr<spdlog::formatter, std::default_delete<spdlog::formatter>>)
+points-to: explain collapsed by 3 the client
+points-to: explain values holding anything in 3 void fmt::v10::detail::buffer<char>::append<char>(char const*, char const*)
+points-to: explain sets of 10 or more 28739, of 100 or more 24825, of 1000 or more 21716, locations held in all 69210078
+points-to: explain locations held by the values of 805456 int fmt::v10::detail::format_float<long double>(long double, int, fmt::v10::detail::float_specs, fmt::v10::detail::buffer<char>&)
+points-to: explain locations held by the values of 797805 int fmt::v10::detail::format_float<double>(double, int, fmt::v10::detail::float_specs, fmt::v10::detail::buffer<char>&)
+points-to: explain locations held by the values of 547375 fmt::v10::appender fmt::v10::detail::do_write_float<fmt::v10::appender, fmt::v10::detail::big_decimal_fp, char, fmt::v10::detail::digit_grouping<char>>(fmt::v10::appender, fmt::v10::detail::big_decimal_fp const&, fmt::v10::format_specs<char> const&, fmt::v10::detail::float_specs, fmt::v10::detail::locale_ref)
+points-to: explain locations held by the values of 547375 fmt::v10::appender fmt::v10::detail::do_write_float<fmt::v10::appender, fmt::v10::detail::big_decimal_fp, char, fmt::v10::detail::fallback_digit_grouping<char>>(fmt::v10::appender, fmt::v10::detail::big_decimal_fp const&, fmt::v10::format_specs<char> const&, fmt::v10::detail::float_specs, fmt::v10::detail::locale_ref)
+points-to: explain locations held by the values of 484384 char const* fmt::v10::detail::parse_format_specs<char>(char const*, char const*, fmt::v10::detail::dynamic_format_specs<char>&, fmt::v10::basic_format_parse_context<char>&, fmt::v10::detail::type)
+points-to: explain locations held by the values of 447883 fmt::v10::appender fmt::v10::detail::do_write_float<fmt::v10::appender, fmt::v10::detail::dragonbox::decimal_fp<float>, char, fmt::v10::detail::digit_grouping<char>>(fmt::v10::appender, fmt::v10::detail::dragonbox::decimal_fp<float> const&, fmt::v10::format_specs<char> const&, fmt::v10::detail::float_specs, fmt::v10::detail::locale_ref)
+points-to: explain locations held by the values of 447883 fmt::v10::appender fmt::v10::detail::do_write_float<fmt::v10::appender, fmt::v10::detail::dragonbox::decimal_fp<float>, char, fmt::v10::detail::fallback_digit_grouping<char>>(fmt::v10::appender, fmt::v10::detail::dragonbox::decimal_fp<float> const&, fmt::v10::format_specs<char> const&, fmt::v10::detail::float_specs, fmt::v10::detail::locale_ref)
+points-to: explain locations held by the values of 375189 fmt::v10::appender fmt::v10::detail::do_write_float<fmt::v10::appender, fmt::v10::detail::dragonbox::decimal_fp<double>, char, fmt::v10::detail::digit_grouping<char>>(fmt::v10::appender, fmt::v10::detail::dragonbox::decimal_fp<double> const&, fmt::v10::format_specs<char> const&, fmt::v10::detail::float_specs, fmt::v10::detail::locale_ref)
+points-to: explain locations held by the values of 375189 fmt::v10::appender fmt::v10::detail::do_write_float<fmt::v10::appender, fmt::v10::detail::dragonbox::decimal_fp<double>, char, fmt::v10::detail::fallback_digit_grouping<char>>(fmt::v10::appender, fmt::v10::detail::dragonbox::decimal_fp<double> const&, fmt::v10::format_specs<char> const&, fmt::v10::detail::float_specs, fmt::v10::detail::locale_ref)
+points-to: explain locations held by the values of 328385 fmt::v10::detail::format_dragon(fmt::v10::detail::basic_fp<unsigned __int128>, unsigned int, int, fmt::v10::detail::buffer<char>&, int&)
+points-to: explain locations held by the values of 316851 fmt::v10::detail::utf8_decode(char const*, unsigned int*, int*)
+points-to: explain locations held by the values of 303553 std::__atomic_base<unsigned long>::compare_exchange_weak(unsigned long&, unsigned long, std::memory_order, std::memory_order)
+points-to: explain locations held by the values of 290852 fmt::v10::detail::dragonbox::decimal_fp<float> fmt::v10::detail::dragonbox::to_decimal<float>(float)
+points-to: explain locations held by the values of 279510 void fmt::v10::detail::format_hexfloat<long double, 0>(long double, int, fmt::v10::detail::float_specs, fmt::v10::detail::buffer<char>&)
+points-to: explain locations held by the values of 279497 void fmt::v10::detail::format_hexfloat<double, 0>(double, int, fmt::v10::detail::float_specs, fmt::v10::detail::buffer<char>&)
+points-to: explain locations held by the values of 276052 fmt::v10::appender fmt::v10::detail::write_float<char, fmt::v10::appender, double>(fmt::v10::appender, double, fmt::v10::format_specs<char>, fmt::v10::detail::locale_ref)
+points-to: explain locations held by the values of 276052 fmt::v10::appender fmt::v10::detail::write_float<char, fmt::v10::appender, float>(fmt::v10::appender, float, fmt::v10::format_specs<char>, fmt::v10::detail::locale_ref)
+points-to: explain locations held by the values of 276052 fmt::v10::appender fmt::v10::detail::write_float<char, fmt::v10::appender, long double>(fmt::v10::appender, long double, fmt::v10::format_specs<char>, fmt::v10::detail::locale_ref)
+points-to: explain locations held by the values of 260742 main
+points-to: explain locations held by the values of 260257 fmt::v10::detail::dragonbox::decimal_fp<double> fmt::v10::detail::dragonbox::to_decimal<double>(double)
+points-to: explain locations held by the values of 229682 fmt::v10::appender fmt::v10::detail::write_int<char, fmt::v10::appender, unsigned int>(fmt::v10::appender, fmt::v10::detail::write_int_arg<unsigned int>, fmt::v10::format_specs<char> const&, fmt::v10::detail::locale_ref)
+points-to: explain locations held by the values of 225858 fmt::v10::appender fmt::v10::detail::write_int<char, fmt::v10::appender, unsigned long>(fmt::v10::appender, fmt::v10::detail::write_int_arg<unsigned long>, fmt::v10::format_specs<char> const&, fmt::v10::detail::locale_ref)
+points-to: explain locations held by the values of 221345 void std::vector<unsigned long, std::allocator<unsigned long>>::_M_range_insert<__gnu_cxx::__normal_iterator<unsigned long*, std::vector<unsigned long, std::allocator<unsigned long>>>>(__gnu_cxx::__normal_iterator<unsigned long*, std::vector<unsigned long, std::allocator<unsigned long>>>, __gnu_cxx::__normal_iterator<unsigned long*, std::vector<unsigned long, std::allocator<unsigned long>>>, __gnu_cxx::__normal_iterator<unsigned long*, std::vector<unsigned long, std::allocator<unsigned long>>>, std::forward_iterator_tag)
+points-to: explain locations held by the values of 218119 fmt::v10::detail::bigint::square()
+points-to: explain locations held by the values of 214483 decltype(fp(0)) fmt::v10::visit_format_arg<fmt::v10::detail::default_arg_formatter<char>, fmt::v10::basic_format_context<fmt::v10::appender, char>>(fmt::v10::detail::default_arg_formatter<char>&&, fmt::v10::basic_format_arg<fmt::v10::basic_format_context<fmt::v10::appender, char>> const&)
+points-to: explain large set 3930 at cir.load in std::__miter_base, cpp_type_traits.h:608
+points-to: explain   holding 481 class std::__cxx11::basic_string<char,std::char_traits<char>,std::allocator<char>>
+points-to: explain   holding 226 class spdlog::details::async_msg
+points-to: explain   holding 127 class spdlog::pattern_formatter
+points-to: explain   holding 101 class spdlog::details::log_msg_buffer
+points-to: explain   holding 48 class fmt::v10::detail::digit_grouping<char>
+points-to: explain   holding 35 class std::unordered_map<char,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>,std::hash<char>,std::equal_to<char>,std::allocator<std::pair<constchar,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>>>>
+points-to: explain   holding 33 class fmt::v10::format_specs<char>
+points-to: explain   holding 31 class _IO_FILE
+points-to: explain large set 3930 at cir.call in std::copy, stl_algobase.h:633
+points-to: explain   holding 481 class std::__cxx11::basic_string<char,std::char_traits<char>,std::allocator<char>>
+points-to: explain   holding 226 class spdlog::details::async_msg
+points-to: explain   holding 127 class spdlog::pattern_formatter
+points-to: explain   holding 101 class spdlog::details::log_msg_buffer
+points-to: explain   holding 48 class fmt::v10::detail::digit_grouping<char>
+points-to: explain   holding 35 class std::unordered_map<char,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>,std::hash<char>,std::equal_to<char>,std::allocator<std::pair<constchar,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>>>>
+points-to: explain   holding 33 class fmt::v10::format_specs<char>
+points-to: explain   holding 31 class _IO_FILE
+points-to: explain large set 3930 at cir.load in std::__copy_move_a1, stl_algobase.h:533
+points-to: explain   holding 481 class std::__cxx11::basic_string<char,std::char_traits<char>,std::allocator<char>>
+points-to: explain   holding 226 class spdlog::details::async_msg
+points-to: explain   holding 127 class spdlog::pattern_formatter
+points-to: explain   holding 101 class spdlog::details::log_msg_buffer
+points-to: explain   holding 48 class fmt::v10::detail::digit_grouping<char>
+points-to: explain   holding 35 class std::unordered_map<char,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>,std::hash<char>,std::equal_to<char>,std::allocator<std::pair<constchar,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>>>>
+points-to: explain   holding 33 class fmt::v10::format_specs<char>
+points-to: explain   holding 31 class _IO_FILE
+points-to: explain large set 3930 at a parameter
+points-to: explain   holding 481 class std::__cxx11::basic_string<char,std::char_traits<char>,std::allocator<char>>
+points-to: explain   holding 226 class spdlog::details::async_msg
+points-to: explain   holding 127 class spdlog::pattern_formatter
+points-to: explain   holding 101 class spdlog::details::log_msg_buffer
+points-to: explain   holding 48 class fmt::v10::detail::digit_grouping<char>
+points-to: explain   holding 35 class std::unordered_map<char,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>,std::hash<char>,std::equal_to<char>,std::allocator<std::pair<constchar,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>>>>
+points-to: explain   holding 33 class fmt::v10::format_specs<char>
+points-to: explain   holding 31 class _IO_FILE
+points-to: explain large set 3930 at cir.load in std::__uninitialized_copy_n, stl_uninitialized.h:900
+points-to: explain   holding 481 class std::__cxx11::basic_string<char,std::char_traits<char>,std::allocator<char>>
+points-to: explain   holding 226 class spdlog::details::async_msg
+points-to: explain   holding 127 class spdlog::pattern_formatter
+points-to: explain   holding 101 class spdlog::details::log_msg_buffer
+points-to: explain   holding 48 class fmt::v10::detail::digit_grouping<char>
+points-to: explain   holding 35 class std::unordered_map<char,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>,std::hash<char>,std::equal_to<char>,std::allocator<std::pair<constchar,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>>>>
+points-to: explain   holding 33 class fmt::v10::format_specs<char>
+points-to: explain   holding 31 class _IO_FILE
+points-to: explain large set 3930 at cir.call in std::__copy_move_a, stl_algobase.h:542
+points-to: explain   holding 481 class std::__cxx11::basic_string<char,std::char_traits<char>,std::allocator<char>>
+points-to: explain   holding 226 class spdlog::details::async_msg
+points-to: explain   holding 127 class spdlog::pattern_formatter
+points-to: explain   holding 101 class spdlog::details::log_msg_buffer
+points-to: explain   holding 48 class fmt::v10::detail::digit_grouping<char>
+points-to: explain   holding 35 class std::unordered_map<char,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>,std::hash<char>,std::equal_to<char>,std::allocator<std::pair<constchar,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>>>>
+points-to: explain   holding 33 class fmt::v10::format_specs<char>
+points-to: explain   holding 31 class _IO_FILE
+TIME 50.43 s MAXRSS 1371168 KB

@@ -5,7 +5,7 @@
 // RUN: %clangxx -std=c++17 -fclangir -emit-cir %s -o %t.cir
 // RUN: wtc-opt %t.cir "--wtc-lift-locked-queues=rewrite=false explain=true" -o /dev/null 2>&1 | FileCheck %s
 //
-// CHECK: points-to: explain steps {{[0-9]+}} (applied {{[0-9]+}}, propagated {{[0-9]+}}), nodes {{[0-9]+}}, locations {{[0-9]+}}, widened 0, holding anything {{[0-9]+}}, collapsed {{[0-9]+}}, stopped 0, budget spent 0
+// CHECK: points-to: explain steps {{[0-9]+}} (applied {{[0-9]+}}, propagated {{[0-9]+}}, scanned {{[0-9]+}}), nodes {{[0-9]+}}, locations {{[0-9]+}}, widened 0, holding anything {{[0-9]+}}, collapsed {{[0-9]+}}, stopped 0, budget spent 0
 // CHECK: points-to: explain collapsed vtables 0
 // CHECK: locked queue q_ in LQ<int> lifts
 

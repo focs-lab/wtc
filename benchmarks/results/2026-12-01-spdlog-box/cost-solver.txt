@@ -1,0 +1,39 @@
+# The seven lifted builds, default budget, one run each on a-p13 (docker, processors 20-39 and 60-79, 16 GB cap), 1 Dec 2026, back to back: main 9e97a97 (main-t1) and spdlog-solver with the scanning counted (scan-t1). Wall seconds and peak resident memory, /usr/bin/time.
+## cov-main-t1
+spdlog-bench TIME 99.42 s MAXRSS 634808 KB
+spdlog-driver TIME 85.90 s MAXRSS 1159812 KB
+ctpl-bench TIME 16.51 s MAXRSS 203852 KB
+ctpl-model TIME 11.11 s MAXRSS 186728 KB
+g3log TIME 38.80 s MAXRSS 509044 KB
+ferret TIME 2.68 s MAXRSS 151432 KB
+dedup TIME 2.70 s MAXRSS 143448 KB
+## cov-scan-t1
+spdlog-bench TIME 122.05 s MAXRSS 941004 KB
+spdlog-driver TIME 79.08 s MAXRSS 486676 KB
+ctpl-bench TIME 16.47 s MAXRSS 203688 KB
+ctpl-model TIME 10.90 s MAXRSS 185364 KB
+g3log TIME 33.36 s MAXRSS 253508 KB
+ferret TIME 2.75 s MAXRSS 151128 KB
+dedup TIME 2.70 s MAXRSS 143832 KB
+# Steps with no budget (work-budget=0 explain=true), spdlog-solver with the scanning counted; spdlog by the query alone, explain-*-scanned.txt.
+ctpl-bench explain steps 1362451 (applied 124899, propagated 763297, scanned 474255), nodes 20383, locati
+ctpl-model explain steps 23167 (applied 8754, propagated 10847, scanned 3566), nodes 14816, locations 282
+g3log explain steps 27701378 (applied 2263481, propagated 12676725, scanned 12761172), nodes 40200, 
+ferret explain steps 3543 (applied 1420, propagated 1810, scanned 313), nodes 2048, locations 418, wi
+dedup explain steps 17522 (applied 3966, propagated 7933, scanned 5623), nodes 6000, locations 1070,
+# The same, before the scanning was counted (merges and copied pairs only, solver-t1), the run between the two above:
+spdlog-bench TIME 166.83 s MAXRSS 1336868 KB
+spdlog-driver TIME 83.04 s MAXRSS 735104 KB
+ctpl-bench TIME 16.39 s MAXRSS 203816 KB
+ctpl-model TIME 10.91 s MAXRSS 185516 KB
+g3log TIME 33.51 s MAXRSS 253708 KB
+ferret TIME 2.78 s MAXRSS 151752 KB
+dedup TIME 2.63 s MAXRSS 144388 KB
+# Its steps, the old count (applied + propagated), with the default budget (explain=true):
+spdlog-bench explain steps 184822896 (applied 26511246, propagated 158311650), nodes 154859, loca
+spdlog-driver explain steps 200092479 (applied 10438133, propagated 189654346), nodes 133349, loca
+ctpl-bench explain steps 888196 (applied 124899, propagated 763297), nodes 20383, locations 411
+ctpl-model explain steps 19601 (applied 8754, propagated 10847), nodes 14816, locations 2827, w
+g3log explain steps 14940206 (applied 2263481, propagated 12676725), nodes 40200, location
+ferret explain steps 3230 (applied 1420, propagated 1810), nodes 2048, locations 418, widen
+dedup explain steps 11899 (applied 3966, propagated 7933), nodes 6000, locations 1070, wid
