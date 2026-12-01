@@ -300,6 +300,7 @@ llvm::SmallVector<Loc, 8> Solver::bytesFrom(Loc l, uint64_t length) {
         const uint64_t n = length ? length : (size > off ? size - off : 0);
         if (!n || n > 4096 || (steps += n) > kScanBytes) return fieldsIn(o, 0, UINT64_MAX);
         for (uint64_t k = 0; k < n; ++k) {
+            if (overBudget()) return out;  // solving stops; the sets are incomplete
             ++counts.scanned;
             const Loc x = location(o, int64_t(off + k));
             if (x == kNone) break;
@@ -347,6 +348,7 @@ void Solver::copyPair(Loc dst, Loc src, uint64_t length) {
     auto everything = [&]() {
         for (Loc x : fieldsIn(os, 0, UINT64_MAX))
             for (Loc t : fieldsIn(od, 0, UINT64_MAX)) {
+                if (overBudget()) return;
                 ++counts.scanned;
                 edge(contents(x), contents(t));
             }
@@ -362,6 +364,7 @@ void Solver::copyPair(Loc dst, Loc src, uint64_t length) {
             const uint64_t n = length ? length : size - s0;
             Loc lastFrom = kNone, lastTo = kNone;
             for (uint64_t k = 0; k < n; ++k) {
+                if (overBudget()) return;
                 ++counts.scanned;
                 const Loc x = location(os, int64_t(s0 + k));
                 if (x == kNone) break;  // past the source's end
@@ -461,6 +464,9 @@ void Solver::apply(const Constraint &c, Loc l) {
         llvm::SmallVector<Loc, 16> others;
         for (Loc o : done[find(c.other)]) others.push_back(o);
         for (Loc o : others) {
+            // A copy may pair one location with thousands: the budget is
+            // asked after each pair, so that one copy cannot run far past it.
+            if (overBudget()) return;
             const Loc dst = c.kind == Kind::CopyDst ? l : o, src = c.kind == Kind::CopyDst ? o : l;
             copyPair(dst, src, c.length);
         }
@@ -556,6 +562,7 @@ void Solver::drainPending() {
         for (unsigned id : p.cons) {
             const Constraint c = constraints[id];
             for (Loc l : p.locs) {
+                if (overBudget()) return;
                 ++counts.applied;
                 apply(c, l);
             }
@@ -563,6 +570,7 @@ void Solver::drainPending() {
         for (Node s0 : p.succs) {
             const Node s = find(s0);
             if (pts[s].test(anything)) continue;
+            if (overBudget()) return;
             counts.propagated += p.locs.count();
             if (pts[s] |= p.locs) push(s);
         }
@@ -570,6 +578,14 @@ void Solver::drainPending() {
 }
 
 void Solver::solve() {
+    solveSets();
+    // Work done past the budget by the last step taken counts as spent,
+    // however that step ended, so that a solution is complete only if it
+    // was reached within the budget.
+    overBudget();
+}
+
+void Solver::solveSets() {
     while ((!work.empty() || !pending.empty()) && !halted && !overBudget()) {
         drainPending();
         if (work.empty() || halted) continue;
@@ -598,10 +614,10 @@ void Solver::solve() {
         for (unsigned id : llvm::SmallVector<unsigned, 4>(cons[n].begin(), cons[n].end())) {
             const Constraint c = constraints[id];
             for (Loc l : delta) {
+                if (overBudget()) return;
                 ++counts.applied;
                 apply(c, l);
             }
-            if (overBudget()) return;
         }
         for (Node s0 : succs) {
             const Node s = find(s0);
@@ -613,6 +629,7 @@ void Solver::solve() {
                 continue;
             }
             if (pts[s].test(anything)) continue;
+            if (overBudget()) return;
             // Only an edge that brought s nothing new may close a cycle with
             // n's set: the full comparison is made for those alone.
             counts.propagated += delta.count();

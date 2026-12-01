@@ -312,6 +312,8 @@ private:
     StopWiden stopWiden;
     Node firstBound = kNone;
     Node widening = kNone;  // the node whose "anything" an edge passes on
+    // The solving loop of solve().
+    void solveSets();
     // Whether the work budget is spent, and if so, solving stops.
     bool overBudget() {
         if (options.workBudget && workDone() > options.workBudget) halted = spent = true;

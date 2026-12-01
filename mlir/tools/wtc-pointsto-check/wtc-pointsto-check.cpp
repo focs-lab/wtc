@@ -2,6 +2,10 @@
 //
 //   wtc-pointsto-check merge-gone-midway       a node merged away while its
 //   wtc-pointsto-check merge-gone-midway-both  delta is passed on (OK/LOST)
+//   wtc-pointsto-check copy-budget             a copy of many pairs stops
+//                                              near the work budget
+//   wtc-pointsto-check copy-everything-budget  so does one pair too long to
+//                                              follow byte by byte
 //   wtc-pointsto-check fuzz FIRST LAST         random constraint systems,
 //                                              one per seed, each solved in
 //                                              two rounds and its solution
@@ -256,11 +260,68 @@ unsigned fuzz(unsigned seed) {
     return violations;
 }
 
+// Whether a solve under a budget stopped, counted it spent, and did at
+// most one propagation of a set past it: every other step is one, and
+// the budget is asked before each.
+int reportBudget(Solver &s, const Options &opt, unsigned locations) {
+    const Stats st = s.stats();
+    const unsigned long steps = st.applied + st.propagated + st.scanned;
+    const bool ok = steps <= opt.workBudget + locations && s.budgetSpent();
+    std::printf("steps %lu, budget %lu, stopped %d: %s\n", steps, opt.workBudget, (int)s.budgetSpent(),
+                ok ? "OK" : "OVER");
+    return ok ? 0 : 1;
+}
+
+// One copy between two pointers that each point to many objects, under a
+// small work budget: the solver stops past it by at most one propagation
+// of a set, however many pairs remain.
+int copyBudget() {
+    Options opt;
+    opt.workBudget = 1000;
+    Solver s(opt);
+    const Node dst = s.addNode(), src = s.addNode();
+    unsigned locations = 0;
+    for (unsigned i = 0; i < 300; ++i) {
+        std::vector<uint64_t> offs;
+        for (unsigned f = 0; f < 64; ++f) offs.push_back(8 * f);
+        const Object a = s.addObject(offs, 512, "d" + std::to_string(i));
+        const Object b = s.addObject(offs, 512, "s" + std::to_string(i));
+        s.addressOf(dst, s.firstLocation(a));
+        s.addressOf(src, s.firstLocation(b));
+        locations += 128;
+    }
+    s.copyBytes(dst, src, 0);
+    s.solve();
+    return reportBudget(s, opt, locations);
+}
+
+// One copied pair too long to follow byte by byte (16 KiB, more than 4096
+// bytes), which takes every location of the source to every one of the
+// destination: 2048 x 2048 pairs under a budget of 1000. The budget is
+// asked inside that loop too, and the solve counts it spent.
+int copyEverythingBudget() {
+    Options opt;
+    opt.workBudget = 1000;
+    Solver s(opt);
+    const Node dst = s.addNode(), src = s.addNode();
+    std::vector<uint64_t> offs;
+    for (unsigned f = 0; f < 2048; ++f) offs.push_back(8 * f);
+    const Object a = s.addObject(offs, 8 * 2048, "d");
+    const Object b = s.addObject(offs, 8 * 2048, "s");
+    s.addressOf(dst, s.firstLocation(a));
+    s.addressOf(src, s.firstLocation(b));
+    s.copyBytes(dst, src, 0);  // to the end of the source
+    s.solve();
+    return reportBudget(s, opt, 2 * 2048);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
     if (argc >= 2 && !std::strcmp(argv[1], "merge-gone-midway")) return mergeGoneMidway(false);
     if (argc >= 2 && !std::strcmp(argv[1], "merge-gone-midway-both")) return mergeGoneMidway(true);
+    if (argc >= 2 && !std::strcmp(argv[1], "copy-budget")) return copyBudget();
+    if (argc >= 2 && !std::strcmp(argv[1], "copy-everything-budget")) return copyEverythingBudget();
     if (argc >= 4 && !std::strcmp(argv[1], "fuzz")) {
         const unsigned first = std::atoi(argv[2]), last = std::atoi(argv[3]);
         unsigned bad = 0, total = 0;
@@ -280,6 +341,8 @@ int main(int argc, char **argv) {
         }
         return bad ? 1 : 0;
     }
-    std::fprintf(stderr, "usage: wtc-pointsto-check merge-gone-midway | merge-gone-midway-both | fuzz FIRST LAST\n");
+    std::fprintf(stderr, "usage: wtc-pointsto-check merge-gone-midway | merge-gone-midway-both | copy-budget | "
+                         "copy-everything-budget | "
+                         "fuzz FIRST LAST\n");
     return 2;
 }

@@ -354,7 +354,11 @@ prefixed by the condition it fails.
   location passed along a copy edge, a pair of locations a copy copies, or
   a byte a copy or a range scans (since 1 Dec 2026; before, the last two
   were not counted): the count is the same on every run of one module,
-  whatever the host and its load, so a verdict never depends on a clock. When the budget is spent, solving stops with the sets
+  whatever the host and its load, so a verdict never depends on a clock.
+  The budget is asked before every step, so solving stops past it by at
+  most one set passed along an edge, and a solve that ends past it counts
+  it spent (since 2 Dec 2026): a class lifts only on sets completed within
+  the budget. When the budget is spent, solving stops with the sets
   incomplete, and the class is refused: "the points-to analysis spent its
   work budget of 200000000 steps (the option work-budget) before its sets
   were complete, so code the pass does not see may name anything". A
