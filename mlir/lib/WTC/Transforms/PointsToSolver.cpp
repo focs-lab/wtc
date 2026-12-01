@@ -528,6 +528,11 @@ void Solver::solve() {
         delta.intersectWithComplement(done[n]);
         if (delta.empty()) continue;
         done[n] |= delta;
+        // n's successors now: applying a constraint may merge n into
+        // another node (a collapse), and the merged node takes what n has
+        // passed on for passed on, so n's own successors get the delta
+        // here, merged or not.
+        const llvm::SmallVector<Node, 4> succs(succ[n].begin(), succ[n].end());
         for (unsigned id : llvm::SmallVector<unsigned, 4>(cons[n].begin(), cons[n].end())) {
             const Constraint c = constraints[id];
             for (Loc l : delta) {
@@ -536,10 +541,9 @@ void Solver::solve() {
             }
             if (overBudget()) return;
         }
-        for (Node s0 : llvm::SmallVector<Node, 4>(succ[n].begin(), succ[n].end())) {
-            if (find(n) != n) break;  // merged into another meanwhile, which goes on
+        for (Node s0 : succs) {
             const Node s = find(s0);
-            if (s == n) continue;
+            if (s == find(n)) continue;
             if (delta.test(anything)) {
                 widen(s);
                 continue;
@@ -549,7 +553,7 @@ void Solver::solve() {
             // n's set: the full comparison is made for those alone.
             counts.propagated += delta.count();
             if (pts[s] |= delta) push(s);
-            else if (pts[s] == pts[n]) detectCycle(n, s);
+            else if (find(n) == n && pts[s] == pts[n]) detectCycle(n, s);
         }
     }
 }

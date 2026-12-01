@@ -44,6 +44,7 @@ llvm_config.with_environment("PATH", config.llvm_tools_dir, append_path=True)
 tool_dirs = [config.wtc_tools_dir, config.llvm_tools_dir]
 tools = [
     "wtc-opt",
+    "wtc-pointsto-check",
     "wtc-link",
     "cir-translate",
     "not",
