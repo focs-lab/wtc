@@ -520,6 +520,30 @@ pass decides that a program is inside that contract.
   when nothing initialises it at run time. So nothing a store of the
   program's may put there lands there, and the virtual calls read only
   the functions the front end put into the vtables.
+- **A constant holds only the objects its type declares** (from "The
+  program is free of undefined behaviour"; since 2 Dec 2026). The type
+  filters take storage of bytes to hold an object of any class that fits,
+  and a pointer converted to a pointer to a class from one to another
+  type for a place where an object of the class may have been made (a
+  placement new is such a conversion). Neither holds of a constant
+  defined here, the same globals as above: a string literal, a `const`
+  object the front end initialises at compile time, the C++ ABI's data
+  defined here. Creating an object in the storage of a `const` complete
+  object of static storage duration is undefined ([basic.life]); a string
+  literal is such an object ([lex.string]); and the front end marks a
+  global constant only when its type is `const` with no `mutable` member
+  and neither a constructor nor a destructor runs on it at run time, or
+  when it is the implementation's own read-only data. So a member
+  function of a class reaches a constant only where the constant's type
+  declares an object of that class, collapsed or not: a pointer into a
+  literal that the sets cannot tell from one to an object of the class
+  does not make the literal its `this`. A constructor call that the sets
+  say may run on a constant still passes its class there, as it does
+  anywhere; so does the conversion of a `type_info` defined here (`_ZTI`)
+  to `std::type_info`, the object of a class derived from it, of which
+  ClangIR gives no record; and an empty class's member functions take a
+  constant as any object, a cast through `void *` included, since they
+  are not filtered (the type filters, below).
 - **The audited list, and deny-by-default for everything else.** A
   function with no body here is modelled only if it is on this list, and
   only by what the C library or libstdc++ documents it to do with its
@@ -634,8 +658,10 @@ pass decides that a program is inside that contract.
   a pointer to it was converted from a pointer to another type (a
   placement new-expression is such a conversion, which the analysis cannot
   tell from a `static_cast`);
-  storage of bytes may hold any class that fits, a union any member's, and
-  storage of no known layout anything. An empty class (ClangIR gives it a
+  storage of bytes may hold any class that fits (a constant's holds only
+  what its type declares: "A constant holds only the objects its type
+  declares"), a union any member's, and storage of no known layout
+  anything. An empty class (ClangIR gives it a
   byte of padding and no other member) is not filtered at all: ClangIR's
   record of a derived class leaves an empty base out of its members, and
   an empty subobject may be at any offset, two of one class apart

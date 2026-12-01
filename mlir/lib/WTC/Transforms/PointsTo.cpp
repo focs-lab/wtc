@@ -165,6 +165,13 @@ private:
     // hold no data. ClangIR gives an empty class one byte of padding, and
     // leaves an empty base out of a derived class's record.
     static bool emptyClass(cir::RecordType c);
+    // The constants defined here: no object is created in one but those
+    // its type declares (docs/lifting.md, "A constant holds only the
+    // objects its type declares").
+    llvm::DenseSet<Object> constants;
+    // The type_info objects defined here (_ZTI): objects of classes derived
+    // from std::type_info, which ClangIR gives no record of the class.
+    llvm::DenseSet<Object> typeInfos;
     llvm::DenseSet<Operation *> exposedFunctions, unknownSites;
     llvm::DenseMap<Object, Type> types;  // a typed object's type (a heap object's element)
     RuntimeFiles runtimeFiles;
@@ -231,11 +238,13 @@ private:
     }
     // Whether an object of class `c` may begin at offset `off` of type `t`:
     // a subobject there, along those that begin there; enough bytes of an
-    // array of bytes; any member of a union; nothing known (incomplete,
-    // padding).
-    bool fits(Type t, uint64_t off, cir::RecordType c, unsigned depth = 0);
-    // Whether a type may hold an object of `c` anywhere.
-    bool mayContain(Type t, cir::RecordType c, unsigned depth = 0);
+    // array of bytes, unless `storage` is false (the bytes of a constant,
+    // in which no object is created); any member of a union; nothing known
+    // (incomplete, padding).
+    bool fits(Type t, uint64_t off, cir::RecordType c, bool storage = true, unsigned depth = 0);
+    // Whether a type may hold an object of `c` anywhere (in an array of
+    // bytes only if `storage`).
+    bool mayContain(Type t, cir::RecordType c, bool storage = true, unsigned depth = 0);
     // Whether location `l` may be where an object of `c` begins: by the
     // layout of its object, or because a constructor of `c` ran there.
     bool mayBe(Loc l, cir::RecordType c);
@@ -265,7 +274,7 @@ private:
     }
     // dst holds what src holds that may be an object of `c`.
     void filter(Node src, Node dst, cir::RecordType c);
-    void constructs(Node self, cir::RecordType c);
+    void constructs(Node self, cir::RecordType c, bool conversion = false);
     // Pass what the filters held back that may now be of their class; whether
     // any was.
     bool releaseHeld();
@@ -642,6 +651,8 @@ void PointsTo::Builder::global(cir::GlobalOp g) {
     if (g.getConstant() && !g.isDeclaration()) {
         readOnly.insert(o);
         s.readOnly(o);
+        constants.insert(o);
+        if (sym.starts_with("_ZTI")) typeInfos.insert(o);
     }
 }
 
@@ -698,29 +709,30 @@ bool PointsTo::Builder::emptyClass(cir::RecordType c) {
     });
 }
 
-bool PointsTo::Builder::mayContain(Type t, cir::RecordType c, unsigned depth) {
+bool PointsTo::Builder::mayContain(Type t, cir::RecordType c, bool storage, unsigned depth) {
     if (!t || depth > 24 || sameClass(t, c)) return true;
     if (auto a = dyn_cast<cir::ArrayType>(t)) {
         auto i = dyn_cast<cir::IntType>(a.getElementType());
-        return (i && i.getWidth() == 8 && sizeOf(t) >= sizeOf(c)) || mayContain(a.getElementType(), c, depth + 1);
+        return (storage && i && i.getWidth() == 8 && sizeOf(t) >= sizeOf(c)) ||
+               mayContain(a.getElementType(), c, storage, depth + 1);
     }
     auto r = dyn_cast<cir::RecordType>(t);
     if (!r) return false;
     if (r.isIncomplete()) return true;
     for (Type m : r.getMembers())
-        if (mayContain(m, c, depth + 1)) return true;
+        if (mayContain(m, c, storage, depth + 1)) return true;
     return false;
 }
 
-bool PointsTo::Builder::fits(Type t, uint64_t off, cir::RecordType c, unsigned depth) {
+bool PointsTo::Builder::fits(Type t, uint64_t off, cir::RecordType c, bool storage, unsigned depth) {
     if (!t || depth > 32) return true;
     if (off == 0 && sameClass(t, c)) return true;
     if (auto a = dyn_cast<cir::ArrayType>(t)) {
         const uint64_t es = sizeOf(a.getElementType());
         if (!es) return true;
         auto i = dyn_cast<cir::IntType>(a.getElementType());
-        if (i && i.getWidth() == 8) return off + sizeOf(c) <= sizeOf(t);  // storage of bytes
-        return fits(a.getElementType(), off % es, c, depth + 1);
+        if (storage && i && i.getWidth() == 8) return off + sizeOf(c) <= sizeOf(t);  // storage of bytes
+        return fits(a.getElementType(), off % es, c, storage, depth + 1);
     }
     auto r = dyn_cast<cir::RecordType>(t);
     if (!r) return false;
@@ -729,12 +741,12 @@ bool PointsTo::Builder::fits(Type t, uint64_t off, cir::RecordType c, unsigned d
     // its members may hold the class anywhere.
     if (r.isUnion()) {
         for (Type m : r.getMembers())
-            if (mayContain(m, c, depth + 1)) return true;
+            if (mayContain(m, c, storage, depth + 1)) return true;
         return false;
     }
     for (unsigned i = 0; i < r.getNumElements(); ++i) {
         const uint64_t mo = memberOffset(r, i), ms = sizeOf(r.getElementType(i));
-        if (off >= mo && off < mo + ms) return fits(r.getElementType(i), off - mo, c, depth + 1);
+        if (off >= mo && off < mo + ms) return fits(r.getElementType(i), off - mo, c, storage, depth + 1);
     }
     return true;  // padding: nothing known
 }
@@ -757,17 +769,23 @@ bool PointsTo::Builder::mayBe(Loc l, cir::RecordType c) {
     if (functionOf.count(o)) return false;
     auto t = types.find(o);
     if (t == types.end()) return true;  // storage of no known layout
-    if (s.isCollapsed(o)) return mayContain(t->second, c);
+    // A constant's bytes are no storage for an object of the program's: it
+    // holds the objects its type declares and no other.
+    const bool storage = !constants.contains(o);
+    if (s.isCollapsed(o)) return mayContain(t->second, c, storage);
     auto [it, fresh] = layoutSays.try_emplace({id, l}, false);
-    if (fresh) it->second = fits(t->second, s.offsetOf(l), c);
+    if (fresh) it->second = fits(t->second, s.offsetOf(l), c, storage);
     return it->second;
 }
 
 void PointsTo::Builder::filter(Node src, Node dst, cir::RecordType c) { s.filter(src, dst, classOf(c)); }
 
-void PointsTo::Builder::constructs(Node self, cir::RecordType c) {
+void PointsTo::Builder::constructs(Node self, cir::RecordType c, bool conversion) {
     const unsigned id = classOf(c);
-    s.onLocation(self, [this, id](Loc l) {
+    s.onLocation(self, [this, id, conversion](Loc l) {
+        // A conversion stands for a placement new, which makes no object
+        // in a constant; a type_info's is the conversion to its own class.
+        if (conversion && constants.contains(s.objectOf(l)) && !typeInfos.contains(s.objectOf(l))) return;
         // What filters held back at that location passes now.
         if (constructed.insert({id, l}).second) s.allow(id, l);
     });
@@ -1576,7 +1594,8 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
                 if (auto to = dyn_cast<cir::PointerType>(c.getResult().getType()))
                     if (auto rec = dyn_cast<cir::RecordType>(to.getPointee()); rec && filtered(rec)) {
                         auto from = dyn_cast<cir::PointerType>(c.getSrc().getType());
-                        if (!from || !sameClass(from.getPointee(), rec)) constructs(N(c.getSrc()), rec);
+                        if (!from || !sameClass(from.getPointee(), rec))
+                            constructs(N(c.getSrc()), rec, /*conversion=*/true);
                     }
             return s.copy(N(c.getSrc()), result());
         }
