@@ -1,0 +1,21 @@
+# The solver's own check and the whole-module sets, 1 Dec 2026, on the stack with the fix (pointsto-merge-fix): wtc-pointsto-check fuzz 1 20000 at the tops of #85 and #86; the sets of 16 modules by the top of #84 and the top of #85.
+fuzz top of #85: seeds 20000, with a violated constraint 0
+fuzz top of #86: seeds 20000, with a violated constraint 0
+fuzz top of #86, after the review's hardening of 2 Dec (the solver's files as at the top of #85): seeds 60000, with a violated constraint 0
+sets, top of #84 against top of #85:
+SAME 2184 keys ctpl/bench.cir
+SAME 1208 keys ctplmodel/ctpl.cir
+SAME 237 keys ferret/0.ferret-pthreads.c.cir
+SAME 1 keys ferret/1.queue.c.cir
+SAME 5 keys ferret/2.tpool.c.cir
+SAME 216 keys ferret/ferret-pthreads.cir
+SAME 2765 keys g3log/0.logworker.cpp.cir
+SAME 792 keys g3log/1.g3log.cpp.cir
+SAME 510 keys g3log/2.logmessage.cpp.cir
+SAME 551 keys g3log/3.logcapture.cpp.cir
+SAME 121 keys g3log/4.loglevels.cpp.cir
+SAME 333 keys g3log/5.time.cpp.cir
+SAME 751 keys g3log/6.filesink.cpp.cir
+SAME 1058 keys g3log/7.crashhandler_unix.cpp.cir
+SAME 1515 keys g3log/8.bench.cpp.cir
+SAME 5742 keys g3log/logworker.cir

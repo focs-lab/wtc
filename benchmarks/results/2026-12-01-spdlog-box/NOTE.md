@@ -94,4 +94,21 @@ only what the other had passed on (`explain-*-merge.txt`):
 | spdlog, bench.cpp | 1,425,887,324 steps | 184,722,835 steps; 72 s, 7.4 GB |
 | spdlog, SIGTERM driver | 1,853,397,785 steps | 302,469,768 steps; 43 s, 4.1 GB |
 
-(the query alone, with `explain`, `/usr/bin/time`).
+(the query alone, with `explain`, `/usr/bin/time`). The memory was the
+set of pairs a copy had made, 168,030,644 on the benchmark
+(`explain-bench-merge.txt`, "copied pairs"). `analysis: Pair each copied location once,
+without a set` (`explain-*-pairs.txt`): the benchmark's query takes 1.3 GB
+(49 s), the SIGTERM driver's 1.2 GB (32 s), the steps the same.
+
+What was checked: every constraint holds of the solution (the solver's
+own check, `wtc-pointsto-check fuzz`, random constraint systems checked
+against every constraint, finds no violated constraint in seeds 1 to
+60000, `solver-check.txt`), and the whole module's sets (`--wtc-points-to` with no bound) of
+CTPL's two programs, ferret's and g3log's modules, by the read-only build
+and by the build with both changes, compare equal as sets (16 modules).
+Sets may differ only where an object collapses in one order of solving
+and not in another, an effect of the order that main has too. A
+review of 1 Dec 2026 found that the first change, as first written, lost
+the delta of a node merged away while being passed on (a narrower form of
+which main had too); the fix before both changes passes it on, and the
+comparison and the check were run again with it (`solver-check.txt`).

@@ -184,9 +184,9 @@ public:
     };
     const StopWiden &stopWidened() const { return stopWiden; }
     // The sizes of what the solver keeps, for a client's diagnostics: the
-    // locations the sets hold and have passed on, the edges and the
-    // constraints, the copied pairs, the edges searched for cycles, the
-    // locations a filter holds back.
+    // locations the sets hold and have passed on, the copied pairs, the
+    // edges searched for cycles, the locations a filter holds back, the
+    // edges and constraints.
     std::vector<std::pair<const char *, unsigned long>> sizes() const {
         unsigned long held_ = 0, done_ = 0, edges = 0, consN = 0;
         for (Node n = 0; n < rep.size(); ++n) {
@@ -197,7 +197,7 @@ public:
             consN += cons[n].size();
         }
         return {{"set locations", held_}, {"passed-on locations", done_}, {"edges", edges}, {"constraints on nodes", consN},
-                {"copied pairs", copiedPairs.size()}, {"cycle checks", cycleChecked.size()},
+                {"cycle checks", cycleChecked.size()},
                 {"held back", held.size()}, {"starts", starts.size()}, {"pending", pending.size()}};
     }
     // The first node the bound widened, or kNone.
@@ -292,7 +292,6 @@ private:
     std::vector<LocSet> filterKnown, filterPass;  // by kind: asked, and passed
     llvm::DenseMap<std::pair<unsigned, Loc>, llvm::SmallVector<Node, 2>> held;
     bool passes(unsigned kind, Loc l);
-    llvm::DenseSet<std::pair<unsigned, uint64_t>> copiedPairs;  // (constraint, location pair) applied
     llvm::DenseSet<std::pair<Node, Node>> cycleChecked;
     std::vector<Node> loads;  // every load's destination, for what is stored anywhere
     Node writtenAnywhere = kNone;  // what is stored through "anything"
@@ -323,7 +322,7 @@ private:
     void push(Node n);
     void add(Node n, Loc l);
     void edge(Node a, Node b);
-    void addConstraint(Node n, Constraint c);
+    void addConstraint(Node n, Constraint c, bool applyNow = true);
     void apply(const Constraint &c, Loc l);
     void widen(Node n, bool byBound = false);
     void merge(Node keep, Node gone);

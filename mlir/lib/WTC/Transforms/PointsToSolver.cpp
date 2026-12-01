@@ -136,7 +136,7 @@ void Solver::edge(Node a, Node b) {
     if (pts[b] |= pts[a]) push(b);
 }
 
-void Solver::addConstraint(Node n, Constraint c) {
+void Solver::addConstraint(Node n, Constraint c, bool applyNow) {
     n = find(n);
     const unsigned id = constraints.size();
     if (c.site == kNone) c.site = site;
@@ -145,6 +145,7 @@ void Solver::addConstraint(Node n, Constraint c) {
     ++counts.constraints;
     // What n has already passed on gets the new constraint now; the rest
     // when n is next taken from the work list.
+    if (!applyNow) return;
     llvm::SmallVector<Loc, 16> old;
     for (Loc l : done[n]) old.push_back(l);
     for (Loc l : old) apply(constraints[id], l);
@@ -188,9 +189,9 @@ void Solver::storeRange(Node ptr, Node src, uint64_t length) {
 }
 
 void Solver::copyBytes(Node dstPtr, Node srcPtr, uint64_t length) {
-    // One constraint at each end, so that a location that reaches either
-    // pairs with what the other already holds. Both carry the same
-    // number, which keys the pairs already copied.
+    // One constraint at each end, so that a location either end passes on
+    // pairs with what the other has passed on. What both have passed on
+    // already pairs once, through the first.
     const unsigned pair = constraints.size();
     Constraint d{Kind::CopyDst, dstPtr, srcPtr};
     d.length = length;
@@ -199,7 +200,7 @@ void Solver::copyBytes(Node dstPtr, Node srcPtr, uint64_t length) {
     s.length = length;
     s.callback = pair;
     addConstraint(dstPtr, d);
-    addConstraint(srcPtr, s);
+    addConstraint(srcPtr, s, false);
 }
 
 void Solver::filter(Node ptr, Node dst, unsigned kind) {
@@ -448,12 +449,13 @@ void Solver::apply(const Constraint &c, Loc l) {
         return;
     case Kind::CopyDst:
     case Kind::CopySrc: {
-        // The other end's current set, copied: applying a pair may add to it.
+        // Each pair once, when the later of its two ends is passed on: this
+        // end's location with what the other end has passed on so far (the
+        // other end, passing on its own later, finds this one passed on).
         llvm::SmallVector<Loc, 16> others;
-        for (Loc o : pts[find(c.other)]) others.push_back(o);
+        for (Loc o : done[find(c.other)]) others.push_back(o);
         for (Loc o : others) {
             const Loc dst = c.kind == Kind::CopyDst ? l : o, src = c.kind == Kind::CopyDst ? o : l;
-            if (!copiedPairs.insert({c.callback, (uint64_t(dst) << 32) | src}).second) continue;
             copyPair(dst, src, c.length);
         }
         return;
