@@ -169,6 +169,34 @@ public:
     // left incomplete.
     void stopWhenAnything(Node n) { stopNode = n; }
     bool stopped() const { return halted; }
+    // For a client's diagnostics: what the stop node held when it was
+    // widened, and whether the bound widened it or "anything" came along an
+    // edge from `from`.
+    struct StopWiden {
+        LocSet held;
+        bool byBound = false;
+        Node from = kNone;
+    };
+    const StopWiden &stopWidened() const { return stopWiden; }
+    // The sizes of what the solver keeps, for a client's diagnostics: the
+    // locations the sets hold and have passed on, the edges and the
+    // constraints, the copied pairs, the edges searched for cycles, the
+    // locations a filter holds back.
+    std::vector<std::pair<const char *, unsigned long>> sizes() const {
+        unsigned long held_ = 0, done_ = 0, edges = 0, consN = 0;
+        for (Node n = 0; n < rep.size(); ++n) {
+            if (rep[n] != n) continue;
+            held_ += pts[n].count();
+            done_ += done[n].count();
+            edges += succ[n].size();
+            consN += cons[n].size();
+        }
+        return {{"set locations", held_}, {"passed-on locations", done_}, {"edges", edges}, {"constraints on nodes", consN},
+                {"copied pairs", copiedPairs.size()}, {"cycle checks", cycleChecked.size()},
+                {"held back", held.size()}, {"starts", starts.size()}};
+    }
+    // The first node the bound widened, or kNone.
+    Node firstWidened() const { return firstBound; }
     // Whether solving stopped because the work budget was spent.
     bool budgetSpent() const { return spent; }
     unsigned long workDone() const { return counts.applied + counts.propagated; }
@@ -265,6 +293,9 @@ private:
     bool storedAnywhere = false;
     Node stopNode = kNone;
     bool halted = false, spent = false;
+    StopWiden stopWiden;
+    Node firstBound = kNone;
+    Node widening = kNone;  // the node whose "anything" an edge passes on
     // Whether the work budget is spent, and if so, solving stops.
     bool overBudget() {
         if (options.workBudget && workDone() > options.workBudget) halted = spent = true;

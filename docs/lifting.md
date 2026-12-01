@@ -369,6 +369,12 @@ prefixed by the condition it fails.
   0.6 GB (the benchmark's driver), and from 220 s and 5.8 GB to 84 s and
   1.2 GB (the SIGTERM driver).
 
+  The passes' option `explain` prints, for each class or struct, what the
+  analysis did: its steps, what the outside held when the bound widened
+  it, what collapsed objects (and how many vtables), and the functions
+  whose values hold "anything". It decides nothing, and is how the next
+  precision change is chosen.
+
 The pass also counts, per class, every container operation and wait form
 it saw (the "uses" remark), so that a refusal says what a class would need.
 

@@ -90,6 +90,9 @@
 # With WTC_CC_TIMES=FILE in the environment, each step's wall time is
 # appended to FILE as "step seconds" lines (cir, wtc-opt, cir-translate,
 # backend), which is what the compile-cost measurement reads.
+# With WTC_LIFT_OPTIONS="work-budget=N explain=true|false", --lift passes
+# those two options to the lifting passes (docs/lifting.md); nothing else
+# is taken from it.
 #
 # --tsan exists because the pinned clang has the instrumentation but no
 # sanitizer runtime: it instruments the object, and a compiler that has the
@@ -290,6 +293,24 @@ case "$QOA" in
   *open-world*) LIFTOPTS="open-world=true" ;;
   *named-elsewhere=*) LIFTOPTS="named-elsewhere=${QOA#*named-elsewhere=} defined-elsewhere=$WORK/$base.defined" ;;
 esac
+# Two more options of the lifting passes, from the environment
+# (work-budget=N, explain=true|false; docs/lifting.md), for the lifting
+# passes alone; anything else there is ignored, so it can neither reach
+# another pass nor override the closed world's options above.
+LIFTEXTRA=""
+for o in ${WTC_LIFT_OPTIONS:-}; do
+  case "$o" in
+    work-budget=*)
+      [[ "${o#work-budget=}" =~ ^[0-9]+$ ]] || {
+        echo "wtc-cc: WTC_LIFT_OPTIONS: work-budget needs a non-negative integer, not '${o#work-budget=}'" >&2
+        exit 2
+      }
+      LIFTEXTRA="${LIFTEXTRA:+$LIFTEXTRA }$o" ;;
+    explain=true|explain=false) LIFTEXTRA="${LIFTEXTRA:+$LIFTEXTRA }$o" ;;
+    *) echo "wtc-cc: warning: WTC_LIFT_OPTIONS: ignoring '$o' (only work-budget=N and explain=true|false)" >&2 ;;
+  esac
+done
+LIFTPASSOPTS="${LIFTOPTS}${LIFTEXTRA:+${LIFTOPTS:+ }$LIFTEXTRA}"
 
 # Each source file to its CIR module; several are linked into one
 # (wtc-link): a file's statics stay its own (renamed where another file
@@ -342,9 +363,9 @@ emit_cir
 # below.
 PRE=()
 if (( LIFT && LANG_C )); then
-  PRE=("--wtc-lift-c-queues${LIFTOPTS:+=$LIFTOPTS}")
+  PRE=("--wtc-lift-c-queues${LIFTPASSOPTS:+=$LIFTPASSOPTS}")
 elif (( LIFT )); then
-  step lift-scan "$WTCOPT" "$WORK/$base.cir" "--wtc-lift-locked-queues=rewrite=false instantiations=$WORK/$base.inst${LIFTOPTS:+ $LIFTOPTS}" \
+  step lift-scan "$WTCOPT" "$WORK/$base.cir" "--wtc-lift-locked-queues=rewrite=false instantiations=$WORK/$base.inst${LIFTPASSOPTS:+ $LIFTPASSOPTS}" \
     -o /dev/null 2>/dev/null
   if [ -s "$WORK/$base.inst" ]; then
     while IFS= read -r line; do
@@ -372,7 +393,7 @@ elif (( LIFT )); then
       LIFT_FAILED=1
     fi
   fi
-  PRE=("--wtc-lift-locked-queues${LIFTOPTS:+=$LIFTOPTS}")
+  PRE=("--wtc-lift-locked-queues${LIFTPASSOPTS:+=$LIFTPASSOPTS}")
   (( LIFT_FAILED )) && PRE=()
 fi
 

@@ -53,6 +53,8 @@ struct ClosedWorldOptions {
     // (benchmarks/results/2026-11-30-points-to-budget).
     unsigned long workBudget = kDefaultWorkBudget;
     static constexpr unsigned long kDefaultWorkBudget = 200000000;
+    // Print what the points-to analysis did for each query (diagnostics).
+    bool explain = false;
 };
 
 class ClosedWorld {
@@ -63,6 +65,7 @@ public:
 
     bool openWorld() const { return options.openWorld; }
     unsigned long workBudget() const { return options.workBudget; }
+    bool explain() const { return options.explain; }
     bool hasMain() const { return main; }
     // Whether any file is linked with this one (a list was given, even an
     // empty one).

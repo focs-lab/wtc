@@ -1441,6 +1441,9 @@ public:
         *this, "work-budget", llvm::cl::init(ClosedWorldOptions::kDefaultWorkBudget),
         llvm::cl::desc("The work the points-to analysis may do for one class, in constraints applied and "
                        "locations propagated: spent, the class does not lift (0: no budget)")};
+    Option<bool> explain{*this, "explain", llvm::cl::init(false),
+                         llvm::cl::desc("Print what the points-to analysis did for each query: its work, what "
+                                        "widened the outside, what collapsed objects (diagnostics)")};
 
     void runOnOperation() override;
 
@@ -1473,7 +1476,7 @@ void LiftLockedQueuesPass::runOnOperation() {
         gSections = nullptr;
     });
 
-    if (failed(world.init(module, ClosedWorldOptions{openWorld, namedElsewhereFile, definedElsewhereFile, workBudget})))
+    if (failed(world.init(module, ClosedWorldOptions{openWorld, namedElsewhereFile, definedElsewhereFile, workBudget, explain})))
         return signalPassFailure();
 
     // Member names, and the records that hold a std::mutex.

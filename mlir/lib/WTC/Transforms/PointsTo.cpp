@@ -42,6 +42,7 @@ public:
     std::vector<std::string> verdictClasses;
     std::vector<Operation *> sites;  // the operation each constraint came from, by its site
     void printVerdict(llvm::raw_ostream &os, const std::string &cls);
+    void explain(llvm::raw_ostream &os);
 
     ModuleOp module;
     DataLayout dl;
@@ -2119,6 +2120,113 @@ void PointsTo::Builder::printVerdict(llvm::raw_ostream &os, const std::string &c
         }
 }
 
+// What the analysis did for one query, for choosing the next precision
+// change (`explain` of the lifting passes): the work, what the outside held
+// when it was widened and why, what collapsed the objects, and where the
+// sets that hold "anything" are. Decides nothing.
+void PointsTo::Builder::explain(llvm::raw_ostream &os) {
+    const Stats st = s.stats();
+    os << "points-to: explain steps " << st.applied + st.propagated << " (applied " << st.applied << ", propagated "
+       << st.propagated << "), nodes " << st.nodes << ", locations " << st.locations << ", widened " << st.widened
+       << ", holding anything " << st.anywhere << ", collapsed " << st.collapsed << ", stopped " << s.stopped()
+       << ", budget spent " << s.budgetSpent() << "\n";
+    // An object's family: its class, or its name without its number.
+    auto family = [&](Object o) -> std::string {
+        if (auto it = types.find(o); it != types.end())
+            if (auto r = dyn_cast<cir::RecordType>(it->second); r && r.getName())
+                return "class " + squashSpaces(recordName(r));
+        std::string n = s.nameOf(o);
+        if (size_t h = n.rfind('#'); h != std::string::npos) n.resize(h);
+        return n;
+    };
+    auto top = [&](llvm::StringMap<unsigned long> &m, StringRef what, size_t k) {
+        std::vector<std::pair<unsigned long, std::string>> v;
+        for (auto &e : m) v.push_back({e.getValue(), e.getKey().str()});
+        llvm::sort(v, [](auto &a, auto &b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+        for (size_t i = 0; i < v.size() && i < k; ++i) os << "points-to: explain " << what << " " << v[i].first << " " << v[i].second << "\n";
+    };
+    auto describe = [&](Node n) -> std::string {
+        n = s.representative(n);
+        for (auto &[v, m] : values)
+            if (s.representative(m) == n) {
+                if (Operation *d = v.getDefiningOp()) return where(d);
+                if (auto f = v.getParentRegion()->getParentOfType<cir::FuncOp>()) return "a parameter of " + where(f);
+            }
+        for (Loc l = 0; l < st.locations; ++l)
+            if (s.representative(s.contents(l)) == n) return "the contents of " + locationName(l);
+        for (auto &[op, m] : rets)
+            if (s.representative(m) == n) return "the result of " + where(cast<cir::FuncOp>(op));
+        for (auto &[m, why] : takenWhy)
+            if (s.representative(m) == n) return "taken: " + why;
+        return "node " + std::to_string(n);
+    };
+    os << "points-to: explain sizes";
+    for (auto &[what, n] : s.sizes()) os << ", " << what << " " << n;
+    os << "\n";
+    if (s.firstWidened() != kNone) os << "points-to: explain the bound first widened " << describe(s.firstWidened()) << "\n";
+    const Solver::StopWiden &sw = s.stopWidened();
+    if (!sw.held.empty() || sw.from != kNone) {
+        os << "points-to: explain the outside was widened " << (sw.byBound ? "by the bound" : "by \"anything\" from ")
+           << (sw.from != kNone ? describe(sw.from) : std::string()) << ", holding " << sw.held.count() << " locations\n";
+        llvm::StringMap<unsigned long> held;
+        for (Loc l : sw.held) ++held[l == s.anything ? std::string("anything") : family(s.objectOf(l))];
+        top(held, "outside held", 40);
+    }
+    llvm::StringMap<unsigned long> collapses;
+    unsigned long vtables = 0;
+    for (Object o = 0; o < st.objects; ++o) {
+        if (!s.isCollapsed(o)) continue;
+        if (moduleVtables.contains(o) || declaredTables.contains(o)) ++vtables;
+        std::string why = s.collapsedBy(o);
+        if (unsigned at = s.collapseSite(o); at < sites.size())
+            if (auto f = sites[at]->getParentOfType<cir::FuncOp>()) why += " in " + pretty(f.getSymName());
+        ++collapses[why];
+    }
+    os << "points-to: explain collapsed vtables " << vtables << "\n";
+    top(collapses, "collapsed by", 30);
+    llvm::StringMap<unsigned long> wide;
+    for (auto &[v, n] : values)
+        if (s.pointsTo(n).test(s.anything)) {
+            Operation *d = v.getDefiningOp();
+            auto f = d ? d->getParentOfType<cir::FuncOp>() : v.getParentRegion()->getParentOfType<cir::FuncOp>();
+            ++wide[f ? pretty(f.getSymName()) : std::string("?")];
+        }
+    top(wide, "values holding anything in", 20);
+    // Where the large sets are: the representative nodes by size, the
+    // functions whose values hold the most, and what the largest hold.
+    unsigned long big[4] = {0, 0, 0, 0};
+    for (Node n = 0; n < st.nodes; ++n) {
+        if (s.representative(n) != n) continue;
+        const unsigned c = s.pointsTo(n).count();
+        big[0] += c >= 10;
+        big[1] += c >= 100;
+        big[2] += c >= 1000;
+        big[3] += c;
+    }
+    os << "points-to: explain sets of 10 or more " << big[0] << ", of 100 or more " << big[1] << ", of 1000 or more "
+       << big[2] << ", locations held in all " << big[3] << "\n";
+    llvm::StringMap<unsigned long> held;
+    std::vector<std::pair<unsigned, Value>> largest;
+    llvm::DenseSet<Node> seenRep;
+    for (auto &[v, n] : values) {
+        const unsigned c = s.pointsTo(n).count();
+        Operation *d = v.getDefiningOp();
+        auto f = d ? d->getParentOfType<cir::FuncOp>() : v.getParentRegion()->getParentOfType<cir::FuncOp>();
+        held[f ? pretty(f.getSymName()) : std::string("?")] += c;
+        if (c >= 100 && seenRep.insert(s.representative(n)).second) largest.push_back({c, v});
+    }
+    top(held, "locations held by the values of", 25);
+    llvm::sort(largest, [](auto &a, auto &b) { return a.first > b.first; });
+    for (size_t i = 0; i < largest.size() && i < 6; ++i) {
+        Value v = largest[i].second;
+        os << "points-to: explain large set " << largest[i].first << " at "
+           << (v.getDefiningOp() ? where(v.getDefiningOp()) : std::string("a parameter")) << "\n";
+        llvm::StringMap<unsigned long> in;
+        for (Loc l : s.pointsTo(node(v))) ++in[l == s.anything ? std::string("anything") : family(s.objectOf(l))];
+        top(in, "  holding", 8);
+    }
+}
+
 std::string PointsTo::Builder::locationName(Loc l) {
     if (l == s.anything) return "anything";
     const Object o = s.objectOf(l);
@@ -2163,7 +2271,9 @@ EscapeResult PointsTo::closedWorld(ModuleOp module, const EscapeQuery &q, const 
     b.query = &q;
     b.stopEarly = true;
     b.build();
-    return b.answer();
+    EscapeResult r = b.answer();
+    if (world && world->explain()) b.explain(llvm::errs());
+    return r;
 }
 
 namespace mlir::wtc {

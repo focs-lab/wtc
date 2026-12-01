@@ -1212,6 +1212,9 @@ public:
         *this, "work-budget", llvm::cl::init(ClosedWorldOptions::kDefaultWorkBudget),
         llvm::cl::desc("The work the points-to analysis may do for one struct, in constraints applied and "
                        "locations propagated: spent, the struct does not lift (0: no budget)")};
+    Option<bool> explain{*this, "explain", llvm::cl::init(false),
+                         llvm::cl::desc("Print what the points-to analysis did for each query: its work, what "
+                                        "widened the outside, what collapsed objects (diagnostics)")};
 
     void runOnOperation() override;
 
@@ -1250,7 +1253,7 @@ void LiftCQueuesPass::runOnOperation() {
         auto rec = pt ? dyn_cast<cir::RecordType>(pt.getPointee()) : cir::RecordType();
         if (rec) names.try_emplace({rec, static_cast<unsigned>(gm.getIndex())}, gm.getName().str());
     });
-    if (failed(world.init(module, ClosedWorldOptions{openWorld, namedElsewhere, definedElsewhereFile, workBudget}))) return signalPassFailure();
+    if (failed(world.init(module, ClosedWorldOptions{openWorld, namedElsewhere, definedElsewhereFile, workBudget, explain}))) return signalPassFailure();
 
     // Structs with a pthread mutex and a condition variable, directly or in
     // a member struct, and the functions that take a pointer to them.

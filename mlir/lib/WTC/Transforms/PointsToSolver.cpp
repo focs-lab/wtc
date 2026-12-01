@@ -105,14 +105,24 @@ void Solver::add(Node n, Loc l) {
 
 void Solver::widen(Node n, bool byBound) {
     n = find(n);
-    if (stopNode != kNone && find(stopNode) == n) halted = true;
+    if (stopNode != kNone && find(stopNode) == n) {
+        halted = true;
+        if (!pts[n].test(anything) && !stopWiden.byBound && stopWiden.from == kNone) {
+            stopWiden.held = pts[n];
+            stopWiden.byBound = byBound;
+            stopWiden.from = byBound ? kNone : widening;
+        }
+    }
     if (pts[n].test(anything) && pts[n].count() == 1) return;
     pts[n].clear();
     pts[n].set(anything);
     // Its constraints apply again, to "anything", which covers what they
     // applied to before.
     done[n].clear();
-    if (byBound) ++counts.widened;
+    if (byBound) {
+        ++counts.widened;
+        if (firstBound == kNone) firstBound = n;
+    }
     push(n);
 }
 
@@ -545,7 +555,9 @@ void Solver::solve() {
             const Node s = find(s0);
             if (s == find(n)) continue;
             if (delta.test(anything)) {
+                widening = n;
                 widen(s);
+                widening = kNone;
                 continue;
             }
             if (pts[s].test(anything)) continue;
