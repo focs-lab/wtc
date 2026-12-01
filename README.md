@@ -28,7 +28,7 @@ Whatever it cannot prove keeps the general implementation.
 | **11×** | the compiler's queue against the program as written, one producer and one consumer, geometric mean over sizes and allocators (5–27×); within 16% of the expert rings ([W1](#the-queue-alone)) |
 | **6.6× · 1.7×** | what each fact buys through the shim: the topology 6.6× (one producer and one consumer instead of the general queue), and on top of it the proof that the consumer only borrows 1.7× in code written against the `shared_ptr` API (a loss at 256 bytes); 6.6 × 1.7 ≈ the 11× above ([W1](#the-queue-alone), [ablation](#what-each-fact-buys)) |
 | **= by hand** | on a pipeline the compiler's build is byte for byte the hand-tagged one, 1.8–1.9× the program as written ([W3](#a-pipeline)) |
-| **0 wrong** | verdicts over 48 queues in examples, workloads and two PARSEC programs, ported and lifted ([reach](#reach)) |
+| **0 wrong** | verdicts over 48 queues in examples, workloads and two PARSEC programs, ported and lifted, as of 30 Oct 2026: before files were linked as CIR modules (`wtc-link`, 23 Nov) and before the points-to closed world (30 Nov), and not rerun since ([reach](#reach)) |
 | **1.65×** | compile time against the same clang, for code 0.4% larger ([cost](#cost-and-safety)) |
 
 ## Why
@@ -134,7 +134,9 @@ on the same Xeon as the 21 October ones: a reservation of 24 cores
 (processors 4 to 27), their SMT siblings offline, turbo off, 1.90 GHz on
 every run, ten repetitions, each run a fresh process; they measure the
 delegation of LevelDB's mutex, CTPL's lifted wait, and the progress
-runtime against main. Each figure below names the leg it is
+runtime against main; the 29 November legs, timed the same way, measure
+the runtime's fix for a hazard record a thread finds its own. Each figure
+below names the leg it is
 drawn from: the queue alone from the 28 October leg, batching from the
 26 October one, latency, the pipeline, its grain and many threads from the
 27 October ones (under glibc), coarsening from the 21 October one,
@@ -488,16 +490,16 @@ lifting's faithfulness, dedup's is refused for its assertions, and until
 23 November the real spdlog's queue lifted as the general-purpose one
 (its overflow policy is read through `std::make_shared`'s control block,
 which the analysis does not follow); the legs below are of the builds
-before. **Since 23 November (f6c1200, the closed world decided by an
-escape analysis) only ferret's queue lifts among the real
-applications.** spdlog's, CTPL's and g3log's queue classes are false
-refusals of that analysis, which puts the address of spdlog's queue in
-one class with some 42,000 to 48,000 of the program's values
-(docs/lifting.md, "Known limitations"; untimed,
+before. **From 23 to 30 November (f6c1200 to #82, the closed world
+decided by a unification-based escape analysis) only ferret's queue
+lifted among the real applications.** spdlog's, CTPL's and g3log's queue
+classes were false refusals of that analysis, which put the address of
+spdlog's queue in one class with some 42,000 to 48,000 of the program's
+values (untimed,
 [`2026-11-28-lift-coverage`](benchmarks/results/2026-11-28-lift-coverage/NOTE.md)).
 Since 30 November the closed world is decided by a directional,
 field-sensitive, inclusion-based points-to analysis (`PointsTo.h`): CTPL's
-`bench.cpp` lifts again, beside ferret, and the CTPL model, g3log and
+`bench.cpp` and the CTPL model lift again, beside ferret, and g3log and
 spdlog's two programs stay refused, each for a cause the remark names
 (untimed,
 [`2026-11-30-lift-coverage-pointsto`](benchmarks/results/2026-11-30-lift-coverage-pointsto/NOTE.md)).
@@ -539,8 +541,9 @@ exact capacity, where one consumer saves only an uncontended
 compare-and-swap, or to ferret and dedup, which are coarse-grained
 (0.97–1.03×; untimed, five rounds,
 [`2026-10-30-lift-attribution`](benchmarks/results/2026-10-30-lift-attribution/NOTE.md)).
-None of these builds can be made on main except ferret's. g3log's queue
-lifted on 30 October too, but its queue class serves one object per sink
+Of these builds, ferret's and CTPL's can be made on main: spdlog's queue
+is refused (its analysis spends the work budget), and dedup's for its
+assertions. g3log's queue lifted on 30 October too, but its queue class serves one object per sink
 and is many to many, and ClangIR's build of it fails at run time.
 
 ### Delegating a hot mutex
