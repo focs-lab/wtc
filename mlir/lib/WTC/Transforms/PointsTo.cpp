@@ -618,6 +618,7 @@ void PointsTo::Builder::global(cir::GlobalOp g) {
     if (g.isDeclaration() && sym.starts_with("_ZTV")) declaredTables.insert(o);
     if (g.isDeclaration() && abiData) {
         readOnly.insert(o);
+        s.readOnly(o);
         for (auto &[off, l] : s.fieldsOf(o)) s.addressOf(s.contents(l), abi);
     } else if (g.isDeclaration()) {
         root(o, "the global " + sym.str() + ", which is only declared here, may hold it");
@@ -625,8 +626,14 @@ void PointsTo::Builder::global(cir::GlobalOp g) {
         root(o, "the global " + sym.str() + ", which a file linked with this one names, may hold it");
     }
     // Nobody writes into a constant (a string literal, a vtable defined
-    // here).
-    if (g.getConstant() && !g.isDeclaration()) readOnly.insert(o);
+    // here): the front end marks one only when nothing initialises it at
+    // run time, and a write into it is undefined (docs/lifting.md, "The
+    // program is free of undefined behaviour"). Neither the outside nor a
+    // store of the module's adds to what it holds.
+    if (g.getConstant() && !g.isDeclaration()) {
+        readOnly.insert(o);
+        s.readOnly(o);
+    }
 }
 
 void PointsTo::Builder::link(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results) {
@@ -1713,6 +1720,7 @@ void PointsTo::Builder::build() {
     abiObject = s.addOpaqueObject("abi", true);
     abi = s.firstLocation(abiObject);
     readOnly.insert(abiObject);
+    s.readOnly(abiObject);
     s.addressOf(s.contents(abi), abi);
     runtimeObject = s.addOpaqueObject("runtime", true);
     runtimeStorage = s.firstLocation(runtimeObject);

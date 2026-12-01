@@ -1,0 +1,3 @@
+points-to: explain steps 1899624347 (applied 82746681, propagated 1816877666), nodes 155527, locations 44132, widened 0, holding anything 0, collapsed 1320, stopped 0, budget spent 0
+not lifted: (f) an object of spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> may be reached by code the pass does not see: a value its operations are handed is loaded from abi, which code the pass does not see may write (main prints a value that may point to it with fprintf (cir.call in main, bench.cpp:132))
+not lifted: (a) spdlog::pattern_formatter::clone makes a value that may point to it a pointer to a function, and reads spdlog::details::mpmc_blocking_queue<spdlog::details::async_msg> as that type

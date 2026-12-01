@@ -488,7 +488,17 @@ pass decides that a program is inside that contract.
 - **The C++ ABI's data holds no object of the program's.** A vtable, a
   `type_info` and its name, a VTT, declared here and defined in a
   library, are no root: they are read-only tables of functions and
-  strings. A program breaks it only by writing into one.
+  strings. A program breaks it only by writing into one. The analysis
+  takes this at its word (since 1 Dec 2026): a store or a copy through a
+  pointer that may point into such data adds nothing to what it holds, so
+  that a pointer the sets cannot tell from one into it does not make the
+  library's tables hold the program's values. The same holds of every
+  constant defined here, a string literal, a vtable, a construction
+  vtable, a VTT, by "The program is free of undefined behaviour": writing
+  into one is undefined, and the front end marks a global constant only
+  when nothing initialises it at run time. So nothing a store of the
+  program's may put there lands there, and the virtual calls read only
+  the functions the front end put into the vtables.
 - **The audited list, and deny-by-default for everything else.** A
   function with no body here is modelled only if it is on this list, and
   only by what the C library or libstdc++ documents it to do with its

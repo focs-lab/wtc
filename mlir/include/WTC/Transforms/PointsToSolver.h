@@ -136,6 +136,11 @@ public:
     Loc location(Object o, int64_t offset);
     Loc firstLocation(Object o) { return objects[o].fields.front().second; }
     void collapse(Object o);
+    // An object nobody writes into (the C++ ABI's data, a vtable): a store
+    // or a copy into it adds nothing to what its locations hold. What the
+    // client puts there itself (addressOf on its contents) it holds.
+    void readOnly(Object o) { objects[o].readOnly = true; }
+    bool isReadOnly(Object o) const { return objects[o].readOnly; }
 
     Node addNode();
     Node contents(Loc l) { return locations[l].contents; }
@@ -246,6 +251,7 @@ private:
         std::string name;
         uint64_t size = 0;
         bool collapsed = false;
+        bool readOnly = false;  // nobody writes into it (readOnly)
         const char *why = nullptr;  // what collapsed it
         unsigned whySite = kNone;   // the site of the constraint that did
         std::vector<std::pair<uint64_t, Loc>> fields;  // by offset, ascending

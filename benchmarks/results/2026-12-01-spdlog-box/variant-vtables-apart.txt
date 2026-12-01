@@ -1,0 +1,19 @@
+# A variant not kept: vtables defined here kept from collapsing, 1 Dec 2026. Steps of spdlog bench.cpp with no budget, without the read-only tables:
+points-to: explain steps 1926484100 (applied 83337707, propagated 1843146393), nodes 156923, locations 44252, widened 2, holding anything 5, collapsed 1200, stopped 1, budget spent 0
+# The seven lifted builds, default budget, one run each: with the read-only tables of vtables and the variant (spd-roapart), and with the read-only tables alone (spd-ro).
+## cov-spd-roapart
+spdlog-bench TIME 106.43 s MAXRSS 781284 KB
+spdlog-driver TIME 92.35 s MAXRSS 1162864 KB
+ctpl-bench TIME 16.50 s MAXRSS 202916 KB
+ctpl-model TIME 10.92 s MAXRSS 185528 KB
+g3log TIME 42.16 s MAXRSS 720148 KB
+ferret TIME 2.76 s MAXRSS 151512 KB
+dedup TIME 2.73 s MAXRSS 143708 KB
+## cov-spd-ro
+spdlog-bench TIME 98.97 s MAXRSS 629076 KB
+spdlog-driver TIME 84.69 s MAXRSS 1156064 KB
+ctpl-bench TIME 16.46 s MAXRSS 204320 KB
+ctpl-model TIME 10.79 s MAXRSS 185368 KB
+g3log TIME 40.58 s MAXRSS 508356 KB
+ferret TIME 3.01 s MAXRSS 151520 KB
+dedup TIME 2.73 s MAXRSS 143240 KB

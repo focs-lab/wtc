@@ -1,0 +1,73 @@
+points-to: explain steps 1898764924 (applied 82127336, propagated 1816637588), nodes 155517, locations 44132, widened 1, holding anything 1, collapsed 1320, stopped 1, budget spent 0
+points-to: explain the outside was widened by the bound, holding 6862 locations
+points-to: explain outside held 1242 class fmt::v10::basic_memory_buffer<char,500UL,std::allocator<char>>
+points-to: explain outside held 519 class std::__cxx11::basic_string<char,std::char_traits<char>,std::allocator<char>>
+points-to: explain outside held 336 class spdlog::details::async_msg
+points-to: explain outside held 186 class spdlog::pattern_formatter
+points-to: explain outside held 152 class fmt::v10::basic_memory_buffer<char,250UL,std::allocator<char>>
+points-to: explain outside held 150 class spdlog::details::log_msg_buffer
+points-to: explain outside held 112 class std::basic_ifstream<char,std::char_traits<char>>
+points-to: explain outside held 102 class spdlog::details::full_formatter
+points-to: explain outside held 72 class fmt::v10::detail::digit_grouping<char>
+points-to: explain outside held 55 class std::basic_ofstream<char,std::char_traits<char>>
+points-to: explain outside held 37 class fmt::v10::detail::iterator_buffer<fmt::v10::appender,char,fmt::v10::detail::buffer_traits>
+points-to: explain outside held 36 class fmt::v10::detail::bigint
+points-to: explain outside held 35 class std::unordered_map<char,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>,std::hash<char>,std::equal_to<char>,std::allocator<std::pair<constchar,std::unique_ptr<spdlog::custom_flag_formatter,std::default_delete<spdlog::custom_flag_formatter>>>>>
+points-to: explain outside held 31 class _IO_FILE
+points-to: explain outside held 30 class spdlog::details::registry
+points-to: explain outside held 24 class fmt::v10::format_specs<char>
+points-to: explain outside held 24 class std::_Rb_tree_node<std::pair<conststd::__cxx11::basic_string<char,std::char_traits<char>,std::allocator<char>>,std::__cxx11::basic_string<char,std::char_traits<char>,std::allocator<char>>>>
+points-to: explain outside held 23 class perf_event_attr
+points-to: explain outside held 22 class tm
+points-to: explain outside held 21 class std::function<void()>
+points-to: explain outside held 18 class rusage
+points-to: explain outside held 18 class stat
+points-to: explain outside held 17 @_ZTSSt23_Sp_counted_ptr_inplaceIN6spdlog5sinks21ansicolor_stdout_sinkINS0_7details13console_mutexEEESaIvELN9__gnu_cxx12_Lock_policyE2EE
+points-to: explain outside held 16 @_ZTVSt13basic_filebufIcSt11char_traitsIcEE
+points-to: explain outside held 16 @_ZTVSt15basic_streambufIcSt11char_traitsIcEE
+points-to: explain outside held 16 class fmt::v10::format_int
+points-to: explain outside held 16 wtc_bench::core_id_of(int).path
+points-to: explain outside held 16 wtc_bench::siblings_of(int).path
+points-to: explain outside held 15 @_ZTSN6spdlog7details17elapsed_formatterINS0_18null_scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1000000000EEEEEE
+points-to: explain outside held 15 @_ZTSNSt6thread11_State_implINS_8_InvokerISt5tupleIJZN6spdlog7details11thread_poolC1EmmSt8functionIFvvEES8_EUlvE_EEEEEE
+points-to: explain outside held 15 @_ZTSSt23_Sp_counted_ptr_inplaceIN6spdlog5sinks9null_sinkINS0_7details10null_mutexEEESaIvELN9__gnu_cxx12_Lock_policyE2EE
+points-to: explain outside held 14 @_ZTSN6spdlog7details17elapsed_formatterINS0_13scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1000000000EEEEEE
+points-to: explain outside held 14 @_ZTSN6spdlog7details17elapsed_formatterINS0_13scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1000000EEEEEE
+points-to: explain outside held 14 @_ZTSN6spdlog7details17elapsed_formatterINS0_18null_scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1000000EEEEEE
+points-to: explain outside held 14 @_ZTSN6spdlog7details17elapsed_formatterINS0_18null_scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1000EEEEEE
+points-to: explain outside held 14 @_ZTSN6spdlog7details17elapsed_formatterINS0_18null_scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1EEEEEE
+points-to: explain outside held 14 @_ZTSSt23_Sp_counted_ptr_inplaceIN6spdlog5sinks15basic_file_sinkISt5mutexEESaIvELN9__gnu_cxx12_Lock_policyE2EE
+points-to: explain outside held 13 @_ZTSN6spdlog7details17elapsed_formatterINS0_13scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1000EEEEEE
+points-to: explain outside held 13 @_ZTSN6spdlog7details17elapsed_formatterINS0_13scoped_padderENSt6chrono8durationIlSt5ratioILl1ELl1EEEEEE
+points-to: explain outside held 13 @_ZTSSt23_Sp_counted_ptr_inplaceINSt13__future_base13_State_baseV2ESaIvELN9__gnu_cxx12_Lock_policyE2EE
+points-to: explain collapsed vtables 123
+points-to: explain collapsed by 524 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in std::reverse_iterator<char const*>::operator*() const
+points-to: explain collapsed by 154 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in void fmt::v10::detail::buffer<char>::append<char>(char const*, char const*)
+points-to: explain collapsed by 85 a step or a copy out of the object in std::default_delete<spdlog::details::mdc_formatter<spdlog::details::null_scoped_padder>>::operator()(spdlog::details::mdc_formatter<spdlog::details::null_scoped_padder>*) const
+points-to: explain collapsed by 84 a step or a copy out of the object in std::default_delete<spdlog::details::flag_formatter>::operator()(spdlog::details::flag_formatter*) const
+points-to: explain collapsed by 83 a step or a copy out of the object in spdlog::logger::sink_it_(spdlog::details::log_msg const&)
+points-to: explain collapsed by 79 a step or a copy out of the object in std::_Sp_counted_ptr_inplace<spdlog::sinks::ansicolor_stdout_sink<spdlog::details::console_mutex>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_Sp_counted_ptr_inplace<>(std::allocator<void>)
+points-to: explain collapsed by 33 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in fmt::v10::basic_memory_buffer<unsigned int, 32ul, std::allocator<unsigned int>>::grow(unsigned long)
+points-to: explain collapsed by 24 a step or a copy out of the object in std::_Sp_counted_ptr_inplace<spdlog::sinks::null_sink<spdlog::details::null_mutex>, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_Sp_counted_ptr_inplace<>(std::allocator<void>)
+points-to: explain collapsed by 21 a step or a copy out of the object in spdlog::async_logger::backend_sink_it_(spdlog::details::log_msg const&)
+points-to: explain collapsed by 20 a step or a copy out of the object in main::$_0::operator()() const
+points-to: explain collapsed by 20 a step or a copy out of the object in std::ctype<char>::widen(char) const
+points-to: explain collapsed by 18 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in fmt::v10::basic_memory_buffer<char, 500ul, std::allocator<char>>::~basic_memory_buffer()
+points-to: explain collapsed by 15 a step or a copy out of the object in spdlog::sinks::base_sink<spdlog::details::null_mutex>::log(spdlog::details::log_msg const&)
+points-to: explain collapsed by 14 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in spdlog::sinks::base_sink<spdlog::details::null_mutex>::set_formatter(std::unique_ptr<spdlog::formatter, std::default_delete<spdlog::formatter>>)
+points-to: explain collapsed by 14 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in wtc_bench::args::args(int, char**)
+points-to: explain collapsed by 14 a step or a copy out of the object in int* std::__copy_move<false, true, std::random_access_iterator_tag>::__copy_m<int, int>(int*, int*, int*)
+points-to: explain collapsed by 13 a step or a copy out of the object in std::_Sp_counted_base<(__gnu_cxx::_Lock_policy)2>::_M_weak_release()
+points-to: explain collapsed by 10 a step or a copy out of the object in void std::_Function_base::_Base_manager<main::$_0>::_M_create<main::$_0>(std::_Any_data&, main::$_0&&, std::integral_constant<bool, true>)
+points-to: explain collapsed by 9 a step or a copy out of the object in spdlog::sinks::base_sink<std::mutex>::log(spdlog::details::log_msg const&)
+points-to: explain collapsed by 8 a step or a copy out of the object in std::error_code::message[abi:cxx11]() const
+points-to: explain collapsed by 7 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in void fmt::v10::detail::for_each_codepoint<fmt::v10::detail::compute_width(fmt::v10::basic_string_view<char>)::count_code_points>(fmt::v10::basic_string_view<char>, fmt::v10::detail::compute_width(fmt::v10::basic_string_view<char>)::count_code_points)
+points-to: explain collapsed by 7 a step or a copy out of the object in std::_Sp_counted_ptr_inplace<std::__future_base::_State_baseV2, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_Sp_counted_ptr_inplace<>(std::allocator<void>)
+points-to: explain collapsed by 4 
+points-to: explain collapsed by 4 a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes in fmt::v10::basic_memory_buffer<unsigned int, 32ul, std::allocator<unsigned int>>::~basic_memory_buffer()
+points-to: explain collapsed by 4 a step or a copy out of the object in std::_Hashtable<char, std::pair<char const, std::unique_ptr<spdlog::custom_flag_formatter, std::default_delete<spdlog::custom_flag_formatter>>>, std::allocator<std::pair<char const, std::unique_ptr<spdlog::custom_flag_formatter, std::default_delete<spdlog::custom_flag_formatter>>>>, std::__detail::_Select1st, std::equal_to<char>, std::hash<char>, std::__detail::_Mod_range_hashing, std::__detail::_Default_ranged_hash, std::__detail::_Prime_rehash_policy, std::__detail::_Hashtable_traits<false, false, true>>::_M_rehash_aux(unsigned long, std::integral_constant<bool, true>)
+points-to: explain collapsed by 4 a step or a copy out of the object in std::_Sp_counted_base<(__gnu_cxx::_Lock_policy)2>::_M_destroy()
+points-to: explain collapsed by 3 a step or a copy out of the object in char* fmt::v10::detail::copy_str<char, char const, char, 0>(char const*, char const*, char*)
+points-to: explain collapsed by 3 a step or a copy out of the object in fmt::v10::format_facet<std::locale>::put(fmt::v10::appender, fmt::v10::loc_value, fmt::v10::format_specs<char> const&) const
+points-to: explain collapsed by 3 a step or a copy out of the object in spdlog::details::log_msg_buffer::log_msg_buffer(spdlog::details::log_msg_buffer const&)
+points-to: explain collapsed by 3 a step or a copy out of the object in spdlog::sinks::base_sink<spdlog::details::null_mutex>::set_pattern_(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const&)

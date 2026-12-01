@@ -309,6 +309,7 @@ llvm::SmallVector<Loc, 8> Solver::bytesFrom(Loc l, uint64_t length) {
 
 void Solver::copyPair(Loc dst, Loc src, uint64_t length) {
     const Object od = objectOf(dst), os = objectOf(src);
+    if (dst != anything && isReadOnly(od)) return;
     if (src == anything) {
         // Bytes from anywhere: the destination's fields may hold anything.
         for (Loc t : bytesFrom(dst, length)) add(contents(t), anything);
@@ -383,6 +384,7 @@ void Solver::apply(const Constraint &c, Loc l) {
             for (Node d : loads) edge(contents(anything), d);
             return;
         }
+        if (isReadOnly(objectOf(l))) return;
         return edge(c.other, contents(l));
     case Kind::Field: {
         if (l == anything) return add(c.other, anything);
@@ -441,6 +443,7 @@ void Solver::apply(const Constraint &c, Loc l) {
             for (Node d : loads) edge(contents(anything), d);
             return;
         }
+        if (isReadOnly(objectOf(l))) return;
         for (Loc x : bytesFrom(l, c.length)) edge(c.other, contents(x));
         return;
     case Kind::CopyDst:
