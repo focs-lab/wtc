@@ -870,7 +870,9 @@ bool PointsTo::Builder::mayBe(Loc l, cir::RecordType c, bool bytes) {
         return k == "std::type_info" || StringRef(k).starts_with("__cxxabiv1::");
     }
     auto t = types.find(o);
-    if (t == types.end()) return true;  // storage of no known layout
+    // Storage of no known layout may hold anything, unless `bytes` is false:
+    // then, as storage of bytes, only what was constructed there (above).
+    if (t == types.end()) return bytes;
     // A constant's bytes are no storage for an object of the program's: it
     // holds the objects its type declares and no other.
     // Without `bytes`, storage of bytes holds no object of the class but
