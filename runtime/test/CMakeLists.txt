@@ -520,6 +520,10 @@ if(NOT WTC_RT_SANITIZE)
   # The recycling pool: a hand-off whose objects go round it, every take
   # and give of fresh threads counted.
   add_test(NAME first_use_recycle COMMAND first_use_test recycle)
+  # And through the shim's bounded queue, whose annotations are clang's;
+  # g++ warns about them.
+  add_test(NAME first_use_recycle_bounded COMMAND first_use_test recycle_bounded)
+  target_compile_options(first_use_test PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-attributes>)
   # The wait-free ring's queue too, and as the process's first hazard user.
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     target_compile_options(first_use_test PRIVATE -mcx16)

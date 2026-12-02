@@ -24,6 +24,12 @@
 //              push, pop or give calls the allocator, nor anything else
 //              counted. The pool is built before, with every block it
 //              will ever hand out.
+//   recycle_bounded  the same through the shim's wtc::bounded<T*>, as the
+//              recycling rewrite calls it (recycle_fill after the queue is
+//              built, recycle_take, try_push, try_pop, recycle_give), on
+//              the tags a queue with one producer and one consumer may
+//              get: the ring, the settled ring, and the lock-free ring of
+//              indices.
 //   untied     a thread whose key cannot be set (calloc failing, the key
 //              past the first 32) uses a wcq queue and exits untied: its
 //              operations fall back, counted, and it holds no thread slot
@@ -59,6 +65,7 @@
 #include <cstring>
 #include <thread>
 
+#include "../../shim/bounded.hpp"
 #include "bounded_ring.hpp"
 #include "index_ring.hpp"
 #include "recycle_ring.hpp"
@@ -387,6 +394,33 @@ void recycle() {
   }
 }
 
+// Through the shim's bounded queue, as the rewrite calls it.
+void recycle_bounded() {
+  for (wtc::topology tag : {wtc::topology::spsc, wtc::topology::spsc_settled, wtc::topology::scq})
+    for (wtc::rt::recycle_kind kind : kRecycleKinds) {
+      wtc::bounded<recycled*> q(tag, 16, false, wtc::rt::wait_policy::spin);
+      q.recycle_fill(sizeof(recycled), static_cast<int>(kind), 2);
+      char what[64];
+      std::snprintf(what, sizeof what, "wtc::bounded, tag %d, kind %d", static_cast<int>(tag), static_cast<int>(kind));
+      handoff(
+          what, q.capacity() + 2,
+          [&](std::uint64_t i) {
+            auto* o = static_cast<recycled*>(q.recycle_take(sizeof(recycled)));
+            o->seq = i;
+            while (!q.try_push(o)) {
+            }
+          },
+          [&](std::uint64_t& seq) {
+            recycled* o = nullptr;
+            if (!q.try_pop(o)) return false;
+            seq = o->seq;
+            o->words[0] = seq;
+            q.recycle_give(o);
+            return true;
+          });
+    }
+}
+
 #if WTC_TEST_WCQ_FIRST_USE
 using wcq_queue = wtc::rt::index_queue<std::uint64_t, wtc::rt::no_ring_hooks, wtc::rt::wcq_default>;
 
@@ -493,6 +527,7 @@ int main(int argc, char** argv) {
   else if (!std::strcmp(mode, "retire")) retire();
   else if (!std::strcmp(mode, "index_queue")) index_queue();
   else if (!std::strcmp(mode, "recycle")) recycle();
+  else if (!std::strcmp(mode, "recycle_bounded")) recycle_bounded();
 #if WTC_TEST_WCQ_FIRST_USE
   else if (!std::strcmp(mode, "wcq_first")) wcq_first();
   else if (!std::strcmp(mode, "untied")) untied();
