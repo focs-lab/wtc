@@ -661,7 +661,11 @@ pass decides that a program is inside that contract.
   storage of bytes may hold any class that fits (a constant's holds only
   what its type declares: "A constant holds only the objects its type
   declares"), a union any member's, and storage of no known layout
-  anything. An empty class (ClangIR gives it a
+  anything. A `type_info` defined here (`_ZTI`) is an object of a class
+  derived from `std::type_info`, one of the C++ ABI's, of which ClangIR
+  gives no record, so it passes every filter (since 2 Dec 2026; before,
+  `typeid(*o).name()` on a type_info read from a vtable returned nothing).
+  An empty class (ClangIR gives it a
   byte of padding and no other member) is not filtered at all: ClangIR's
   record of a derived class leaves an empty base out of its members, and
   an empty subobject may be at any offset, two of one class apart

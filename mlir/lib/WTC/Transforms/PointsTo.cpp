@@ -842,6 +842,10 @@ bool PointsTo::Builder::mayBe(Loc l, cir::RecordType c) {
     if (constructed.contains({id, l})) return true;
     const Object o = s.objectOf(l);
     if (functionOf.count(o)) return false;
+    // A type_info defined here is an object of a class derived from
+    // std::type_info (one of the C++ ABI's), of which ClangIR gives no
+    // record: any class may be its.
+    if (typeInfos.contains(o)) return true;
     auto t = types.find(o);
     if (t == types.end()) return true;  // storage of no known layout
     // A constant's bytes are no storage for an object of the program's: it
