@@ -159,6 +159,12 @@ public:
     void field(Node ptr, Node dst, int64_t offset);
     void fieldAnywhere(Node ptr, Node dst);
     void stride(Node ptr, Node dst, bool bytes, bool reinterpreting = true);
+    // byteStep(p, d, k, r, e): a byte pointer moved by the constant k: d
+    // holds, for each location p holds, the location k bytes on from its
+    // start when that is a location's start inside the object, or, when the
+    // result is only a pointer to an empty class (e), the location that
+    // holds that byte; otherwise as stride(p, d, true, r).
+    void byteStep(Node ptr, Node dst, int64_t offset, bool reinterpreting, bool toEmpty);
     void loadRange(Node ptr, Node dst, uint64_t length, bool abi = false);
     void storeRange(Node ptr, Node src, uint64_t length);
     void copyBytes(Node dstPtr, Node srcPtr, uint64_t length);
@@ -272,7 +278,7 @@ private:
     };
     enum class Kind : uint8_t {
         Load, Store, Field, FieldAnywhere, Stride, ByteStride, ByteWalk, LoadRange, StoreRange, CopyDst, CopySrc,
-        Callback, Filter
+        Callback, Filter, ByteStep
     };
     struct Constraint {
         Kind kind;
@@ -282,6 +288,8 @@ private:
         unsigned callback = kNone;
         unsigned site = kNone;  // the client's, for diagnostics
         bool abi = false;       // a read of the C++ ABI's, which reads tables too
+        bool reinterpreting = false;  // a byte step's pointer, made from a pointer to another type
+        bool toEmpty = false;         // a byte step's result, only a pointer to an empty class
     };
 
     Options options;

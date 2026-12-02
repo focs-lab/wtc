@@ -64,7 +64,7 @@ int mergeGoneMidway(bool keepHas) {
 }
 
 // What kind each violated constraint was, over a run.
-unsigned violatedKinds[11];
+unsigned violatedKinds[12];
 
 // One random system; the number of constraints its solution violates.
 unsigned fuzz(unsigned seed) {
@@ -102,17 +102,18 @@ unsigned fuzz(unsigned seed) {
         if (!s.isTable(s.objectOf(l))) nodes.push_back(s.contents(l));
     auto N = [&]() { return nodes[R(nodes.size())]; };
     auto L = [&]() { return locs[R(locs.size())]; };
-    enum Kind { Copy, Load, Store, Field, FieldAnywhere, ByteStrideCollapse, ByteWalk, CopyBytes, LoadRange, StoreRange, TableRead };
+    enum Kind { Copy, Load, Store, Field, FieldAnywhere, ByteStrideCollapse, ByteWalk, CopyBytes, LoadRange, StoreRange, TableRead, ByteStep };
     struct C {
         Kind kind;
         Node a, b;
         int64_t off;
         bool abi = false;  // a read of the C++ ABI's, which reads tables
+        bool reinterpreting = false, toEmpty = false;  // a byte step's
     };
     std::vector<C> rec;
     auto addSome = [&](unsigned k) {
         for (unsigned i = 0; i < k; ++i) {
-            switch (R(12)) {
+            switch (R(13)) {
             case 0:
             case 1: s.addressOf(N(), L()); break;
             case 2:
@@ -179,6 +180,19 @@ unsigned fuzz(unsigned seed) {
                 const uint64_t len = 8 * (1 + R(2));
                 s.storeRange(a, b, len);
                 rec.push_back({StoreRange, a, b, int64_t(len)});
+                break;
+            }
+            case 12: {
+                // A byte pointer moved by a constant, by any number of bytes,
+                // either way, sometimes out of the object.
+                const Node a = N(), b = N();
+                const int64_t off = int64_t(R(49)) - 16;
+                const bool reinterpreting = R(2), toEmpty = R(3) == 0;
+                s.byteStep(a, b, off, reinterpreting, toEmpty);
+                C r{ByteStep, a, b, off};
+                r.reinterpreting = reinterpreting;
+                r.toEmpty = toEmpty;
+                rec.push_back(r);
                 break;
             }
             }
@@ -269,6 +283,32 @@ unsigned fuzz(unsigned seed) {
                                                 (long long)s.offsetOf(src), (int)s.isCollapsed(os), (long long)k,
                                                 (long long)c.off, from, to, x, c.a, c.b);
                             }
+                    }
+                }
+                break;
+            }
+            case ByteStep: {
+                // The pointer may be at any byte of its location or just past
+                // it (one past an array's end, or the object's); each
+                // position moved by the constant and inside the object
+                // (just past the end standing for the last location) is
+                // held. A collapsed object's first location stands for all
+                // of it.
+                if (s.isCollapsed(o) && l == s.firstLocation(o)) {
+                    violations += !covers(c.b, l);
+                    break;
+                }
+                const int64_t size = int64_t(sizeOfObj(o)), lo = int64_t(s.offsetOf(l));
+                const int64_t hi = lo + 9;
+                for (int64_t p = lo; p < hi; ++p) {
+                    const int64_t t = p + c.off;
+                    if (t < 0 || t > size) continue;
+                    const Loc want = locAt(o, t == size ? size - 1 : t);
+                    if (!covers(c.b, want)) {
+                        ++violations;
+                        if (getenv("WTC_FUZZ_DUMP") && violations < 4)
+                            std::printf("step loc %u (obj %u+%lld, coll %d) off %lld, at %lld -> %lld = loc %u missing\n", l, o,
+                                        (long long)lo, (int)s.isCollapsed(o), (long long)c.off, (long long)p, (long long)t, want);
                     }
                 }
                 break;
@@ -380,7 +420,7 @@ int main(int argc, char **argv) {
         std::printf("seeds %u, with a violated constraint %u\n", total, bad);
         if (bad) {
             std::printf("violated, by kind (copy, load, store, field, field anywhere, collapsing stride, walk, copy of bytes, "
-                        "load of a range, store of a range, a table read by other than the ABI):");
+                        "load of a range, store of a range, a table read by other than the ABI, a byte step):");
             for (unsigned k : violatedKinds) std::printf(" %u", k);
             std::printf("\n");
         }

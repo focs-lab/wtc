@@ -1989,6 +1989,24 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
         // byte pointer may reach any byte of the object.
         const bool bytes = !e || isa<cir::VoidType>(e) || (i && i.getWidth() == 8);
         if (!bytes) s.copy(N(ps.getBase()), result());
+        // A byte pointer moved by a constant is at a known byte from where
+        // it was (ClangIR's address of a [[no_unique_address]] member: a
+        // cast to bytes, a constant stride, a cast back to the member's
+        // empty class).
+        if (bytes)
+            if (auto k = ps.getStride().getDefiningOp<cir::ConstantOp>())
+                if (auto ia = dyn_cast<cir::IntAttr>(k.getValue())) {
+                    auto it = dyn_cast<cir::IntType>(ia.getType());
+                    Value r = ps->getResult(0);
+                    const bool toEmpty = !r.use_empty() && llvm::all_of(r.getUsers(), [](Operation *u) {
+                        auto c = dyn_cast<cir::CastOp>(u);
+                        if (!c || c.getKind() != cir::CastKind::bitcast) return false;
+                        auto pt = dyn_cast<cir::PointerType>(c->getResult(0).getType());
+                        return pt && emptyClass(dyn_cast<cir::RecordType>(pt.getPointee()));
+                    });
+                    return s.byteStep(N(ps.getBase()), result(), it && it.isSigned() ? ia.getSInt() : int64_t(ia.getUInt()),
+                                      reinterprets(ps.getBase()), toEmpty);
+                }
         // A byte pointer the module made from a pointer to another type
         // reinterprets the object, and collapses it; one handed in (a
         // parameter, a load of memory) walks it.

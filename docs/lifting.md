@@ -440,6 +440,26 @@ pass decides that a program is inside that contract.
   pointer to an element's member is not moved to another member by
   pointer arithmetic on the member's type). A program that steps a typed
   pointer from one member to another breaks it.
+- **A byte pointer moved by a constant stays at its byte** (from "The
+  program is free of undefined behaviour"). A byte pointer may be at any
+  byte its location stands for, or just past it: a typed pointer one
+  past an array's end stays at the array's location, and one past the
+  object's end at its last ([expr.add]). A stride by a constant moves
+  that whole range of positions. When the range lands in one location of
+  the same object, the pointer is at that location; container_of and
+  offsetof by a member's offset are such steps. When the result is no
+  more than a pointer to an empty class, it may land in several
+  locations and is at each: such a pointer reaches no byte through a
+  member, and a cast of it to another class is undefined unless the
+  empty object is a base subobject of that class. ClangIR takes the
+  address of a `[[no_unique_address]]` member this way, a cast of the
+  object's address to bytes, a stride by the member's offset, and a cast
+  back. A range wholly before the object or past its end is undefined
+  and adds nothing, and a collapsed object stays one location. Otherwise
+  (a range partly outside the object, or across locations for any other
+  pointer, in storage of bytes, or from a location whose bytes are not
+  followed) the stride is one by an amount not known ("A byte pointer
+  handed in walks its object", below).
 - **The layout rules (sound).** A union's bytes are one location, which
   stands for every byte of it, unless its members are only arrays of
   bytes and empty classes (std::aligned_storage's type, in which
@@ -452,19 +472,19 @@ pass decides that a program is inside that contract.
   A copy and a range follow every byte, from every offset a location
   stands for. Any of these, broken, only refuses more.
 - **A byte pointer handed in walks its object; one the module makes from
-  another type collapses it (sound).** A byte pointer's stride outside
-  storage of bytes reaches every location of its object, which stay
-  apart, when the pointer came in (a parameter, a load, a call's
-  result); when the function made it from a pointer to another type (a
-  cast, container_of, offsetof), the object collapses to one location.
-  Came in means a parameter, a load from memory, a callee's result, or
-  the address of a member, a global or a local (a function's own
-  parameter, not another block's argument); a local slot the pointer is
-  kept in holds what its stores put there, a slot reached again from its
-  own stores (`*--tmp`) adding nothing, unless the slot is used
-  otherwise than loaded from or stored into (its address taken), or
-  handed to a function of the module's with a body that only loads from
-  it and stores into it what it does not reinterpret (a `T *&`
+  another type collapses it (sound).** A byte pointer's stride by an
+  amount not known, outside storage of bytes, reaches every location of
+  its object, which stay apart, when the pointer came in (a parameter, a
+  load, a call's result); when the function made it from a pointer to
+  another type (a cast, container_of, offsetof), the object collapses to
+  one location. Came in means a parameter, a load from memory, a
+  callee's result, or the address of a member, a global or a local (a
+  function's own parameter, not another block's argument); a local slot
+  the pointer is kept in holds what its stores put there, a slot reached
+  again from its own stores (`*--tmp`) adding nothing, unless the slot
+  is used otherwise than loaded from or stored into (its address taken),
+  or handed to a function of the module's with a body that only loads
+  from it and stores into it what it does not reinterpret (a `T *&`
   parameter), followed through that function's own slot of it and the
   functions it hands it on to, eight deep (since 2 Dec 2026); a select
   or a conditional expression is followed through each value; anything

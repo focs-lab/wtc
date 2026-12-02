@@ -176,6 +176,14 @@ void Solver::stride(Node ptr, Node dst, bool bytes, bool reinterpreting) {
     addConstraint(ptr, {!bytes ? Kind::Stride : reinterpreting ? Kind::ByteStride : Kind::ByteWalk, ptr, dst});
 }
 
+void Solver::byteStep(Node ptr, Node dst, int64_t offset, bool reinterpreting, bool toEmpty) {
+    Constraint c{Kind::ByteStep, ptr, dst};
+    c.offset = offset;
+    c.reinterpreting = reinterpreting;
+    c.toEmpty = toEmpty;
+    addConstraint(ptr, c);
+}
+
 void Solver::loadRange(Node ptr, Node dst, uint64_t length, bool abi) {
     loads.push_back(dst);
     if (storedAnywhere) edge(contents(anything), dst);
@@ -446,6 +454,79 @@ void Solver::apply(const Constraint &c, Loc l) {
         collapse(o);
         reason = "the client";
         return add(c.other, firstLocation(o));
+    }
+    case Kind::ByteStep: {
+        if (l == anything) return add(c.other, anything);
+        const Object o = objectOf(l);
+        if (isCollapsed(o)) return add(c.other, firstLocation(o));
+        // A byte pointer may be at any byte its location stands for, from
+        // each offset the location begins at (startsOf), or just past it: a
+        // typed pointer one past an array's end stays at the array's
+        // location ([expr.add]), and one past the object's end at its last. Moved by the
+        // constant, the whole range of positions lands in one location of
+        // the object: the pointer is at that location. When the result is
+        // no more than a pointer to an empty class, which reaches no byte
+        // through a member (ClangIR's address of a [[no_unique_address]]
+        // member), it may land in several, and is at each. A range wholly
+        // before the object or past its end is undefined behaviour and adds
+        // nothing. Otherwise (a range partly outside the object, or across
+        // locations for any other pointer, in storage of bytes or an array
+        // whose elements are apart, a location whose bytes are not
+        // followed) the byte pointer moves as by an amount not known: it
+        // walks the object, or collapses it when the function made it from
+        // a pointer to another type.
+        const ObjectData &ob = objects[o];
+        const uint64_t size = ob.size;
+        auto unknown = [&]() {
+            if (c.reinterpreting) {
+                reason = "a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes";
+                collapse(o);
+                reason = "the client";
+                return add(c.other, firstLocation(o));
+            }
+            for (Loc x : fieldsIn(o, 0, UINT64_MAX)) add(c.other, x);
+        };
+        if (ob.layout.spread) {
+            auto [begin, end] = ob.layout.spread(offsetOf(l));
+            if (begin < end) {
+                for (Loc x : fieldsIn(o, begin, end)) add(c.other, x);
+                return;
+            }
+        }
+        const llvm::SmallVector<uint64_t, 4> from = startsOf(l);
+        if (from.empty()) return unknown();
+        llvm::SmallVector<Loc, 4> to;
+        bool inside = false;
+        for (uint64_t r : from) {
+            // The run of bytes the location stands for from r.
+            uint64_t e = r;
+            for (;; ++e) {
+                if (size && e >= size) break;
+                if (e - r >= 4096) return unknown();
+                if (location(o, int64_t(e)) != l) break;
+            }
+            const int64_t lo = int64_t(r) + c.offset, hi = int64_t(e) + 1 + c.offset;
+            const int64_t inLo = std::max<int64_t>(lo, 0), inHi = size ? std::min<int64_t>(hi, int64_t(size) + 1) : hi;
+            if (inLo >= inHi) continue;  // wholly outside the object
+            inside = true;
+            if (inLo != lo || inHi != hi) return unknown();
+            Loc one = kNone;
+            for (int64_t t = lo; t < hi; ++t) {
+                const Loc x = location(o, size && uint64_t(t) == size ? int64_t(size) - 1 : t);
+                if (x == kNone) return unknown();
+                if (one == kNone) one = x;
+                if (x == one) continue;
+                if (!c.toEmpty) return unknown();
+                if (!llvm::is_contained(to, x)) to.push_back(x);
+            }
+            if (!llvm::is_contained(to, one)) to.push_back(one);
+        }
+        for (Loc x : to) add(c.other, x);
+        // The object's first location stands for all of it once the object
+        // collapses, and a pointer that reaches it then is not stepped
+        // again: it holds the object's start for that.
+        if (!inside && l == firstLocation(o)) add(c.other, l);
+        return;
     }
     case Kind::LoadRange:
         if (l == anything) return add(c.other, anything);
