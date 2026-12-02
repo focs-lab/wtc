@@ -449,20 +449,24 @@ pass decides that a program is inside that contract.
 - **A byte pointer handed in walks its object; one the module makes from
   another type collapses it (sound).** A byte pointer's stride outside
   storage of bytes reaches every location of its object, which stay
-  apart, when the pointer came in (a parameter, a load, a call's result);
-  when the function made it from a pointer to another type (a cast,
-  container_of, offsetof), the object collapses to one location. Came in
-  means a parameter, a load from memory, a callee's result, or the address
-  of a member, a global or a local (a function's own parameter, not
-  another block's argument); a local slot the pointer is kept in holds
-  what its stores put there, a slot reached again from its own stores
-  (`*--tmp`) adding nothing, unless the slot is used otherwise than
-  loaded from or stored into (its address taken); a select or a conditional expression
-  is followed through each value; anything else counts as made by a
-  reinterpretation (since 1 Dec 2026; before, a slot reached again from
-  itself counted as a reinterpretation, and an operation not handled as
-  having come in). Both
-  reach every byte; collapsing also merges what the fields hold.
+  apart, when the pointer came in (a parameter, a load, a call's
+  result); when the function made it from a pointer to another type (a
+  cast, container_of, offsetof), the object collapses to one location.
+  Came in means a parameter, a load from memory, a callee's result, or
+  the address of a member, a global or a local (a function's own
+  parameter, not another block's argument); a local slot the pointer is
+  kept in holds what its stores put there, a slot reached again from its
+  own stores (`*--tmp`) adding nothing, unless the slot is used
+  otherwise than loaded from or stored into (its address taken), or
+  handed to a function of the module's with a body that only loads from
+  it and stores into it what it does not reinterpret (a `T *&`
+  parameter), followed through that function's own slot of it and the
+  functions it hands it on to, eight deep (since 2 Dec 2026); a select
+  or a conditional expression is followed through each value; anything
+  else counts as made by a reinterpretation (since 1 Dec 2026; before, a
+  slot reached again from itself counted as a reinterpretation, and an
+  operation not handled as having come in). Both reach every byte;
+  collapsing also merges what the fields hold.
 - **Constructors and destructors are the program's code.** The rewrite
   replaces only the container's construction and destruction in them, so
   the analysis walks them as written, and a call of one hands it the

@@ -146,6 +146,9 @@ private:
     // its other stores make it.
     bool reinterprets(Value v, unsigned depth = 0);
     bool reinterprets(Value v, unsigned depth, llvm::SmallPtrSetImpl<Operation *> &slots);
+    // Whether the address of a slot, `ref`, is only loaded from and stored
+    // into, with nothing reinterpreted, by the function it is handed to.
+    bool onlyLoadedStored(Value ref, unsigned depth, llvm::SmallPtrSetImpl<Operation *> &slots);
     void call(cir::CIRCallOpInterface c, cir::FuncOp f);
     void link(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results);
 
@@ -1635,6 +1638,18 @@ bool PointsTo::Builder::reinterprets(Value v, unsigned depth, llvm::SmallPtrSetI
                 if (isa<cir::LifetimeStartOp, cir::LifetimeEndOp>(u)) continue;
                 auto st = dyn_cast<cir::StoreOp>(u);
                 auto l2 = dyn_cast<cir::LoadOp>(u);
+                // Handed to a function of the module's that only loads
+                // from it and stores into it (a `T *&` parameter): what it
+                // stores is followed there.
+                if (auto call = dyn_cast<cir::CallOp>(u)) {
+                    cir::FuncOp g = lookupCallee(call);
+                    if (!g || g.getBody().empty() || depth + 1 >= 8) return true;
+                    auto args = call.getArgOperands();
+                    if (args.size() != g.getNumArguments()) return true;
+                    for (unsigned i = 0; i < args.size(); ++i)
+                        if (args[i] == slot.getResult() && !onlyLoadedStored(g.getArgument(i), depth + 1, slots)) return true;
+                    continue;
+                }
                 if (!(st && st.getAddr() == slot.getResult() && st.getValue() != slot.getResult()) &&
                     !(l2 && l2.getAddr() == slot.getResult()))
                     return true;
@@ -1663,6 +1678,51 @@ bool PointsTo::Builder::reinterprets(Value v, unsigned depth, llvm::SmallPtrSetI
         return true;  // anything else: as reinterpreted
     }
     return true;  // too deep to tell: as reinterpreted
+}
+
+bool PointsTo::Builder::onlyLoadedStored(Value ref, unsigned depth, llvm::SmallPtrSetImpl<Operation *> &slots) {
+    if (depth >= 8) return false;
+    for (Operation *u : ref.getUsers()) {
+        if (auto ld = dyn_cast<cir::LoadOp>(u)) {
+            if (ld.getAddr() != ref) return false;
+            continue;
+        }
+        if (auto st = dyn_cast<cir::StoreOp>(u)) {
+            if (st.getAddr() == ref && st.getValue() != ref) {
+                // What it stores into the slot: not a reinterpretation.
+                if (reinterprets(st.getValue(), depth + 1, slots)) return false;
+                continue;
+            }
+            // The address kept in a local slot of its own (a parameter's):
+            // each load of it is the address again.
+            auto own = st.getAddr().getDefiningOp<cir::AllocaOp>();
+            if (st.getValue() != ref || !own) return false;
+            for (Operation *w : own->getUsers()) {
+                if (isa<cir::LifetimeStartOp, cir::LifetimeEndOp>(w)) continue;
+                if (auto l2 = dyn_cast<cir::LoadOp>(w); l2 && l2.getAddr() == own.getResult()) {
+                    if (!onlyLoadedStored(l2.getResult(), depth + 1, slots)) return false;
+                    continue;
+                }
+                // Stores into the slot of its own put other addresses
+                // there; each load is then followed as the address anyway.
+                if (auto s2 = dyn_cast<cir::StoreOp>(w); s2 && s2.getAddr() == own.getResult() && s2.getValue() != own.getResult())
+                    continue;
+                return false;
+            }
+            continue;
+        }
+        if (auto call = dyn_cast<cir::CallOp>(u)) {
+            cir::FuncOp g = lookupCallee(call);
+            if (!g || g.getBody().empty()) return false;
+            auto args = call.getArgOperands();
+            if (args.size() != g.getNumArguments()) return false;
+            for (unsigned i = 0; i < args.size(); ++i)
+                if (args[i] == ref && !onlyLoadedStored(g.getArgument(i), depth + 1, slots)) return false;
+            continue;
+        }
+        return false;  // anything else: the address may go anywhere
+    }
+    return true;
 }
 
 void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
