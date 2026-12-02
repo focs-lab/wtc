@@ -730,6 +730,39 @@ pass decides that a program is inside that contract.
   outside, which the program may hand an object, reads what it likes. A
   program breaks the rule by reading a vtable's bytes itself, through a
   vptr it reads as data.
+- **The outside calls a virtual function only on an object of its
+  class** (since 2 Dec 2026). A function of the module whose address the
+  outside reaches through a vtable defined here, and only through such
+  vtables, is called by the outside with an object of the function's
+  class or of one derived from it: its object (`this`) gets the objects
+  the outside holds that the type filters pass for the class (an empty
+  class and a `type_info` as for the module's own calls). This extends
+  "The program is free of undefined behaviour" ("What the contract takes
+  as given") from the module to code the pass does not see: a virtual
+  call there on an object of another class is as undefined as one here.
+  The outside's own storage (what it makes or allocates, the C++ ABI's,
+  the runtime's) passes too, except for a class only the program's own
+  files have code for, and there it passes where the module constructs
+  an object of the class (a constructor or a placement new runs on it):
+  the outside has no code that makes one. A class counts as such when
+  its vtables and the function have internal linkage (a class of an
+  anonymous namespace, a closure type or a class local to a function of
+  internal linkage, a template instantiated on one of these), or when
+  they have vague linkage (`linkonce_odr`, `weak_odr`), the vtable's
+  demangled name shows a closure type, an anonymous namespace or a scope
+  inside a function, and the module is the whole program: no file of the
+  program's is linked with it (`wtc-cc` gives no named-elsewhere or
+  defined-elsewhere list) and the world is not open. Every file that
+  includes the header of an inline function has code for its local
+  classes and closures, so a linked file of the program's may make one;
+  with none, the only other code is the system's libraries, and this
+  extends "A library `-l` finds only in the system's directories is the
+  system's" ("It is taken to hold no code compiled from the class") from
+  the class to these classes. The function's other parameters, and a
+  function the outside reaches otherwise (a function pointer it is
+  handed), take what the outside makes, as before. A program breaks the
+  rule by having code the pass does not see call a virtual function on
+  an object of another class.
 - **No address is rebuilt from values selected by its bits.** A soundy
   assumption of its own. The analyses follow an address through what the
   program computes from it: the pointer, an integer made from it, and

@@ -184,6 +184,19 @@ private:
         bool done = false;
     };
     llvm::DenseSet<Object> moduleVtables;  // the vtables defined here
+    // The vtable groups defined here that hold each function's address, by
+    // their symbols.
+    llvm::DenseMap<Operation *, llvm::SmallVector<StringRef, 2>> vtablesOf;
+    // Whether a class, named as a vtable group's demangled name gives it, is
+    // one only the program's own files have code for: a closure type, a
+    // class of an anonymous namespace, a class local to a function, or a
+    // template instantiated on one of these.
+    static bool moduleOnlyClass(StringRef name);
+    static bool closureNumber(StringRef mangled);
+    // The filter kinds of the object of a virtual function the outside
+    // calls, by the function's class: objects of it the outside holds, and
+    // what the outside makes only if `made`.
+    llvm::DenseMap<unsigned, std::pair<cir::RecordType, bool>> outsideThisKinds;
     llvm::DenseSet<Object> declaredTables;            // the vtables only declared here
     // The address points of each vtable group defined here, by byte
     // offset: where a cir.vtable.address_point or a VTT's entry points.
@@ -948,7 +961,49 @@ void PointsTo::Builder::exposeFunction(cir::FuncOp g, const std::string &named) 
         return;
     }
     const Node from = taken(why + may + " or hand it back");
-    for (BlockArgument a : g.getBody().front().getArguments()) s.copy(from, node(a));
+    // A virtual function the outside reached through a vtable: it calls it
+    // on an object of the function's class (a virtual call on another is
+    // undefined), which the outside may hold or, for a class it could have
+    // code for, make (docs/lifting.md, "The outside calls a virtual
+    // function only on an object of its class").
+    std::optional<unsigned> self;
+    if (cxx)
+        if (auto it = vtablesOf.find(g.getOperation()); it != vtablesOf.end() && !it->second.empty())
+            if (auto pt = g.getNumArguments() ? dyn_cast<cir::PointerType>(g.getArgument(0).getType()) : cir::PointerType();
+                pt && isa<cir::RecordType>(pt.getPointee())) {
+                // A function in a vtable takes its object first.
+                self = 0;
+                auto c = cast<cir::RecordType>(pt.getPointee());
+                // Only the program's files have code for the class: its vtables
+                // and the function are the module's own (internal linkage), or
+                // of vague linkage in a module that is the whole program
+                // (nothing linked with it, no open world) for a class no
+                // system library can have code for (docs/lifting.md).
+                const bool wholeProgram = world && !world->linked() && !world->openWorld();
+                auto own = [&](cir::GlobalLinkageKind k, StringRef sym, bool table) {
+                    if (cir::isLocalLinkage(k)) return true;
+                    if (!wholeProgram || !(cir::isLinkOnceLinkage(k) || cir::isWeakODRLinkage(k))) return false;
+                    if (!table) return true;
+                    if (closureNumber(sym)) return true;
+                    const std::string d = pretty(sym);
+                    StringRef n(d);
+                    return n.consume_front("vtable for ") && moduleOnlyClass(n);
+                };
+                const bool madeToo = !own(g.getLinkage(), g.getSymName(), false) ||
+                                     !llvm::all_of(it->second, [&](StringRef v) {
+                                         auto t = module.lookupSymbol<cir::GlobalOp>(v);
+                                         return v.starts_with("_ZTV") && t && own(t.getLinkage(), v, true);
+                                     });
+                if (madeToo) {
+                    self.reset();
+                } else {
+                    const unsigned kind = nextClass++;
+                    outsideThisKinds[kind] = {c, false};
+                    s.filter(outside, node(g.getArgument(*self)), kind);
+                }
+            }
+    for (BlockArgument a : g.getBody().front().getArguments())
+        if (!self || a.getArgNumber() != *self) s.copy(from, node(a));
     s.copy(from, vararg(g));
     s.copy(ret(g), handed(why + may + " or hand it back"));
     visiting = was;
@@ -1473,6 +1528,26 @@ bool PointsTo::Builder::pointerMayCall(Operation *op, cir::FuncOp fn) {
     return true;
 }
 
+bool PointsTo::Builder::closureNumber(StringRef mangled) {
+    // clang's name for a closure type of a function of internal linkage,
+    // "$_<n>" as a source name ("3$_0"), which the demangler does not read.
+    for (size_t i = mangled.find("$_"); i != StringRef::npos; i = mangled.find("$_", i + 1))
+        if (i > 0 && llvm::isDigit(mangled[i - 1]) && i + 2 < mangled.size() && llvm::isDigit(mangled[i + 2]))
+            return true;
+    return false;
+}
+
+bool PointsTo::Builder::moduleOnlyClass(StringRef name) {
+    // A name the demangler gives a closure type or an unnamed class
+    // ("'lambda'()", "'unnamed'"), an anonymous namespace, or a scope inside a
+    // function ("f()::L"), at any depth of template arguments. A decltype in
+    // the name may hold a call followed by "::", so it is not taken for a
+    // scope.
+    if (name.contains("decltype")) return false;
+    return name.contains("'lambda") || name.contains("'unnamed") ||
+           name.contains("(anonymous namespace)") || name.contains(")::");
+}
+
 bool PointsTo::Builder::abiRead(cir::LoadOp ld) {
     // A function pointer read is a slot of a vtable when it is one (a
     // virtual call, or a pointer to a virtual member function, whose slot
@@ -1982,6 +2057,15 @@ void PointsTo::Builder::build() {
     }
     s.setFilter([this](unsigned kind, Loc l) {
         if (auto it = vptrKinds.find(kind); it != vptrKinds.end()) return vptrMay(l, it->second.first, it->second.second);
+        if (auto it = outsideThisKinds.find(kind); it != outsideThisKinds.end()) {
+            const Object o = s.objectOf(l);
+            // The outside's storage holds such an object only where the
+            // module constructs one there (a placement new into storage the
+            // outside allocated).
+            if (!it->second.second && (isMade(l) || o == abiObject || o == runtimeObject))
+                return constructed.contains({classOf(it->second.first), l});
+            return !filtered(it->second.first) || mayBe(l, it->second.first);
+        }
         return mayBe(l, classRecord[kind]);
     });
     // The outside: what it can name, and what it makes, which it names
@@ -2020,6 +2104,14 @@ void PointsTo::Builder::build() {
                 else if (!llvm::is_contained(storers, rec)) storers.push_back(rec);
             }
         }
+        if (auto g = dyn_cast<cir::GlobalOp>(op); g && !g.isDeclaration() && g.getInitialValue() &&
+                                                   (g.getSymName().starts_with("_ZTV") || g.getSymName().starts_with("_ZTC")))
+            g.getInitialValue()->walk([&](cir::GlobalViewAttr gv) {
+                if (auto f = module.lookupSymbol<cir::FuncOp>(gv.getSymbol().getValue())) {
+                    auto &groups = vtablesOf[f.getOperation()];
+                    if (!llvm::is_contained(groups, g.getSymName())) groups.push_back(g.getSymName());
+                }
+            });
         if (auto g = dyn_cast<cir::GlobalOp>(op); g && g.getSymName().starts_with("_ZTT") && g.getInitialValue())
             g.getInitialValue()->walk([&](cir::GlobalViewAttr gv) {
                 auto idx = gv.getIndices();
