@@ -693,7 +693,19 @@ pass decides that a program is inside that contract.
   derived from it, one whose record may hold the static class as a
   subobject (a thunk's object is its overrider's class): a virtual call on
   an object of an unrelated class is undefined ([class.virtual],
-  [expr.call]). C is left alone: it calls through a pointer of a
+  [expr.call]). So, too, is its callee read only from a vtable such an
+  object may hold, during its construction and destruction too
+  ([class.cdtor]): of a vtable group defined here (`_ZTV`, or a
+  construction vtable, `_ZTC`, which a VTT hands a base's constructor),
+  only an address point the module's `cir.vtable.address_point`s or VTTs
+  name, the slot within that vtable, of a group whose class is the static
+  class or derived from it, when the group has one class: the record of
+  the object every constructor or destructor that stores one of the
+  group's address points is handed (a record, not a name, which classes
+  of anonymous namespaces in two files may share); any other
+  object of known layout in the vptr's set is left out, and the outside's,
+  the C++ ABI's, a declared vtable and storage of no known layout are kept
+  as they were. C is left alone: it calls through a pointer of a
   compatible type, or of an unprototyped one. A program breaks the rule by
   calling a function through a pointer cast to another function type, or a
   virtual function on storage reinterpreted as another class.

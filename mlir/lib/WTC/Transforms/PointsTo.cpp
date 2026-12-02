@@ -185,6 +185,24 @@ private:
     };
     llvm::DenseSet<Object> moduleVtables;  // the vtables defined here
     llvm::DenseSet<Object> declaredTables;            // the vtables only declared here
+    // The address points of each vtable group defined here, by byte
+    // offset: where a cir.vtable.address_point or a VTT's entry points.
+    llvm::DenseMap<Object, llvm::SmallVector<uint64_t, 4>> addressPoints;
+    void addAddressPoint(llvm::StringRef sym, int64_t off);
+    // Byte offset of an address point (a vtable's index in its group, and
+    // the slot within it) in the group's record.
+    int64_t addressPointOffset(llvm::StringRef sym, int64_t index, int64_t slot);
+    // The filter kinds of virtual calls' vptrs: the call's static class
+    // and its slot.
+    llvm::DenseMap<unsigned, std::pair<cir::RecordType, uint64_t>> vptrKinds;
+    // Whether a vptr location may be one an object of a class derived from
+    // `c` holds, read at slot `slot`.
+    bool vptrMay(Loc l, cir::RecordType c, uint64_t slot);
+    // The class a vtable group is for: the object's class of every
+    // constructor or destructor that stores one of its address points, when
+    // they are one record; none otherwise (the group is then not filtered).
+    cir::RecordType vtableClass(Object o);
+    llvm::DenseMap<Object, llvm::SmallVector<cir::RecordType, 2>> vtableStorers;
     // The constructors of the complete objects constructed in each object:
     // a constructor called on an object that is no base subobject of
     // another's being constructed.
@@ -710,6 +728,53 @@ std::optional<unsigned> PointsTo::Builder::thisArg(cir::FuncOp g) {
         break;
     }
     return thisArgs[g];
+}
+
+int64_t PointsTo::Builder::addressPointOffset(llvm::StringRef sym, int64_t index, int64_t slot) {
+    auto g = module.lookupSymbol<cir::GlobalOp>(sym);
+    auto r = g ? dyn_cast<cir::RecordType>(g.getSymType()) : cir::RecordType();
+    int64_t off = slot * 8;
+    if (r && !r.isIncomplete() && unsigned(index) < r.getNumElements()) off += int64_t(memberOffset(r, index));
+    return off;
+}
+
+void PointsTo::Builder::addAddressPoint(llvm::StringRef sym, int64_t off) {
+    if (!sym.starts_with("_ZTV") && !sym.starts_with("_ZTC")) return;
+    auto g = module.lookupSymbol<cir::GlobalOp>(sym);
+    if (!g || g.isDeclaration() || off < 0) return;
+    auto &points = addressPoints[globalObject(sym)];
+    if (!llvm::is_contained(points, uint64_t(off))) points.push_back(uint64_t(off));
+}
+
+cir::RecordType PointsTo::Builder::vtableClass(Object o) {
+    auto it = vtableStorers.find(o);
+    if (it == vtableStorers.end() || it->second.size() != 1) return cir::RecordType();
+    return it->second.front();
+}
+
+bool PointsTo::Builder::vptrMay(Loc l, cir::RecordType c, uint64_t slot) {
+    // The outside's, the C++ ABI's, anything of no known layout: as before.
+    if (l == s.anything || isMade(l) || l == abi || l == runtimeStorage) return true;
+    const Object o = s.objectOf(l);
+    if (declaredTables.contains(o)) return true;
+    if (!moduleVtables.contains(o)) return types.find(o) == types.end();
+    // A vtable group defined here: a vptr points at an address point of one
+    // of its vtables, and the slot lies within that vtable.
+    if (!s.isCollapsed(o)) {
+        const uint64_t off = s.offsetOf(l);
+        auto ap = addressPoints.find(o);
+        if (ap != addressPoints.end() && !llvm::is_contained(ap->second, off)) return false;
+        auto t = types.find(o);
+        auto r = t != types.end() ? dyn_cast<cir::RecordType>(t->second) : cir::RecordType();
+        if (r && !r.isIncomplete())
+            for (unsigned i = 0; i < r.getNumElements(); ++i) {
+                const uint64_t mo = memberOffset(r, i), ms = sizeOf(r.getElementType(i));
+                if (off >= mo && off < mo + ms && off + (slot + 1) * 8 > mo + ms) return false;
+            }
+    }
+    // Of a class derived from the call's, when the group's class is known.
+    cir::RecordType v = vtableClass(o);
+    return !v || sameClass(v, c) || mayContain(v, c, /*storage=*/false);
 }
 
 bool PointsTo::Builder::emptyClass(cir::RecordType c) {
@@ -1729,8 +1794,24 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
     if (auto d = dyn_cast<cir::DerivedClassAddrOp>(op))
         return s.field(N(d.getBaseAddr()), result(), -int64_t(d.getOffset().getZExtValue()));
     if (auto vp = dyn_cast<cir::VTableGetVPtrOp>(op)) return s.copy(N(vp.getSrc()), result());
-    if (auto vf = dyn_cast<cir::VTableGetVirtualFnAddrOp>(op))
-        return s.field(N(vf.getVptr()), result(), int64_t(vf.getIndex()) * 8);
+    if (auto vf = dyn_cast<cir::VTableGetVirtualFnAddrOp>(op)) {
+        // The slot is read only from a vtable an object of the call's class
+        // may hold (docs/lifting.md, "A call reaches only a function of its
+        // type"): other known objects in the vptr's set are left out.
+        const int64_t slot = int64_t(vf.getIndex());
+        cir::RecordType c;
+        if (auto p1 = dyn_cast<cir::PointerType>(vf.getType()))
+            if (auto p2 = dyn_cast<cir::PointerType>(p1.getPointee()))
+                if (auto ft = dyn_cast<cir::FuncType>(p2.getPointee()); ft && !ft.getInputs().empty())
+                    if (auto pt = dyn_cast<cir::PointerType>(ft.getInputs()[0]))
+                        c = dyn_cast<cir::RecordType>(pt.getPointee());
+        if (!cxx || !c) return s.field(N(vf.getVptr()), result(), slot * 8);
+        const unsigned kind = nextClass++;
+        vptrKinds[kind] = {c, uint64_t(slot)};
+        const Node vptrs = s.addNode();
+        s.filter(N(vf.getVptr()), vptrs, kind);
+        return s.field(vptrs, result(), slot * 8);
+    }
     if (isa<cir::AtomicFetchOp, cir::AtomicXchgOp, cir::AtomicCmpXchgOp>(op) && op->getNumOperands() > 0) {
         const Node p = N(op->getOperand(0));
         for (Value v : op->getOperands().drop_front()) s.store(p, N(v));
@@ -1856,7 +1937,10 @@ void PointsTo::Builder::build() {
         lang.print(os);
         cxx = s.settings().typeFilters && os.str().find("cxx") != std::string::npos;
     }
-    s.setFilter([this](unsigned kind, Loc l) { return mayBe(l, classRecord[kind]); });
+    s.setFilter([this](unsigned kind, Loc l) {
+        if (auto it = vptrKinds.find(kind); it != vptrKinds.end()) return vptrMay(l, it->second.first, it->second.second);
+        return mayBe(l, classRecord[kind]);
+    });
     // The outside: what it can name, and what it makes, which it names
     // too; what is stored through "anything" may be stored into it.
     outside = s.addNode();
@@ -1874,6 +1958,32 @@ void PointsTo::Builder::build() {
     runtimeObject = s.addOpaqueObject("runtime", true);
     runtimeStorage = s.firstLocation(runtimeObject);
     module->walk([&](Operation *op) {
+        if (auto vt = dyn_cast<cir::VTableAddrPointOp>(op)) {
+            addAddressPoint(vt.getName(), addressPointOffset(vt.getName(), vt.getAddressPoint().getIndex(),
+                                                             vt.getAddressPoint().getOffset()));
+            // A constructor or destructor stores its class's group into its
+            // object: the group is that class's. A record type is the class
+            // itself, not its name, which two units' classes of anonymous
+            // namespaces may share.
+            auto g = vt->getParentOfType<cir::FuncOp>();
+            auto self = g && (g.isCxxConstructor() || g.isCxxDestructor()) && g.getNumArguments() > 0
+                            ? dyn_cast<cir::PointerType>(g.getArgument(0).getType())
+                            : cir::PointerType();
+            auto rec = self ? dyn_cast<cir::RecordType>(self.getPointee()) : cir::RecordType();
+            auto sym = module.lookupSymbol<cir::GlobalOp>(vt.getName());
+            if (sym && !sym.isDeclaration()) {
+                auto &storers = vtableStorers[globalObject(vt.getName())];
+                if (!rec) storers.push_back(cir::RecordType()), storers.push_back(cir::RecordType());
+                else if (!llvm::is_contained(storers, rec)) storers.push_back(rec);
+            }
+        }
+        if (auto g = dyn_cast<cir::GlobalOp>(op); g && g.getSymName().starts_with("_ZTT") && g.getInitialValue())
+            g.getInitialValue()->walk([&](cir::GlobalViewAttr gv) {
+                auto idx = gv.getIndices();
+                const int64_t i0 = idx && idx.size() > 0 ? cast<IntegerAttr>(idx[0]).getInt() : 0;
+                const int64_t i1 = idx && idx.size() > 1 ? cast<IntegerAttr>(idx[1]).getInt() : 0;
+                addAddressPoint(gv.getSymbol().getValue(), addressPointOffset(gv.getSymbol().getValue(), i0, i1));
+            });
         for (NamedAttribute a : op->getAttrs())
             a.getValue().walk([&](cir::MethodAttr m) { virtualMethods |= !m.getSymbol(); });
     });
