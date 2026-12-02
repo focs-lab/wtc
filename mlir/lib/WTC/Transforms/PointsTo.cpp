@@ -300,6 +300,8 @@ private:
     // its parameters' types are the function pointer's.
     bool pointerMayCall(Operation *op, cir::FuncOp fn);
     static bool virtualCall(Operation *op);
+    // Whether a load is one of the C++ ABI's reads of a vtable.
+    static bool abiRead(cir::LoadOp ld);
     // Whether a virtual call may reach `fn`: its class is the call's static
     // class or derives from it.
     bool virtualMayCall(Operation *op, cir::FuncOp fn);
@@ -660,7 +662,12 @@ void PointsTo::Builder::global(cir::GlobalOp g) {
     // data: no root, and what it holds is the library's.
     const bool abiData =
         sym.starts_with("_ZTV") || sym.starts_with("_ZTI") || sym.starts_with("_ZTS") || sym.starts_with("_ZTT");
-    if (!g.isDeclaration() && (sym.starts_with("_ZTV") || sym.starts_with("_ZTC"))) moduleVtables.insert(o);
+    if (!g.isDeclaration() && (sym.starts_with("_ZTV") || sym.starts_with("_ZTC"))) {
+        moduleVtables.insert(o);
+        // The program reads a vtable only by the C++ ABI's reads
+        // (docs/lifting.md, "A vtable is read only by the C++ ABI").
+        if (cxx) s.table(o);
+    }
     if (g.isDeclaration() && sym.starts_with("_ZTV")) declaredTables.insert(o);
     if (g.isDeclaration() && abiData) {
         readOnly.insert(o);
@@ -1466,6 +1473,34 @@ bool PointsTo::Builder::pointerMayCall(Operation *op, cir::FuncOp fn) {
     return true;
 }
 
+bool PointsTo::Builder::abiRead(cir::LoadOp ld) {
+    // A function pointer read is a slot of a vtable when it is one (a
+    // virtual call, or a pointer to a virtual member function, whose slot
+    // ClangIR reads by a byte offset from the vptr).
+    if (auto p = dyn_cast<cir::PointerType>(ld.getType()); p && isa<cir::FuncType>(p.getPointee())) return true;
+    // Otherwise a read at an address made from a vptr: a slot, the
+    // type_info (typeid), offset-to-top (dynamic_cast to void *) or a
+    // virtual base's offset (a conversion to it).
+    Value v = ld.getAddr();
+    for (unsigned hop = 0; v && hop < 16; ++hop) {
+        Operation *d = v.getDefiningOp();
+        if (!d) return false;
+        if (isa<cir::VTableGetVirtualFnAddrOp, cir::VTableGetTypeInfoOp>(d)) return true;
+        if (auto c = dyn_cast<cir::CastOp>(d)) {
+            v = c.getSrc();
+            continue;
+        }
+        if (auto ps = dyn_cast<cir::PtrStrideOp>(d)) {
+            v = ps.getBase();
+            continue;
+        }
+        if (auto l = dyn_cast<cir::LoadOp>(d))
+            return isa<cir::VPtrType>(l.getType()) || l.getAddr().getDefiningOp<cir::VTableGetVPtrOp>();
+        return false;
+    }
+    return false;
+}
+
 bool PointsTo::Builder::reinterprets(Value v, unsigned depth) {
     llvm::SmallPtrSet<Operation *, 8> slots;
     return reinterprets(v, depth, slots);
@@ -1650,7 +1685,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
         if (virtualMethods) {
             const Node vptr = s.addNode();
             s.load(obj, vptr);
-            s.loadRange(vptr, callee, 0);
+            s.loadRange(vptr, callee, 0, /*abi=*/true);
         }
         // The object adjusted to the class of the member function: a base
         // subobject of it, any one.
@@ -1745,7 +1780,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
     if (auto ld = dyn_cast<cir::LoadOp>(op)) {
         if (isRecord(ld.getType()))
             return s.copyBytes(temporary(op, ld.getType()), N(ld.getAddr()), sizeOf(ld.getType()));
-        return s.load(N(ld.getAddr()), result());
+        return s.load(N(ld.getAddr()), result(), abiRead(ld));
     }
     if (auto st = dyn_cast<cir::StoreOp>(op)) {
         if (isRecord(st.getValue().getType()))

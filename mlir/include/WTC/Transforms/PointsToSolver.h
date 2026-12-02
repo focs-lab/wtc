@@ -142,6 +142,11 @@ public:
     // or a copy into it adds nothing to what its locations hold. What the
     // client puts there itself (addressOf on its contents) it holds.
     void readOnly(Object o) { objects[o].readOnly = true; }
+    // A table only the C++ ABI's reads read (a vtable group): a load, a
+    // range read or a copy of bytes reads nothing from it unless it is one
+    // of those (load or loadRange with `abi`).
+    void table(Object o) { objects[o].table = true; }
+    bool isTable(Object o) const { return objects[o].table; }
     bool isReadOnly(Object o) const { return objects[o].readOnly; }
 
     Node addNode();
@@ -149,12 +154,12 @@ public:
 
     void addressOf(Node n, Loc l);
     void copy(Node from, Node to);
-    void load(Node ptr, Node dst);
+    void load(Node ptr, Node dst, bool abi = false);
     void store(Node ptr, Node src);
     void field(Node ptr, Node dst, int64_t offset);
     void fieldAnywhere(Node ptr, Node dst);
     void stride(Node ptr, Node dst, bool bytes, bool reinterpreting = true);
-    void loadRange(Node ptr, Node dst, uint64_t length);
+    void loadRange(Node ptr, Node dst, uint64_t length, bool abi = false);
     void storeRange(Node ptr, Node src, uint64_t length);
     void copyBytes(Node dstPtr, Node srcPtr, uint64_t length);
     void onLocation(Node ptr, std::function<void(Loc)> f);
@@ -254,6 +259,7 @@ private:
         uint64_t size = 0;
         bool collapsed = false;
         bool readOnly = false;  // nobody writes into it (readOnly)
+        bool table = false;     // read only by the C++ ABI's reads (table)
         const char *why = nullptr;  // what collapsed it
         unsigned whySite = kNone;   // the site of the constraint that did
         std::vector<std::pair<uint64_t, Loc>> fields;  // by offset, ascending
@@ -275,6 +281,7 @@ private:
         uint64_t length = 0;
         unsigned callback = kNone;
         unsigned site = kNone;  // the client's, for diagnostics
+        bool abi = false;       // a read of the C++ ABI's, which reads tables too
     };
 
     Options options;

@@ -154,10 +154,12 @@ void Solver::addConstraint(Node n, Constraint c, bool applyNow) {
 void Solver::addressOf(Node n, Loc l) { add(n, l); }
 void Solver::copy(Node from, Node to) { edge(from, to); }
 
-void Solver::load(Node ptr, Node dst) {
+void Solver::load(Node ptr, Node dst, bool abi) {
     loads.push_back(dst);
     if (storedAnywhere) edge(contents(anything), dst);
-    addConstraint(ptr, {Kind::Load, ptr, dst});
+    Constraint c{Kind::Load, ptr, dst};
+    c.abi = abi;
+    addConstraint(ptr, c);
 }
 
 void Solver::store(Node ptr, Node src) { addConstraint(ptr, {Kind::Store, ptr, src}); }
@@ -174,11 +176,12 @@ void Solver::stride(Node ptr, Node dst, bool bytes, bool reinterpreting) {
     addConstraint(ptr, {!bytes ? Kind::Stride : reinterpreting ? Kind::ByteStride : Kind::ByteWalk, ptr, dst});
 }
 
-void Solver::loadRange(Node ptr, Node dst, uint64_t length) {
+void Solver::loadRange(Node ptr, Node dst, uint64_t length, bool abi) {
     loads.push_back(dst);
     if (storedAnywhere) edge(contents(anything), dst);
     Constraint c{Kind::LoadRange, ptr, dst};
     c.length = length;
+    c.abi = abi;
     addConstraint(ptr, c);
 }
 
@@ -314,6 +317,7 @@ void Solver::copyPair(Loc dst, Loc src, uint64_t length) {
     ++counts.scanned;
     const Object od = objectOf(dst), os = objectOf(src);
     if (dst != anything && isReadOnly(od)) return;
+    if (src != anything && objects[os].table) return;  // a table is read only by the ABI's reads
     if (src == anything) {
         // Bytes from anywhere: the destination's fields may hold anything.
         for (Loc t : bytesFrom(dst, length)) add(contents(t), anything);
@@ -386,6 +390,7 @@ void Solver::apply(const Constraint &c, Loc l) {
     switch (c.kind) {
     case Kind::Load:
         if (l == anything) return add(c.other, anything);
+        if (!c.abi && objects[objectOf(l)].table) return;
         return edge(contents(l), c.other);
     case Kind::Store:
         if (l == anything) {
@@ -444,6 +449,7 @@ void Solver::apply(const Constraint &c, Loc l) {
     }
     case Kind::LoadRange:
         if (l == anything) return add(c.other, anything);
+        if (!c.abi && objects[objectOf(l)].table) return;
         for (Loc x : bytesFrom(l, c.length)) edge(contents(x), c.other);
         return;
     case Kind::StoreRange:

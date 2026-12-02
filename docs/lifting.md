@@ -713,6 +713,22 @@ pass decides that a program is inside that contract.
   compatible type, or of an unprototyped one. A program breaks the rule by
   calling a function through a pointer cast to another function type, or a
   virtual function on storage reinterpreted as another class.
+- **A vtable is read only by the C++ ABI** (from "The program is free of
+  undefined behaviour"; since 2 Dec 2026). A vtable group is no object of
+  the program's: nothing in C++ names one, and the program reaches one
+  only through a vptr, which the ABI reads. So in C++ a load, a range read
+  or a copy of bytes through a pointer that may point into a vtable group
+  defined here (`_ZTV`, `_ZTC`) reads nothing from it, unless it is one of
+  the ABI's reads: a virtual call's slot (`cir.vtable.get_virtual_fn_addr`),
+  a pointer to a virtual member function's slot (a function pointer read
+  at a byte offset from the vptr), `typeid`'s `type_info`
+  (`cir.vtable.get_type_info`, or the slot before the address point),
+  `dynamic_cast`'s offset-to-top and a conversion's virtual base offset
+  (reads at an address made from a loaded vptr). A pointer to a vtable is
+  still a pointer: an object copied, or a vptr loaded, carries it. The
+  outside, which the program may hand an object, reads what it likes. A
+  program breaks the rule by reading a vtable's bytes itself, through a
+  vptr it reads as data.
 - **No address is rebuilt from values selected by its bits.** A soundy
   assumption of its own. The analyses follow an address through what the
   program computes from it: the pointer, an integer made from it, and
