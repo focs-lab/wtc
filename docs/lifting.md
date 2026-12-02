@@ -724,7 +724,8 @@ pass decides that a program is inside that contract.
   at a byte offset from the vptr), `typeid`'s `type_info`
   (`cir.vtable.get_type_info`, or the slot before the address point),
   `dynamic_cast`'s offset-to-top and a conversion's virtual base offset
-  (reads at an address made from a loaded vptr). A pointer to a vtable is
+  (reads at an address made from a loaded vptr, or whose origin is not
+  followed: a block's argument, a select or a conditional's result). A pointer to a vtable is
   still a pointer: an object copied, or a vptr loaded, carries it. The
   outside, which the program may hand an object, reads what it likes. A
   program breaks the rule by reading a vtable's bytes itself, through a

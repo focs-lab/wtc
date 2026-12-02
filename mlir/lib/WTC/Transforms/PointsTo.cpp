@@ -1480,11 +1480,15 @@ bool PointsTo::Builder::abiRead(cir::LoadOp ld) {
     if (auto p = dyn_cast<cir::PointerType>(ld.getType()); p && isa<cir::FuncType>(p.getPointee())) return true;
     // Otherwise a read at an address made from a vptr: a slot, the
     // type_info (typeid), offset-to-top (dynamic_cast to void *) or a
-    // virtual base's offset (a conversion to it).
+    // virtual base's offset (a conversion to it). An address whose origin
+    // is not followed (a block's argument, a select, a conditional's
+    // result, a chain too long) may be one of these, and is taken for one.
     Value v = ld.getAddr();
-    for (unsigned hop = 0; v && hop < 16; ++hop) {
+    for (unsigned hop = 0; v; ++hop) {
+        if (hop >= 16) return true;
         Operation *d = v.getDefiningOp();
-        if (!d) return false;
+        if (!d) return true;
+        if (isa<cir::SelectOp, cir::TernaryOp>(d)) return true;
         if (isa<cir::VTableGetVirtualFnAddrOp, cir::VTableGetTypeInfoOp>(d)) return true;
         if (auto c = dyn_cast<cir::CastOp>(d)) {
             v = c.getSrc();
