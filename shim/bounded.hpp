@@ -3,14 +3,92 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <type_traits>
 #include <utility>
 
 #include "topology.hpp"
 #include "../runtime/bounded_ring.hpp"
 #include "../runtime/index_ring.hpp"
+#include "../runtime/recycle_ring.hpp"
 #include "../runtime/waiter.hpp"
 
 namespace wtc {
+
+namespace detail {
+
+// A bounded queue's recycling hooks (see bounded below). Only a queue of
+// pointers has them: a queue of anything else carries no pool and no
+// hook, so its layout and every module that uses it are as they were.
+template <class Queue, bool Pointers>
+class recycle_hooks {};
+
+template <class Queue>
+class recycle_hooks<Queue, true> {
+public:
+    // gnu::used: the compiler calls them where it has proved the program
+    // allows it, so they must be in every module that uses the queue,
+    // called or not, as the batch's are in wtc::queue's. None names the
+    // queue in what it prints, so that the queue's address reaches no
+    // function outside the program.
+    //
+    // recycle_fill builds the pool, with every block it will hand out, on
+    // the thread that built the queue and before the queue is shared: size
+    // is the objects' size, kind the allocator replaced (rt::recycle_kind),
+    // held the most objects outside the queue at once. A second fill, or a
+    // fill of a queue built to overrun, aborts.
+    [[gnu::used, clang::annotate("wtc_queue_recycle_fill")]]
+    void recycle_fill(std::size_t size, int kind, std::size_t held) {
+        if (pool_ || overrun_) {
+            std::fprintf(stderr, "wtc: recycle contract violated: %s\n",
+                         pool_ ? "a second fill of a queue's pool" : "a pool for a queue built to overrun");
+            std::abort();
+        }
+        pool_ = new rt::recycle_ring(static_cast<Queue*>(this)->capacity() + held, size,
+                                     static_cast<rt::recycle_kind>(kind));
+    }
+
+    // In place of the producer's allocation of size bytes: a block of the
+    // pool. Never allocates; aborts if the pool is empty.
+    //
+    // size is the compiler's to keep within the pool's blocks: it passes
+    // the constant size of the allocation it replaced, the same constant
+    // it filled the pool with, and refuses to recycle an allocation whose
+    // size is not a constant (malloc(n) for a computed n). Only WTC_CHECK
+    // checks it. Without, a take larger than the blocks is handed one, and
+    // the object's writes past its end land in the next block.
+    [[gnu::used, clang::annotate("wtc_queue_recycle_take")]]
+    void* recycle_take(std::size_t size) {
+#ifdef WTC_CHECK
+        if (!pool_ || size > pool_->size()) {
+            std::fprintf(stderr, "wtc: recycle contract violated: a take of %zu bytes from a pool %s\n", size,
+                         pool_ ? "of smaller blocks" : "never filled");
+            std::abort();
+        }
+#else
+        (void)size;
+#endif
+        return pool_->take();
+    }
+
+    // In place of the consumer's deallocation: the block back to the pool.
+    [[gnu::used, clang::annotate("wtc_queue_recycle_give")]]
+    void recycle_give(void* p) { pool_->give(p); }
+
+protected:
+    ~recycle_hooks() { delete pool_; }
+    // Set by the queue's constructor, before the queue is shared.
+    void recycle_overrun(bool overrun) { overrun_ = overrun; }
+
+private:
+    bool overrun_ = false;
+    // Made by recycle_fill before the queue is shared, so written once and
+    // only read after.
+    rt::recycle_ring* pool_ = nullptr;
+};
+
+}  // namespace detail
 
 // A bounded queue: the substitute for a queue the program bounds itself
 // (docs/lifting.md, "The bound"). Its capacity is exact, as the original
@@ -68,13 +146,29 @@ namespace wtc {
 // no push waits for a pop; the many side's wait remains. They are
 // announced as well (offers_*_settled); a queue built to overrun keeps the
 // ring whatever its tag.
+//
+// A bounded queue of pointers may recycle the objects it carries, where the
+// compiler proves that every object pushed comes from one allocation on the
+// producer and every object popped reaches one deallocation on the consumer
+// (--wtc-recycle): it replaces the allocation with recycle_take and the
+// deallocation with recycle_give, and fills the queue's pool with
+// recycle_fill right after the queue is built. The pool
+// (runtime/recycle_ring.hpp) holds the queue's capacity plus the most
+// objects the producer and the consumer hold at once outside the queue,
+// which the compiler proves and passes, so that a take always finds a
+// block: neither calls the allocator, and there is no fallback to it. Its
+// one taker and one giver are the program's producer and consumer threads,
+// whatever the tag; a queue built to overrun is never recycled, since an
+// overrun drops an object out of the cycle. The hooks are
+// detail::recycle_hooks', which only a queue of pointers has.
 template <typename T>
-class bounded {
+class bounded : public detail::recycle_hooks<bounded<T>, std::is_pointer_v<T>> {
 public:
     static constexpr unsigned kIndexThreads = 128;
 
     bounded(topology tag, std::size_t capacity, bool overrun, rt::wait_policy policy)
         : tag_(tag), kind_(kindOf(tag, overrun)), not_empty_(policy), not_full_(policy) {
+        if constexpr (std::is_pointer_v<T>) this->recycle_overrun(overrun);
         offers_scq(static_cast<int>(topology::scq), kIndexThreads);
         if constexpr (rt::kCas2WaitFree) offers_wcq(static_cast<int>(topology::wcq), kIndexThreads);
         offers_spsc_settled(static_cast<int>(topology::spsc_settled));
