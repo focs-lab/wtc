@@ -278,7 +278,7 @@ private:
     bool mayContain(Type t, cir::RecordType c, bool storage = true, unsigned depth = 0);
     // Whether location `l` may be where an object of `c` begins: by the
     // layout of its object, or because a constructor of `c` ran there.
-    bool mayBe(Loc l, cir::RecordType c);
+    bool mayBe(Loc l, cir::RecordType c, bool bytes = true);
     // Whether a class is filtered at all: not a union, not empty (an empty
     // base may share its address with anything), complete.
     static bool filtered(cir::RecordType c) {
@@ -856,7 +856,7 @@ unsigned PointsTo::Builder::classOf(cir::RecordType c) {
     return classIds[c] = id;
 }
 
-bool PointsTo::Builder::mayBe(Loc l, cir::RecordType c) {
+bool PointsTo::Builder::mayBe(Loc l, cir::RecordType c, bool bytes) {
     if (l == s.anything || isMade(l) || l == abi || l == runtimeStorage) return true;
     const unsigned id = classOf(c);
     if (constructed.contains({id, l})) return true;
@@ -873,8 +873,11 @@ bool PointsTo::Builder::mayBe(Loc l, cir::RecordType c) {
     if (t == types.end()) return true;  // storage of no known layout
     // A constant's bytes are no storage for an object of the program's: it
     // holds the objects its type declares and no other.
-    const bool storage = !constants.contains(o);
+    // Without `bytes`, storage of bytes holds no object of the class but
+    // where the module constructed one (above).
+    const bool storage = bytes && !constants.contains(o);
     if (s.isCollapsed(o)) return mayContain(t->second, c, storage);
+    if (!bytes) return fits(t->second, s.offsetOf(l), c, storage);
     auto [it, fresh] = layoutSays.try_emplace({id, l}, false);
     if (fresh) it->second = fits(t->second, s.offsetOf(l), c, storage);
     return it->second;
@@ -2067,7 +2070,9 @@ void PointsTo::Builder::build() {
             // outside allocated).
             if (!it->second.second && (isMade(l) || o == abiObject || o == runtimeObject))
                 return constructed.contains({classOf(it->second.first), l});
-            return !filtered(it->second.first) || mayBe(l, it->second.first);
+            // Nor does the outside make one in storage of bytes it holds: a
+            // placement new there is the module's, a construction recorded.
+            return !filtered(it->second.first) || mayBe(l, it->second.first, /*bytes=*/it->second.second);
         }
         return mayBe(l, classRecord[kind]);
     });

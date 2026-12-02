@@ -745,8 +745,11 @@ pass decides that a program is inside that contract.
   the runtime's) passes too, except for a class only the program's own
   files have code for, and there it passes where the module constructs
   an object of the class (a constructor or a placement new runs on it):
-  the outside has no code that makes one. A class counts as such when
-  its vtables and the function have internal linkage (a class of an
+  the outside has no code that makes one, in storage of bytes it holds
+  neither (a placement new there is making one), so for such a class
+  storage of bytes the outside holds passes only where the module's own
+  constructions or conversions put the class. A class counts as such
+  when its vtables and the function have internal linkage (a class of an
   anonymous namespace, a closure type or a class local to a function of
   internal linkage, a template instantiated on one of these), or when
   they have vague linkage (`linkonce_odr`, `weak_odr`), the vtable's
