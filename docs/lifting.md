@@ -663,7 +663,8 @@ pass decides that a program is inside that contract.
   declares"), a union any member's, and storage of no known layout
   anything. A `type_info` defined here (`_ZTI`) is an object of a class
   derived from `std::type_info`, one of the C++ ABI's, of which ClangIR
-  gives no record, so it passes every filter (since 2 Dec 2026; before,
+  gives no record, so it passes the filter of `std::type_info` and of the
+  ABI's classes (`__cxxabiv1::`), and no other (since 2 Dec 2026; before,
   `typeid(*o).name()` on a type_info read from a vtable returned nothing).
   An empty class (ClangIR gives it a
   byte of padding and no other member) is not filtered at all: ClangIR's

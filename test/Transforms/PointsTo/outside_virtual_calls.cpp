@@ -8,11 +8,14 @@
 //   is the task the outside holds, not what the outside makes;
 //   Global, a class the outside could have code for: what the outside makes
 //   still reaches run()'s object, as before.
+// The type_info objects the outside holds are no task either: a type_info
+// is std::type_info's or one of the C++ ABI's classes'.
 // Before, LambdaTask's and Local's run() took only what the outside makes.
 //
 // RUN: %clangxx -std=c++17 -fclangir -emit-cir %s -o %t.cir
 // RUN: wtc-opt %t.cir --wtc-points-to -o /dev/null | FileCheck %s
 // RUN: wtc-opt %t.cir --wtc-points-to -o /dev/null | FileCheck %s --check-prefix=MADE
+// RUN: wtc-opt %t.cir --wtc-points-to -o /dev/null | FileCheck %s --check-prefix=TYPEINFO
 extern "C" void ext(const void *);
 int x, y, z;
 int *ga, *gg, *gc;
@@ -48,6 +51,8 @@ int main() {
 
 // CHECK-DAG: points-to: LambdaTask<{{.*}}>::run().this -> {{.*}}heap@{{.*}}{{$}}
 // CHECK-DAG: points-to: (anonymous namespace)::Local::run().this -> {{.*}}heap@{{.*}}{{$}}
+// TYPEINFO-NOT: points-to: LambdaTask<{{.*}}>::run().this -> {{.*}}_ZTI
+// TYPEINFO-NOT: points-to: (anonymous namespace)::Local::run().this -> {{.*}}_ZTI
 // MADE-NOT: points-to: LambdaTask<{{.*}}>::run().this -> {{.*}}outside
 // MADE-NOT: points-to: (anonymous namespace)::Local::run().this -> {{.*}}outside
 // CHECK-DAG: points-to: Global::run().this -> {{.*}}outside{{.*}}{{$}}
