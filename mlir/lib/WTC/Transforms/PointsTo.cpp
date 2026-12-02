@@ -168,6 +168,10 @@ private:
     // hold no data. ClangIR gives an empty class one byte of padding, and
     // leaves an empty base out of a derived class's record.
     static bool emptyClass(cir::RecordType c);
+    // A union whose members are only arrays of bytes and empty classes
+    // (std::aligned_storage's type): its largest array, which its layout
+    // is; otherwise t itself.
+    Type bytesOfUnion(Type t);
     // The constants defined here: no object is created in one but those
     // its type declares (docs/lifting.md, "A constant holds only the
     // objects its type declares").
@@ -430,6 +434,22 @@ uint64_t PointsTo::Builder::memberOffset(cir::RecordType r, unsigned i) {
     return it->second;
 }
 
+Type PointsTo::Builder::bytesOfUnion(Type t) {
+    auto r = dyn_cast<cir::RecordType>(t);
+    if (!r || r.isIncomplete() || !r.isUnion()) return t;
+    cir::ArrayType bytes;
+    for (Type m : r.getMembers()) {
+        if (auto a = dyn_cast<cir::ArrayType>(m)) {
+            auto e = dyn_cast<cir::IntType>(a.getElementType());
+            if (!e || e.getWidth() != 8) return t;
+            if (!bytes || sizeOf(a) > sizeOf(bytes)) bytes = a;
+            continue;
+        }
+        if (!emptyClass(dyn_cast<cir::RecordType>(m))) return t;
+    }
+    return bytes ? Type(bytes) : t;
+}
+
 bool PointsTo::Builder::spread(cir::ArrayType a, bool vtable) {
     if (vtable) return true;
     auto e = dyn_cast<cir::IntType>(a.getElementType());
@@ -438,6 +458,7 @@ bool PointsTo::Builder::spread(cir::ArrayType a, bool vtable) {
 
 void PointsTo::Builder::fieldsOf(Type t, uint64_t base, bool vtable, std::vector<uint64_t> &out, unsigned depth) {
     if (depth > 32) return;
+    t = bytesOfUnion(t);  // storage of bytes, laid out as its array
     if (auto a = dyn_cast<cir::ArrayType>(t)) {
         const uint64_t es = sizeOf(a.getElementType()), size = sizeOf(a);
         if (!es || !spread(a, vtable)) return fieldsOf(a.getElementType(), base, vtable, out, depth + 1);
@@ -448,8 +469,8 @@ void PointsTo::Builder::fieldsOf(Type t, uint64_t base, bool vtable, std::vector
         for (uint64_t off = 0; off < size; off += es) fieldsOf(a.getElementType(), base + off, vtable, out, depth + 1);
         return;
     }
-    // A union's members overlap, laid out each its own way: its bytes are
-    // one location.
+    // Any other union's members overlap, laid out each its own way: its
+    // bytes are one location.
     if (auto r = dyn_cast<cir::RecordType>(t); r && !r.isIncomplete() && !r.isUnion()) {
         for (unsigned i = 0; i < r.getNumElements(); ++i)
             fieldsOf(r.getElementType(i), base + memberOffset(r, i), vtable, out, depth + 1);
@@ -464,6 +485,7 @@ int64_t PointsTo::Builder::normalize(Type t, int64_t off, bool vtable) {
     if (size && uint64_t(off) >= size) return Solver::kNoOffset;
     int64_t base = 0;
     for (unsigned depth = 0; t && depth < 32; ++depth) {
+        t = bytesOfUnion(t);
         if (auto a = dyn_cast<cir::ArrayType>(t)) {
             const uint64_t es = sizeOf(a.getElementType());
             if (!es) break;
@@ -499,6 +521,7 @@ std::pair<uint64_t, uint64_t> PointsTo::Builder::spreadAt(Type t, uint64_t off, 
     // chain; its outermost is the largest subobject that begins there.
     uint64_t base = 0, chainBegin = 0, chainEnd = sizeOf(t);
     for (unsigned depth = 0; t && depth < 32; ++depth) {
+        t = bytesOfUnion(t);
         if (auto a = dyn_cast<cir::ArrayType>(t)) {
             const uint64_t es = sizeOf(a.getElementType());
             if (!es) return {0, 0};

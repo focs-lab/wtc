@@ -441,10 +441,15 @@ pass decides that a program is inside that contract.
   pointer arithmetic on the member's type). A program that steps a typed
   pointer from one member to another breaks it.
 - **The layout rules (sound).** A union's bytes are one location, which
-  stands for every byte of it. Storage of bytes up to 4,096 bytes keeps
-  cells of a pointer's size apart, and a vtable's, a construction vtable's
-  and a VTT's slots are apart. A record value is a temporary of its own
-  type. A copy and a range follow every byte, from every offset a location
+  stands for every byte of it, unless its members are only arrays of
+  bytes and empty classes (std::aligned_storage's type, in which
+  std::make_shared, std::promise and the nodes of std::unordered_map
+  construct their objects): such a union is storage of bytes, laid out
+  as its largest array, by the rule for storage of bytes that follows
+  (since 2 Dec 2026). Storage of bytes up to 4,096 bytes keeps cells of
+  a pointer's size apart, and a vtable's, a construction vtable's and a
+  VTT's slots are apart. A record value is a temporary of its own type.
+  A copy and a range follow every byte, from every offset a location
   stands for. Any of these, broken, only refuses more.
 - **A byte pointer handed in walks its object; one the module makes from
   another type collapses it (sound).** A byte pointer's stride outside
