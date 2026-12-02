@@ -15,9 +15,15 @@
 // The fuzzer's check is the solver's contract: every constraint holds of
 // the final sets (a location's collapsed object stands for all of its
 // locations; a copy past an object's end, undefined, need not be followed).
-// A violation is a fact the solution lacks; WTC_FUZZ_DUMP=1 prints the
-// first few violated copies.
+// Some objects are tables (vtable groups), which only the reads marked as
+// the C++ ABI's read: the check demands a table's contents only of those,
+// and, when none of them may point into a table, that a location only a
+// table holds reaches no other node. A violation is a fact the solution
+// lacks, or a table read otherwise; WTC_FUZZ_DUMP=1 prints the first few
+// violated copies.
 #include "WTC/Transforms/PointsToSolver.h"
+
+#include "llvm/ADT/DenseSet.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -58,7 +64,7 @@ int mergeGoneMidway(bool keepHas) {
 }
 
 // What kind each violated constraint was, over a run.
-unsigned violatedKinds[10];
+unsigned violatedKinds[11];
 
 // One random system; the number of constraints its solution violates.
 unsigned fuzz(unsigned seed) {
@@ -75,18 +81,33 @@ unsigned fuzz(unsigned seed) {
         std::vector<uint64_t> offs;
         for (unsigned f = 0; f < nf; ++f) offs.push_back(8 * f);
         const Object o = s.addObject(offs, 8 * nf, "o" + std::to_string(i));
+        // Some objects are tables (vtable groups) only the ABI's reads read.
+        if (R(4) == 0) s.table(o);
         for (unsigned f = 0; f < nf; ++f) locs.push_back(s.location(o, 8 * f));
+    }
+    // A location only a table holds: what reads it can only have read the
+    // table, with one of the ABI's reads.
+    Loc secret = kNone, inTable = kNone;
+    for (Loc l : locs)
+        if (s.isTable(s.objectOf(l)) && inTable == kNone && R(2)) inTable = l;
+    if (inTable != kNone) {
+        secret = s.firstLocation(s.addObject({0}, 8, "secret"));
+        s.addressOf(s.contents(inTable), secret);
     }
     std::vector<Node> nodes;
     for (unsigned i = 0, k = 6 + R(10); i < k; ++i) nodes.push_back(s.addNode());
-    for (Loc l : locs) nodes.push_back(s.contents(l));
+    // A table's contents are read only through its locations, by the reads
+    // the rule is about, never as a node of their own.
+    for (Loc l : locs)
+        if (!s.isTable(s.objectOf(l))) nodes.push_back(s.contents(l));
     auto N = [&]() { return nodes[R(nodes.size())]; };
     auto L = [&]() { return locs[R(locs.size())]; };
-    enum Kind { Copy, Load, Store, Field, FieldAnywhere, ByteStrideCollapse, ByteWalk, CopyBytes, LoadRange, StoreRange };
+    enum Kind { Copy, Load, Store, Field, FieldAnywhere, ByteStrideCollapse, ByteWalk, CopyBytes, LoadRange, StoreRange, TableRead };
     struct C {
         Kind kind;
         Node a, b;
         int64_t off;
+        bool abi = false;  // a read of the C++ ABI's, which reads tables
     };
     std::vector<C> rec;
     auto addSome = [&](unsigned k) {
@@ -103,8 +124,9 @@ unsigned fuzz(unsigned seed) {
             }
             case 4: {
                 const Node a = N(), b = N();
-                s.load(a, b);
-                rec.push_back({Load, a, b, 0});
+                const bool abi = R(3) == 0;
+                s.load(a, b, abi);
+                rec.push_back({Load, a, b, 0, abi});
                 break;
             }
             case 5: {
@@ -147,8 +169,9 @@ unsigned fuzz(unsigned seed) {
             case 10: {
                 const Node a = N(), b = N();
                 const uint64_t len = 8 * (1 + R(2));
-                s.loadRange(a, b, len);
-                rec.push_back({LoadRange, a, b, int64_t(len)});
+                const bool abi = R(3) == 0;
+                s.loadRange(a, b, len, abi);
+                rec.push_back({LoadRange, a, b, int64_t(len), abi});
                 break;
             }
             case 11: {
@@ -196,6 +219,7 @@ unsigned fuzz(unsigned seed) {
                 violations += !covers(c.b, l);
                 break;
             case Load:
+                if (s.isTable(o) && !c.abi) break;  // only the ABI's reads read a table
                 for (Loc x : s.holds(l)) violations += !covers(c.b, x);
                 break;
             case Store:
@@ -210,6 +234,7 @@ unsigned fuzz(unsigned seed) {
                 break;
             case LoadRange:
             case StoreRange:
+                if (c.kind == LoadRange && s.isTable(o) && !c.abi) break;
                 for (int64_t k = 0; k < c.off; ++k) {
                     const int64_t off = int64_t(s.offsetOf(l)) + k;
                     if (!s.isCollapsed(o) && s.location(o, off) == kNone) break;
@@ -226,6 +251,7 @@ unsigned fuzz(unsigned seed) {
                 if (pb.test(s.anything)) break;
                 for (Loc src : pb) {
                     const Object os = s.objectOf(src);
+                    if (s.isTable(os)) continue;  // a copy of bytes reads no table
                     const int64_t n = c.off ? c.off : int64_t(sizeOfObj(os)) - int64_t(s.offsetOf(src));
                     for (int64_t k = 0; k < n; ++k) {
                         const int64_t so = int64_t(s.offsetOf(src)) + k, d = int64_t(s.offsetOf(l)) + k;
@@ -256,6 +282,25 @@ unsigned fuzz(unsigned seed) {
             }
         }
         violatedKinds[c.kind] += violations - before;
+    }
+    // The rule's own invariant: when no ABI read may point into a table, the
+    // location only a table holds reaches no node but a table's contents.
+    if (secret != kNone) {
+        bool abiReadsTable = false;
+        for (const C &c : rec)
+            if (c.abi)
+                for (Loc l : s.pointsTo(c.a)) abiReadsTable |= l == s.anything || s.isTable(s.objectOf(l));
+        if (!abiReadsTable) {
+            llvm::DenseSet<Node> tableContents;
+            for (Loc l : locs)
+                if (s.isTable(s.objectOf(l))) tableContents.insert(s.representative(s.contents(l)));
+            unsigned leaks = 0;
+            for (Node n : nodes)
+                if (!tableContents.contains(s.representative(n)) && s.pointsTo(n).test(secret)) ++leaks;
+            violations += leaks;
+            violatedKinds[TableRead] += leaks;
+            if (leaks && getenv("WTC_FUZZ_DUMP")) std::printf("a table's location reached %u nodes\n", leaks);
+        }
     }
     return violations;
 }
@@ -335,7 +380,7 @@ int main(int argc, char **argv) {
         std::printf("seeds %u, with a violated constraint %u\n", total, bad);
         if (bad) {
             std::printf("violated, by kind (copy, load, store, field, field anywhere, collapsing stride, walk, copy of bytes, "
-                        "load of a range, store of a range):");
+                        "load of a range, store of a range, a table read by other than the ABI):");
             for (unsigned k : violatedKinds) std::printf(" %u", k);
             std::printf("\n");
         }
