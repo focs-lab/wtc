@@ -679,6 +679,20 @@ pass decides that a program is inside that contract.
   calling a member function, or reading a member, through a pointer to a
   class at an address where no object of it was built, which is undefined
   behaviour.
+- **A call reaches only a function of its type** (from "The program is
+  free of undefined behaviour"; since 2 Dec 2026). Calling a function
+  through a pointer to a function of another type is undefined
+  ([expr.call]), so in C++, as the type filters, a call through a
+  function pointer reaches a function of the module only if each of its
+  parameters' types is the pointer's (records compared by name, as the
+  filters compare classes; a variadic function or pointer is not
+  compared). A call through a pointer to a member function passes the
+  object as `void *` (the Itanium ABI's adjusted `this`), so a first
+  parameter of that type is not compared. A virtual call is not a call
+  through a function pointer here. C is left alone: it calls
+  through a pointer of a compatible type, or of an unprototyped one. A
+  program breaks the rule by calling a function through a pointer cast to
+  another function type.
 - **No address is rebuilt from values selected by its bits.** A soundy
   assumption of its own. The analyses follow an address through what the
   program computes from it: the pointer, an integer made from it, and

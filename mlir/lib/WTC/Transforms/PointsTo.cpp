@@ -275,6 +275,13 @@ private:
     // dst holds what src holds that may be an object of `c`.
     void filter(Node src, Node dst, cir::RecordType c);
     void constructs(Node self, cir::RecordType c, bool conversion = false);
+    // Whether two types are one, records by name (as the filters compare
+    // classes).
+    static bool sameType(Type a, Type b, unsigned depth = 0);
+    // Whether an indirect call that is not a virtual call may reach `fn`:
+    // its parameters' types are the function pointer's.
+    bool pointerMayCall(Operation *op, cir::FuncOp fn);
+    static bool virtualCall(Operation *op);
     // Pass what the filters held back that may now be of their class; whether
     // any was.
     bool releaseHeld();
@@ -1309,6 +1316,7 @@ void PointsTo::Builder::call(cir::CIRCallOpInterface c, cir::FuncOp f) {
             auto it = functionOf.find(s.objectOf(l));
             if (it == functionOf.end()) return;
             auto fn = cast<cir::FuncOp>(it->second);
+            if (cxx && !virtualCall(op) && !pointerMayCall(op, fn)) return;
             if (!linked.insert({op, fn}).second) return;
             callFunction(fn, args, results, op, f);
         });
@@ -1322,6 +1330,50 @@ void PointsTo::Builder::call(cir::CIRCallOpInterface c, cir::FuncOp f) {
     g = throughAliases(module, g);
     if (!g) return unknown(args, results, where(f), "a function the pass cannot find");
     callFunction(g, args, results, c, f);
+}
+
+bool PointsTo::Builder::sameType(Type a, Type b, unsigned depth) {
+    if (a == b || depth > 8) return true;
+    auto pa = dyn_cast<cir::PointerType>(a), pb = dyn_cast<cir::PointerType>(b);
+    if (pa && pb) return sameType(pa.getPointee(), pb.getPointee(), depth + 1);
+    auto ra = dyn_cast<cir::RecordType>(a);
+    if (ra && ra.getName()) return sameClass(b, ra);
+    auto aa = dyn_cast<cir::ArrayType>(a), ab = dyn_cast<cir::ArrayType>(b);
+    if (aa && ab) return aa.getSize() == ab.getSize() && sameType(aa.getElementType(), ab.getElementType(), depth + 1);
+    auto fa = dyn_cast<cir::FuncType>(a), fb = dyn_cast<cir::FuncType>(b);
+    if (fa && fb) {
+        if (fa.getInputs().size() != fb.getInputs().size()) return false;
+        for (auto [x, y] : llvm::zip(fa.getInputs(), fb.getInputs()))
+            if (!sameType(x, y, depth + 1)) return false;
+        return sameType(fa.getReturnType(), fb.getReturnType(), depth + 1);
+    }
+    return false;
+}
+
+bool PointsTo::Builder::virtualCall(Operation *op) {
+    // The callee read from a slot of a vtable.
+    auto ld = cast<cir::CIRCallOpInterface>(op).getIndirectCall().getDefiningOp<cir::LoadOp>();
+    return ld && ld.getAddr().getDefiningOp<cir::VTableGetVirtualFnAddrOp>();
+}
+
+bool PointsTo::Builder::pointerMayCall(Operation *op, cir::FuncOp fn) {
+    // A call through a pointer to a function of another type is undefined
+    // ([expr.call]): the call reaches a function only if each parameter's
+    // type is the pointer's. A call through a pointer to a member function
+    // passes the object as `void *` (the Itanium ABI's adjusted `this`), so
+    // a first parameter of that type is not compared.
+    auto c = cast<cir::CIRCallOpInterface>(op);
+    auto pt = dyn_cast<cir::PointerType>(c.getIndirectCall().getType());
+    auto ct = pt ? dyn_cast<cir::FuncType>(pt.getPointee()) : cir::FuncType();
+    if (!ct) return true;
+    cir::FuncType ft = fn.getFunctionType();
+    if (ct.isVarArg() || ft.isVarArg()) return true;
+    if (ct.getInputs().size() != ft.getInputs().size()) return false;
+    auto p0 = ct.getInputs().empty() ? cir::PointerType() : dyn_cast<cir::PointerType>(ct.getInputs()[0]);
+    const unsigned first = p0 && isa<cir::VoidType>(p0.getPointee()) ? 1 : 0;
+    for (unsigned i = first; i < ct.getInputs().size(); ++i)
+        if (!sameType(ct.getInputs()[i], ft.getInputs()[i])) return false;
+    return true;
 }
 
 bool PointsTo::Builder::reinterprets(Value v, unsigned depth) {
