@@ -688,11 +688,15 @@ pass decides that a program is inside that contract.
   filters compare classes; a variadic function or pointer is not
   compared). A call through a pointer to a member function passes the
   object as `void *` (the Itanium ABI's adjusted `this`), so a first
-  parameter of that type is not compared. A virtual call is not a call
-  through a function pointer here. C is left alone: it calls
-  through a pointer of a compatible type, or of an unprototyped one. A
-  program breaks the rule by calling a function through a pointer cast to
-  another function type.
+  parameter of that type is not compared. A virtual call
+  reaches only a member function of the call's static class or of a class
+  derived from it, one whose record may hold the static class as a
+  subobject (a thunk's object is its overrider's class): a virtual call on
+  an object of an unrelated class is undefined ([class.virtual],
+  [expr.call]). C is left alone: it calls through a pointer of a
+  compatible type, or of an unprototyped one. A program breaks the rule by
+  calling a function through a pointer cast to another function type, or a
+  virtual function on storage reinterpreted as another class.
 - **No address is rebuilt from values selected by its bits.** A soundy
   assumption of its own. The analyses follow an address through what the
   program computes from it: the pointer, an integer made from it, and

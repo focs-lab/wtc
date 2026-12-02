@@ -282,6 +282,9 @@ private:
     // its parameters' types are the function pointer's.
     bool pointerMayCall(Operation *op, cir::FuncOp fn);
     static bool virtualCall(Operation *op);
+    // Whether a virtual call may reach `fn`: its class is the call's static
+    // class or derives from it.
+    bool virtualMayCall(Operation *op, cir::FuncOp fn);
     // Pass what the filters held back that may now be of their class; whether
     // any was.
     bool releaseHeld();
@@ -1316,7 +1319,7 @@ void PointsTo::Builder::call(cir::CIRCallOpInterface c, cir::FuncOp f) {
             auto it = functionOf.find(s.objectOf(l));
             if (it == functionOf.end()) return;
             auto fn = cast<cir::FuncOp>(it->second);
-            if (cxx && !virtualCall(op) && !pointerMayCall(op, fn)) return;
+            if (cxx && !(virtualCall(op) ? virtualMayCall(op, fn) : pointerMayCall(op, fn))) return;
             if (!linked.insert({op, fn}).second) return;
             callFunction(fn, args, results, op, f);
         });
@@ -1354,6 +1357,24 @@ bool PointsTo::Builder::virtualCall(Operation *op) {
     // The callee read from a slot of a vtable.
     auto ld = cast<cir::CIRCallOpInterface>(op).getIndirectCall().getDefiningOp<cir::LoadOp>();
     return ld && ld.getAddr().getDefiningOp<cir::VTableGetVirtualFnAddrOp>();
+}
+
+bool PointsTo::Builder::virtualMayCall(Operation *op, cir::FuncOp fn) {
+    // A virtual call on an object whose dynamic type is not the call's
+    // static class or one derived from it is undefined ([expr.call],
+    // [class.virtual]): the callee is a member function of such a class
+    // (a thunk's object is its overrider's class), one that may hold the
+    // static class as a subobject.
+    auto c = cast<cir::CIRCallOpInterface>(op);
+    auto pt = dyn_cast<cir::PointerType>(c.getIndirectCall().getType());
+    auto ct = pt ? dyn_cast<cir::FuncType>(pt.getPointee()) : cir::FuncType();
+    cir::FuncType ft = fn.getFunctionType();
+    if (!ct || ct.getInputs().empty() || ft.getInputs().empty()) return true;
+    auto pc = dyn_cast<cir::PointerType>(ct.getInputs()[0]), pf = dyn_cast<cir::PointerType>(ft.getInputs()[0]);
+    auto rc = pc ? dyn_cast<cir::RecordType>(pc.getPointee()) : cir::RecordType();
+    auto rf = pf ? dyn_cast<cir::RecordType>(pf.getPointee()) : cir::RecordType();
+    if (!rc || !rf) return true;
+    return sameClass(rf, rc) || mayContain(rf, rc, /*storage=*/false);
 }
 
 bool PointsTo::Builder::pointerMayCall(Operation *op, cir::FuncOp fn) {
