@@ -42,6 +42,14 @@ enum class SemanticOpKind {
     QueueBatchBegin,
     QueuePushDeferred,
     QueueBatchEnd,
+    // The recycling of a bounded queue of pointers' objects (shim/bounded.hpp):
+    // the filling of its pool, and what the recycling pass puts in place of
+    // the producer's allocation and the consumer's deallocation. Calls, not
+    // dialect operations; named here so that every pass reads them as the
+    // shim's own functions, as the batch's are.
+    QueueRecycleFill,
+    QueueRecycleTake,
+    QueueRecycleGive,
     MutexLock,
     MutexUnlock,
     MutexBatchBegin,
