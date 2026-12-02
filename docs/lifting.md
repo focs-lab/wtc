@@ -635,7 +635,15 @@ pass decides that a program is inside that contract.
   placement new-expression is such a conversion, which the analysis cannot
   tell from a `static_cast`);
   storage of bytes may hold any class that fits, a union any member's, and
-  storage of no known layout anything. Classes are compared by name, so
+  storage of no known layout anything. An empty class (ClangIR gives it a
+  byte of padding and no other member) is not filtered at all: ClangIR's
+  record of a derived class leaves an empty base out of its members, and
+  an empty subobject may be at any offset, two of one class apart
+  ([intro.object]), reached by a conversion, a cast through `void *` to a
+  pointer-interconvertible base, or a pointer to a member function's
+  adjustment (since 2 Dec 2026; before, it was looked for among the
+  members, so its member functions lost the derived object unless storage
+  of bytes began where it was). Classes are compared by name, so
   that a module `wtc-link` joined, which may keep one class as several
   record types, filters them as one: the name less the suffixes added to
   it, the ".base" of a base subobject's layout and the ".u<N>" by which

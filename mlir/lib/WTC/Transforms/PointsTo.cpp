@@ -161,6 +161,10 @@ private:
     Loc runtimeStorage = kNone;
     Node madeNode = kNone, runtimeNode = kNone, threadsNode = kNone;
     llvm::DenseSet<Object> readOnly;
+    // Whether a class is empty: no member but padding, or members that
+    // hold no data. ClangIR gives an empty class one byte of padding, and
+    // leaves an empty base out of a derived class's record.
+    static bool emptyClass(cir::RecordType c);
     llvm::DenseSet<Operation *> exposedFunctions, unknownSites;
     llvm::DenseMap<Object, Type> types;  // a typed object's type (a heap object's element)
     RuntimeFiles runtimeFiles;
@@ -238,7 +242,7 @@ private:
     // Whether a class is filtered at all: not a union, not empty (an empty
     // base may share its address with anything), complete.
     static bool filtered(cir::RecordType c) {
-        return c && !c.isIncomplete() && !c.isUnion() && c.getNumElements() > 0;
+        return c && !c.isIncomplete() && !c.isUnion() && c.getNumElements() > 0 && !emptyClass(c);
     }
     // A class by its name, as a number; the record types of each.
     llvm::DenseMap<Type, unsigned> classIds;
@@ -685,6 +689,13 @@ std::optional<unsigned> PointsTo::Builder::thisArg(cir::FuncOp g) {
         break;
     }
     return thisArgs[g];
+}
+
+bool PointsTo::Builder::emptyClass(cir::RecordType c) {
+    if (!c || c.isIncomplete() || c.isUnion()) return false;
+    return llvm::all_of(c.getMemberKinds(), [](cir::RecordMemberKind k) {
+        return k == cir::RecordMemberKind::Pad || k == cir::RecordMemberKind::Empty;
+    });
 }
 
 bool PointsTo::Builder::mayContain(Type t, cir::RecordType c, unsigned depth) {
