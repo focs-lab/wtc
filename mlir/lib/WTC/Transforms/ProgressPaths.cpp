@@ -943,7 +943,19 @@ PathProgress PathComposer::call(cir::CallOp c) {
     std::optional<PathProgress> out;
     for (cir::FuncOp t : targets) {
         PathProgress p;
-        if (t.getBody().empty() || cir::isInterposableLinkage(t.getLinkage())) {
+        if (std::optional<SemanticOpKind> hook = recycleHook(t)) {
+            // A recycling hook answers for itself (Blocking.h). A take or a
+            // give is wait-free in at most three steps on shared memory:
+            // the other side's count, read only when its own copy says the
+            // pool is empty or full, the slot, and its own count published.
+            // A fill builds the pool, with the allocator.
+            if (*hook == SemanticOpKind::QueueRecycleFill) {
+                p = blocked(c, Level::blocking_df, "builds a queue's recycling pool, which calls the allocator");
+                p.alloc = Alloc::always();
+            } else {
+                p.bound = p.amortised = Bound::constant(3);
+            }
+        } else if (t.getBody().empty() || cir::isInterposableLinkage(t.getLinkage())) {
             if (auto ext = externalBlocking(t)) {
                 if (ext->kind == BlockingKind::MayThrow) continue;
                 p = blocked(c, Level::blocking_df, ext->what);

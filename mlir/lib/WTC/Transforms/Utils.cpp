@@ -191,6 +191,9 @@ SemanticOpKind getSemanticKind(cir::FuncOp funcOp) {
         if (name == "wtc_queue_batch_begin")  return SemanticOpKind::QueueBatchBegin;
         if (name == "wtc_queue_push_deferred") return SemanticOpKind::QueuePushDeferred;
         if (name == "wtc_queue_batch_end")    return SemanticOpKind::QueueBatchEnd;
+        if (name == "wtc_queue_recycle_fill") return SemanticOpKind::QueueRecycleFill;
+        if (name == "wtc_queue_recycle_take") return SemanticOpKind::QueueRecycleTake;
+        if (name == "wtc_queue_recycle_give") return SemanticOpKind::QueueRecycleGive;
         if (name == "wtc_mutex_lock")         return SemanticOpKind::MutexLock;
         if (name == "wtc_mutex_unlock")       return SemanticOpKind::MutexUnlock;
         if (name == "wtc_mutex_batch_begin")  return SemanticOpKind::MutexBatchBegin;
@@ -198,6 +201,17 @@ SemanticOpKind getSemanticKind(cir::FuncOp funcOp) {
         if (name == "wtc_mutex_batch_end")    return SemanticOpKind::MutexBatchEnd;
     }
     return SemanticOpKind::Unknown;
+}
+
+std::optional<SemanticOpKind> recycleHook(cir::FuncOp f) {
+    switch (const SemanticOpKind k = getSemanticKind(f)) {
+    case SemanticOpKind::QueueRecycleFill:
+    case SemanticOpKind::QueueRecycleTake:
+    case SemanticOpKind::QueueRecycleGive:
+        return k;
+    default:
+        return std::nullopt;
+    }
 }
 
 namespace {

@@ -420,6 +420,18 @@ std::optional<BlockingSite> BlockingQuery::callSite(cir::CallOp call) {
 }
 
 std::optional<BlockingSite> BlockingQuery::enter(Operation *from, cir::FuncOp t, bool nothrow) {
+    // The recycling hooks of a bounded queue of pointers answer for
+    // themselves, as a wtc operation does (shim/bounded.hpp,
+    // runtime/recycle_ring.hpp). A take and a give are wait-free, a fixed
+    // number of steps that call nothing; what their bodies do besides, on
+    // an empty or a full pool, is to report a broken contract and end the
+    // program. The answer assumes that contract (runtime/recycle_ring.hpp):
+    // nothing here proves it, and a program may call the hooks by hand. A
+    // fill builds the pool, with the allocator.
+    if (std::optional<SemanticOpKind> hook = recycleHook(t)) {
+        if (*hook != SemanticOpKind::QueueRecycleFill) return std::nullopt;
+        return site(from, BlockingKind::Allocates, "builds a queue's recycling pool, which calls the allocator");
+    }
     // A weak or non-ODR linkonce body, or a common or extern_weak
     // symbol, may be replaced at link time by another translation
     // unit's, which may do anything: such a body is not followed.
@@ -585,7 +597,7 @@ void BlockingQuery::forEachStep(cir::FuncOp g, bool inCallee, llvm::function_ref
             }
         }
         for (cir::FuncOp t : targets) {
-            if (t.getBody().empty() || cir::isInterposableLinkage(t.getLinkage())) {
+            if (recycleHook(t) || t.getBody().empty() || cir::isInterposableLinkage(t.getLinkage())) {
                 if (auto s = enter(call, t, call.getNothrow())) local(std::move(*s));
                 continue;
             }

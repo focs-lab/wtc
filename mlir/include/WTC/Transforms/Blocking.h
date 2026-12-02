@@ -18,6 +18,11 @@
 //     and the element's special members it runs (a push's copy or move
 //     constructor, a pop's move-assignment and destructor) are followed as
 //     calls the operation makes, since they run inside it;
+//   - so do the recycling hooks of a bounded queue of pointers
+//     (shim/bounded.hpp): a take and a give block in no way, and a fill
+//     calls the allocator. Their bodies are not followed: what they do
+//     besides is report a broken contract and end the program, and the
+//     answer assumes the contract (runtime/recycle_ring.hpp) holds;
 //   - a call to a function without a body here is read by its name: the
 //     allocator, the threading library, other waits (a System V
 //     semaphore, a file lock, a descriptor, a child, a signal, a DPDK

@@ -42,6 +42,14 @@ enum class SemanticOpKind {
     QueueBatchBegin,
     QueuePushDeferred,
     QueueBatchEnd,
+    // The recycling of a bounded queue of pointers' objects (shim/bounded.hpp):
+    // the filling of its pool, and what the recycling pass puts in place of
+    // the producer's allocation and the consumer's deallocation. Calls, not
+    // dialect operations; named here so that every pass reads them as the
+    // shim's own functions, as the batch's are.
+    QueueRecycleFill,
+    QueueRecycleTake,
+    QueueRecycleGive,
     MutexLock,
     MutexUnlock,
     MutexBatchBegin,
@@ -132,6 +140,12 @@ std::string mangledName(StringRef symbol);
 bool holdsByValue(mlir::Type t, mlir::Type of);
 
 SemanticOpKind getSemanticKind(cir::FuncOp funcOp);
+
+// Which recycling hook of a bounded queue of pointers the function is
+// (QueueRecycleFill, QueueRecycleTake or QueueRecycleGive), if it is one.
+// The progress check and the composition of a path's progress answer for
+// the hooks themselves, as for a wtc operation, and do not walk into them.
+std::optional<SemanticOpKind> recycleHook(cir::FuncOp f);
 
 // Queues of libraries the analysis has a model of, read from the callee's
 // name: DPDK's rte_ring and rte_mempool, and the single-producer
