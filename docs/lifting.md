@@ -446,7 +446,9 @@ pass decides that a program is inside that contract.
   std::make_shared, std::promise and the nodes of std::unordered_map
   construct their objects): such a union is storage of bytes, laid out
   as its largest array, by the rule for storage of bytes that follows
-  (since 2 Dec 2026). Storage of bytes up to 4,096 bytes keeps cells of
+  (since 2 Dec 2026); a pointer into it is not an element of that array,
+  so a byte pointer's stride from it is one outside storage of bytes
+  (since 3 Dec 2026). Storage of bytes up to 4,096 bytes keeps cells of
   a pointer's size apart, and a vtable's, a construction vtable's and a
   VTT's slots are apart. A record value is a temporary of its own type.
   A copy and a range follow every byte, from every offset a location
@@ -456,12 +458,15 @@ pass decides that a program is inside that contract.
   storage of bytes reaches every location of its object, which stay
   apart, when the pointer came in (a parameter, a load, a call's
   result); when the function made it from a pointer to another type (a
-  cast, container_of, offsetof), the object collapses to one location.
-  Came in means a parameter, a load from memory, a callee's result, or
-  the address of a member, a global or a local (a function's own
-  parameter, not another block's argument); a local slot the pointer is
-  kept in holds what its stores put there, a slot reached again from its
-  own stores (`*--tmp`) adding nothing, unless the slot is used
+  cast, container_of, offsetof), the object collapses to one location,
+  in storage of bytes too unless that storage spans the whole object or
+  is a vtable's (along which only the C++ ABI's arithmetic moves): such
+  a pointer is not an element of the array it lies in (since 3 Dec
+  2026). Came in means a parameter, a load from memory, a callee's
+  result, or the address of a member, a global or a local (a function's
+  own parameter, not another block's argument); a local slot the pointer
+  is kept in holds what its stores put there, a slot reached again from
+  its own stores (`*--tmp`) adding nothing, unless the slot is used
   otherwise than loaded from or stored into (its address taken), or
   handed to a function of the module's with a body that only loads from
   it and stores into it what it does not reinterpret (a `T *&`

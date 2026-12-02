@@ -426,6 +426,13 @@ void Solver::apply(const Constraint &c, Loc l) {
         const ObjectData &ob = objects[o];
         if (ob.collapsed) return add(c.other, firstLocation(o));
         auto [begin, end] = ob.layout.spread ? ob.layout.spread(offsetOf(l)) : std::pair<uint64_t, uint64_t>{0, 0};
+        // A byte pointer the function made from a pointer to another type
+        // is not an element of the array it lies in (container_of from a
+        // member that is storage of bytes): it may be at any byte of the
+        // object, unless the array spans all of it, or it is a vtable's,
+        // along which only the C++ ABI's arithmetic moves.
+        if (c.kind == Kind::ByteStride && begin < end && !ob.table && !(begin == 0 && ob.size && end >= ob.size))
+            begin = end = 0;
         if (begin < end) {
             // An array whose elements are apart: anywhere a move along it
             // reaches.
@@ -442,7 +449,7 @@ void Solver::apply(const Constraint &c, Loc l) {
             for (Loc x : fieldsIn(o, 0, UINT64_MAX)) add(c.other, x);
             return;
         }
-        reason = "a byte pointer's stride, from a pointer the module reinterprets, outside storage of bytes";
+        reason = "a byte pointer's stride, from a pointer the module reinterprets";
         collapse(o);
         reason = "the client";
         return add(c.other, firstLocation(o));

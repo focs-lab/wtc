@@ -520,8 +520,10 @@ std::pair<uint64_t, uint64_t> PointsTo::Builder::spreadAt(Type t, uint64_t off, 
     // The subobjects on the way down that begin at one offset are one
     // chain; its outermost is the largest subobject that begins there.
     uint64_t base = 0, chainBegin = 0, chainEnd = sizeOf(t);
+    // A union of bytes is laid out as storage of bytes, but a pointer into
+    // it is not an element of its array (a pointer to the union made one to
+    // bytes): a move from it is not kept in the union.
     for (unsigned depth = 0; t && depth < 32; ++depth) {
-        t = bytesOfUnion(t);
         if (auto a = dyn_cast<cir::ArrayType>(t)) {
             const uint64_t es = sizeOf(a.getElementType());
             if (!es) return {0, 0};
