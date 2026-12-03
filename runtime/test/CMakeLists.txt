@@ -517,6 +517,13 @@ if(NOT WTC_RT_SANITIZE)
   add_test(NAME first_use_enomem COMMAND first_use_test enomem)
   add_test(NAME first_use_retire COMMAND first_use_test retire)
   add_test(NAME first_use_index_queue COMMAND first_use_test index_queue)
+  # The recycling pool: a hand-off whose objects go round it, every take
+  # and give of fresh threads counted.
+  add_test(NAME first_use_recycle COMMAND first_use_test recycle)
+  # And through the shim's bounded queue, whose annotations are clang's;
+  # g++ warns about them.
+  add_test(NAME first_use_recycle_bounded COMMAND first_use_test recycle_bounded)
+  target_compile_options(first_use_test PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-attributes>)
   # The wait-free ring's queue too, and as the process's first hazard user.
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     target_compile_options(first_use_test PRIVATE -mcx16)
@@ -697,4 +704,39 @@ add_test(NAME hazard_all_relay COMMAND hazard_all_test relay)
 if(NOT WTC_RT_SANITIZE)  # timed, and needs the threads to overlap
   add_test(NAME hazard_all_overlap COMMAND hazard_all_test overlap 8 2)
   set_tests_properties(hazard_all_overlap PROPERTIES RUN_SERIAL TRUE)
+endif()
+
+# The pool a bounded queue's objects go round (recycle_ring.hpp): its
+# blocks, their order and calloc's zeroing; a hand-off through a bounded
+# ring with the pool sized exactly, the consumer writing over each object
+# before giving it back; and its tests that must fail, each by its exact
+# message. One take too many, and a block given twice, abort in every
+# build, since the pool has no allocator to fall back to; a block not the
+# ring's, and a second giver, are caught by the contract check, and the
+# second giver by ThreadSanitizer as a race. That take and give make no
+# allocator call is first_use_test's (mode recycle).
+add_executable(recycle_ring_test recycle_ring_test.cpp)
+target_link_libraries(recycle_ring_test PRIVATE wtc_rt_flags)
+if(WTC_RT_SANITIZE)
+  set(recycle_n 100000)
+else()
+  set(recycle_n 2000000)
+endif()
+add_test(NAME recycle_ring_unit COMMAND recycle_ring_test unit)
+add_test(NAME recycle_ring_stress COMMAND recycle_ring_test stress ${recycle_n})
+set_tests_properties(recycle_ring_stress PROPERTIES TIMEOUT 300)
+add_test(NAME recycle_ring_exhaust_is_caught
+         COMMAND sh -c "$<TARGET_FILE:recycle_ring_test> exhaust 2>&1 | grep -q 'recycle pool exhausted'")
+add_test(NAME recycle_ring_twice_is_caught
+         COMMAND sh -c "$<TARGET_FILE:recycle_ring_test> twice 2>&1 | grep -q 'given back to a full ring'")
+if(WTC_CHECK)
+  add_test(NAME recycle_ring_foreign_is_caught
+           COMMAND sh -c "$<TARGET_FILE:recycle_ring_test> foreign 2>&1 | grep -q 'is not one of ring'")
+  add_test(NAME recycle_ring_two_givers_is_caught
+           COMMAND sh -c "$<TARGET_FILE:recycle_ring_test> twogivers 2>&1 | grep -q 'recycle contract violated: a second giver'")
+elseif(WTC_RT_SANITIZE STREQUAL "thread")
+  add_test(NAME recycle_ring_two_givers_is_caught
+           COMMAND sh -c "$<TARGET_FILE:recycle_ring_test> twogivers 2>&1 | grep -q 'ThreadSanitizer: data race'")
+  set_tests_properties(recycle_ring_two_givers_is_caught PROPERTIES
+                       ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1:symbolize=0")
 endif()

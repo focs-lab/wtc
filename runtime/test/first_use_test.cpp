@@ -17,6 +17,19 @@
 //              variants over both rings, from threads other than the one
 //              that built it, many laps round its rings: none calls the
 //              allocator, nor anything else counted.
+//   recycle    a producer and a consumer, each a fresh thread, hand
+//              objects through a bounded ring, the producer taking each
+//              from the recycling pool and the consumer giving each back,
+//              many laps of the pool, for each allocator kind: no take,
+//              push, pop or give calls the allocator, nor anything else
+//              counted. The pool is built before, with every block it
+//              will ever hand out.
+//   recycle_bounded  the same through the shim's wtc::bounded<T*>, as the
+//              recycling rewrite calls it (recycle_fill after the queue is
+//              built, recycle_take, try_push, try_pop, recycle_give), on
+//              the tags a queue with one producer and one consumer may
+//              get: the ring, the settled ring, and the lock-free ring of
+//              indices.
 //   untied     a thread whose key cannot be set (calloc failing, the key
 //              past the first 32) uses a wcq queue and exits untied: its
 //              operations fall back, counted, and it holds no thread slot
@@ -52,7 +65,10 @@
 #include <cstring>
 #include <thread>
 
+#include "../../shim/bounded.hpp"
+#include "bounded_ring.hpp"
 #include "index_ring.hpp"
+#include "recycle_ring.hpp"
 #include "segment_queue.hpp"
 #include "spmc_queue.hpp"
 #include "spsc_ring.hpp"
@@ -301,6 +317,110 @@ void index_queue() {
 #endif
 }
 
+// Counts what f calls, on this thread; true when it called nothing counted.
+template <class F>
+bool uncounted(F&& f) {
+  t_guards = t_allocs = t_frees = t_atexits = t_locks = 0;
+  t_on = true;
+  f();
+  t_on = false;
+  return probe_result{t_guards, t_allocs, t_frees, t_atexits, t_locks, 0}.clean();
+}
+
+// The hand-off the recycling rewrite makes: the producer's allocation is a
+// take, the consumer's deallocation a give, and the queue between them is
+// bounded with capacity C. The pool holds C + 2 blocks, the queue's and
+// one in each thread's hand, built before either thread starts.
+struct recycled {
+  std::uint64_t seq;
+  std::uint64_t words[7];
+};
+
+constexpr wtc::rt::recycle_kind kRecycleKinds[] = {wtc::rt::recycle_kind::malloc_, wtc::rt::recycle_kind::calloc_,
+                                                   wtc::rt::recycle_kind::new_};
+
+// n objects from a fresh producer thread to a fresh consumer thread.
+// push(i) takes an object, fills it with i and pushes it; pop(seq) pops
+// one, if there is one, reads its number into seq, writes over it and
+// gives it back. Every call of either is counted, and none may count.
+template <class Push, class Pop>
+void handoff(const char* what, std::size_t pool, Push push, Pop pop) {
+  constexpr std::uint64_t n = 20000;
+  std::atomic<int> producer_dirty{0}, consumer_dirty{0};
+  std::thread prod([&] {
+    for (std::uint64_t i = 0; i < n; ++i)
+      if (!uncounted([&] { push(i); })) producer_dirty.fetch_add(1, std::memory_order_relaxed);
+  });
+  std::thread cons([&] {
+    std::uint64_t next = 0;
+    while (next < n) {
+      bool got = false;
+      std::uint64_t seq = 0;
+      if (!uncounted([&] { got = pop(seq); })) consumer_dirty.fetch_add(1, std::memory_order_relaxed);
+      if (got) EXPECT(seq == next++);
+    }
+  });
+  prod.join();
+  cons.join();
+  std::printf("%-40s %llu objects round a pool of %zu: %d producer and %d consumer calls counted\n", what,
+              (unsigned long long)n, pool, producer_dirty.load(), consumer_dirty.load());
+  EXPECT(producer_dirty.load() == 0);
+  EXPECT(consumer_dirty.load() == 0);
+}
+
+// The pool alone, over the bounded ring.
+void recycle() {
+  for (wtc::rt::recycle_kind kind : kRecycleKinds) {
+    wtc::rt::bounded_ring<recycled*> q(16, false, false, false);
+    wtc::rt::recycle_ring pool(q.capacity() + 2, sizeof(recycled), kind);
+    char what[64];
+    std::snprintf(what, sizeof what, "recycle ring, kind %d", static_cast<int>(kind));
+    handoff(
+        what, pool.count(),
+        [&](std::uint64_t i) {
+          auto* o = static_cast<recycled*>(pool.take());
+          o->seq = i;
+          while (!q.try_push(o)) {
+          }
+        },
+        [&](std::uint64_t& seq) {
+          recycled* o = nullptr;
+          if (!q.consume([&](recycled*&& e) noexcept { o = e; })) return false;
+          seq = o->seq;
+          o->words[0] = seq;  // the consumer's own use, before it gives it back
+          pool.give(o);
+          return true;
+        });
+  }
+}
+
+// Through the shim's bounded queue, as the rewrite calls it.
+void recycle_bounded() {
+  for (wtc::topology tag : {wtc::topology::spsc, wtc::topology::spsc_settled, wtc::topology::scq})
+    for (wtc::rt::recycle_kind kind : kRecycleKinds) {
+      wtc::bounded<recycled*> q(tag, 16, false, wtc::rt::wait_policy::spin);
+      q.recycle_fill(sizeof(recycled), static_cast<int>(kind), 2);
+      char what[64];
+      std::snprintf(what, sizeof what, "wtc::bounded, tag %d, kind %d", static_cast<int>(tag), static_cast<int>(kind));
+      handoff(
+          what, q.capacity() + 2,
+          [&](std::uint64_t i) {
+            auto* o = static_cast<recycled*>(q.recycle_take(sizeof(recycled)));
+            o->seq = i;
+            while (!q.try_push(o)) {
+            }
+          },
+          [&](std::uint64_t& seq) {
+            recycled* o = nullptr;
+            if (!q.try_pop(o)) return false;
+            seq = o->seq;
+            o->words[0] = seq;
+            q.recycle_give(o);
+            return true;
+          });
+    }
+}
+
 #if WTC_TEST_WCQ_FIRST_USE
 using wcq_queue = wtc::rt::index_queue<std::uint64_t, wtc::rt::no_ring_hooks, wtc::rt::wcq_default>;
 
@@ -406,6 +526,8 @@ int main(int argc, char** argv) {
   else if (!std::strcmp(mode, "first_ops")) first_ops();
   else if (!std::strcmp(mode, "retire")) retire();
   else if (!std::strcmp(mode, "index_queue")) index_queue();
+  else if (!std::strcmp(mode, "recycle")) recycle();
+  else if (!std::strcmp(mode, "recycle_bounded")) recycle_bounded();
 #if WTC_TEST_WCQ_FIRST_USE
   else if (!std::strcmp(mode, "wcq_first")) wcq_first();
   else if (!std::strcmp(mode, "untied")) untied();
