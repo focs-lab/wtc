@@ -341,12 +341,51 @@ private:
         s.addressOf(outside, s.firstLocation(o));
     }
     void expose(Loc l);
+    // What the outside reads of an object it was handed as raw memory (a
+    // byte pointer, with a size, through a model that copies memory): all
+    // of it, as expose() does for one it was handed through a pointer to a
+    // class it can name, unless the object's class is the program's alone.
+    void exposeAll(Loc l);
+    Node outsideBytes = kNone;
+    // A class only the program's files have code for (#91's test, by its
+    // record name): an anonymous namespace's, or, in a module that is the
+    // whole program, a closure type's ("(lambda at ...)", "f::$_0"), an
+    // unnamed class's or a local class's, at any depth of template
+    // arguments.
+    bool programOnlyClass(cir::RecordType c);
+    // The byte ranges of an object of such a class the outside may read and
+    // write: its base subobjects, at any depth, of classes it can name; none
+    // when the object's class is not the program's alone (all of it, then).
+    const llvm::SmallVector<std::pair<uint64_t, uint64_t>, 2> *outsideRanges(Object o);
+    void basesWithin(cir::RecordType c, uint64_t off, llvm::SmallVector<std::pair<uint64_t, uint64_t>, 2> &out,
+                     unsigned depth);
+    std::map<std::string, llvm::SmallVector<std::pair<cir::RecordType, uint64_t>, 2>> basesOf;
+    bool basesKnown = false;
+    llvm::DenseMap<Object, std::optional<llvm::SmallVector<std::pair<uint64_t, uint64_t>, 2>>> rangesOf;
+    // The class of the pointer a cell at an offset holds, when it is one
+    // (the outside, reading it, takes it for that class); none for raw
+    // memory.
+    cir::RecordType typedPointerAt(Type t, uint64_t off);
+    // A pointer the outside is handed as one to class `c`: it reads and
+    // writes that class's extent at the location it points to, whatever the
+    // module's base conversions show of the object's class.
+    void handAs(Node from, cir::RecordType c);
+    llvm::DenseMap<Type, Node> handedAs;
+    void grantExtent(Loc l, cir::RecordType c);
+    // Let the outside read and write the bytes [begin, end) of a
+    // program-only object, and reach the allocation from them as from a
+    // base.
+    void grantRange(Object o, uint64_t begin, uint64_t end);
+    // The outermost subobject of a class the outside can name (a member or a
+    // base, at any depth) that holds the byte at `off` of type `t`; none when
+    // the byte is the program-only classes' own.
+    std::optional<std::pair<uint64_t, uint64_t>> nameableAround(Type t, uint64_t off);
     // `named`: why the outside may call it; empty, because its address
     // reaches the outside.
     void exposeFunction(cir::FuncOp g, const std::string &named = "");
     // A call of code the pass does not see.
     void unknown(llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results, const std::string &at,
-                 const std::string &target);
+                 const std::string &target, Operation *site = nullptr);
 
     // ---- causes, for the closed world's remarks ----
     // A function's name in a remark, and where an operation is.
@@ -361,13 +400,15 @@ private:
     Operation *visiting = nullptr;  // the operation whose constraints are being made, for remarks
     std::string at() { return visiting ? " (" + where(visiting) + ")" : std::string(); }
     llvm::StringMap<cir::FuncOp> exposureWhy;  // a remark's text for a function whose address reaches the outside
-    Node handed(const std::string &reason) {
-        const std::string why = reason + at();
+    // What the outside is handed, for one reason; as raw memory unless
+    // `typed` (a pointer to a class it can name, with no size).
+    Node handed(const std::string &reason, bool typed = false) {
+        const std::string why = reason + at() + (typed ? std::string() : std::string("\x01"));
         auto [it, fresh] = rootNodes.try_emplace(why, 0);
         if (fresh) {
             it->second = s.addNode();
-            s.copy(it->second, outside);
-            roots.push_back({it->second, why});
+            s.copy(it->second, typed ? outside : outsideBytes);
+            roots.push_back({it->second, reason + at()});
         }
         return it->second;
     }
@@ -964,16 +1005,214 @@ void PointsTo::Builder::expose(Loc l) {
     }
     const Object o = s.objectOf(l);
     if (auto it = functionOf.find(o); it != functionOf.end()) return exposeFunction(cast<cir::FuncOp>(it->second));
-    // The outside reads it, and may write into it anything it makes.
-    s.copy(s.contents(l), outside);
+    // Of an object of a class only the program's files have code for, the
+    // outside reads and writes only the base subobjects of classes it can
+    // name; it reaches the rest only through virtual calls into the
+    // module's code, which are analysed (docs/lifting.md, "The outside
+    // reads a program-only object only through classes it can name"). A
+    // member it is handed on its own it reads, that member alone.
+    const auto *ranges = s.isCollapsed(o) ? nullptr : outsideRanges(o);
+    auto within = [&](uint64_t off) {
+        return llvm::any_of(*ranges, [&](auto &r) { return off >= r.first && off < r.second; });
+    };
+    auto typed = [&](Loc m) {
+        auto t = types.find(o);
+        return t != types.end() && !s.isCollapsed(o) ? typedPointerAt(t->second, s.offsetOf(m)) : cir::RecordType();
+    };
+    // The outside reads it, and may write into it anything it makes; a
+    // pointer it reads as one to a class goes on as one, anything else as
+    // raw memory.
+    if (cir::RecordType c = typed(l))
+        handAs(s.contents(l), c);
+    else
+        s.copy(s.contents(l), outsideBytes);
     if (!readOnly.contains(o)) s.addressOf(s.contents(l), made);
+    // A part it is handed: the outermost subobject around it of a class
+    // the outside can name, whatever starts there, since the outside may
+    // reach a struct from its first member (pointer-interconvertible,
+    // [basic.compound]) or a containing object from a member by
+    // container_of; the program-only classes' own members it does not reach
+    // from it.
+    if (ranges)
+        if (auto t = types.find(o); t != types.end())
+            if (auto around = nameableAround(t->second, s.offsetOf(l))) grantRange(o, around->first, around->second);
+    if (ranges && !within(s.offsetOf(l))) return;
     // A pointer into an allocation reaches all of it: a base class's to the
     // derived object by a static_cast ([expr.static.cast]), a member's to
     // the struct that holds it (container_of).
     llvm::SmallVector<Loc, 8> all;
     for (auto &[off, m] : s.fieldsOf(o)) all.push_back(m);
     for (Loc m : all)
-        if (m != l) s.addressOf(outside, m);
+        if (m != l && (!ranges || within(s.offsetOf(m)))) s.addressOf(outside, m);
+}
+
+void PointsTo::Builder::exposeAll(Loc l) {
+    if (l == s.anything) {
+        outsideAnything = true;
+        return;
+    }
+    const Object o = s.objectOf(l);
+    if (functionOf.count(o)) return;  // expose() has it
+    // Raw memory: every byte of the allocation, read and written, and what
+    // its cells hold as raw memory too.
+    s.copy(s.contents(l), outsideBytes);
+    if (!readOnly.contains(o)) s.addressOf(s.contents(l), made);
+    llvm::SmallVector<Loc, 8> all;
+    for (auto &[off, m] : s.fieldsOf(o)) all.push_back(m);
+    for (Loc m : all)
+        if (m != l) s.addressOf(outsideBytes, m);
+}
+
+bool PointsTo::Builder::programOnlyClass(cir::RecordType c) {
+    if (!c || !c.getName()) return false;
+    const std::string k = classKey(c);
+    StringRef n(k);
+    if (n.contains("decltype")) return false;
+    if (n.contains("(anonymousnamespace)")) return true;
+    const bool wholeProgram = world && !world->linked() && !world->openWorld();
+    if (!wholeProgram) return false;
+    // A closure is "(lambda at ...)", or "f::$_0" for one in a function.
+    for (size_t i = n.find("$_"); i != StringRef::npos; i = n.find("$_", i + 1))
+        if (i + 2 < n.size() && llvm::isDigit(n[i + 2])) return true;
+    return n.contains("(lambda") || n.contains("(unnamed") || n.contains(")::");
+}
+
+void PointsTo::Builder::basesWithin(cir::RecordType c, uint64_t off,
+                                    llvm::SmallVector<std::pair<uint64_t, uint64_t>, 2> &out, unsigned depth) {
+    if (!programOnlyClass(c)) {
+        out.push_back({off, off + sizeOf(c)});
+        return;
+    }
+    if (depth > 16) return;
+    if (auto it = basesOf.find(classKey(c)); it != basesOf.end())
+        for (auto &[b, k] : it->second) basesWithin(b, off + k, out, depth + 1);
+}
+
+const llvm::SmallVector<std::pair<uint64_t, uint64_t>, 2> *PointsTo::Builder::outsideRanges(Object o) {
+    if (!basesKnown) {
+        basesKnown = true;
+        module.walk([&](cir::BaseClassAddrOp b) {
+            auto d = dyn_cast<cir::PointerType>(b.getDerivedAddr().getType());
+            auto r = dyn_cast<cir::PointerType>(b->getResult(0).getType());
+            auto dc = d ? dyn_cast<cir::RecordType>(d.getPointee()) : cir::RecordType();
+            auto bc = r ? dyn_cast<cir::RecordType>(r.getPointee()) : cir::RecordType();
+            if (!dc || !bc) return;
+            const uint64_t off = b.getOffset().getZExtValue();
+            auto &v = basesOf[classKey(dc)];
+            for (auto &e : v)
+                if (classKey(e.first) == classKey(bc) && e.second == off) return;
+            v.push_back({bc, off});
+        });
+    }
+    auto [it, fresh] = rangesOf.try_emplace(o);
+    if (fresh)
+        if (auto t = types.find(o); t != types.end())
+            if (auto c = dyn_cast<cir::RecordType>(t->second); c && !c.isIncomplete() && programOnlyClass(c)) {
+                llvm::SmallVector<std::pair<uint64_t, uint64_t>, 2> r;
+                basesWithin(c, 0, r, 0);
+                it->second = r;
+            }
+    // No base the outside can name found: it may know the object by a class
+    // the module's conversions do not show, so it reads all of it.
+    if (it->second && it->second->empty()) it->second.reset();
+    return it->second ? &*it->second : nullptr;
+}
+
+void PointsTo::Builder::handAs(Node from, cir::RecordType c) {
+    auto [it, fresh] = handedAs.try_emplace(Type(c), kNone);
+    if (fresh) {
+        it->second = s.addNode();
+        s.onLocation(it->second, [this, c](Loc l) { grantExtent(l, c); });
+        s.copy(it->second, outside);
+    }
+    s.copy(from, it->second);
+}
+
+void PointsTo::Builder::grantExtent(Loc l, cir::RecordType c) {
+    if (l == s.anything || isMade(l)) return;
+    const Object o = s.objectOf(l);
+    if (s.isCollapsed(o) || functionOf.count(o)) return;
+    const auto *ranges = outsideRanges(o);
+    if (!ranges) return;  // not a program-only object: all of it already
+    // The class's bytes at the location: the outside knows where its members
+    // lie, so it reads and writes them, and reaches the rest of the
+    // allocation from them as from a base.
+    grantRange(o, s.offsetOf(l), s.offsetOf(l) + sizeOf(c));
+    if (auto t = types.find(o); t != types.end())
+        if (auto around = nameableAround(t->second, s.offsetOf(l))) grantRange(o, around->first, around->second);
+}
+
+void PointsTo::Builder::grantRange(Object o, uint64_t begin, uint64_t end) {
+    auto &r = *rangesOf[o];
+    if (llvm::any_of(r, [&](auto &x) { return x.first <= begin && end <= x.second; })) return;
+    r.push_back({begin, end});
+    llvm::SmallVector<Loc, 8> in;
+    for (auto &[off, m] : s.fieldsOf(o))
+        if (off >= begin && off < end) in.push_back(m);
+    for (Loc m : in) s.addressOf(outside, m);
+}
+
+std::optional<std::pair<uint64_t, uint64_t>> PointsTo::Builder::nameableAround(Type t, uint64_t off) {
+    uint64_t base = 0;
+    for (unsigned depth = 0; t && depth < 32; ++depth) {
+        if (auto a = dyn_cast<cir::ArrayType>(t)) {
+            const uint64_t es = sizeOf(a.getElementType());
+            if (!es) return std::nullopt;
+            base += off / es * es;
+            off %= es;
+            t = a.getElementType();
+            continue;
+        }
+        auto r = dyn_cast<cir::RecordType>(t);
+        if (!r || r.isIncomplete()) return std::nullopt;
+        if (!programOnlyClass(r)) return std::make_pair(base, base + sizeOf(r));
+        if (r.isUnion()) return std::nullopt;
+        bool found = false;
+        for (unsigned i = 0; i < r.getNumElements(); ++i) {
+            const uint64_t mo = memberOffset(r, i), ms = sizeOf(r.getElementType(i));
+            if (off >= mo && off < mo + ms) {
+                base += mo;
+                off -= mo;
+                t = r.getElementType(i);
+                found = true;
+                break;
+            }
+        }
+        if (!found) return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+cir::RecordType PointsTo::Builder::typedPointerAt(Type t, uint64_t off) {
+    for (unsigned depth = 0; t && depth < 32; ++depth) {
+        if (auto a = dyn_cast<cir::ArrayType>(t)) {
+            const uint64_t es = sizeOf(a.getElementType());
+            if (!es) return {};
+            off %= es;
+            t = a.getElementType();
+            continue;
+        }
+        if (auto r = dyn_cast<cir::RecordType>(t)) {
+            if (r.isIncomplete() || r.isUnion()) return {};  // raw memory to the outside
+            bool found = false;
+            for (unsigned i = 0; i < r.getNumElements(); ++i) {
+                const uint64_t mo = memberOffset(r, i), ms = sizeOf(r.getElementType(i));
+                if (off >= mo && off < mo + ms) {
+                    off -= mo;
+                    t = r.getElementType(i);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) return {};
+            continue;
+        }
+        auto p = dyn_cast<cir::PointerType>(t);
+        auto pc = p ? dyn_cast<cir::RecordType>(p.getPointee()) : cir::RecordType();
+        if (off == 0 && pc && !pc.isIncomplete() && !pc.isUnion()) return pc;
+        return {};
+    }
+    return {};
 }
 
 void PointsTo::Builder::exposeFunction(cir::FuncOp g, const std::string &named) {
@@ -1046,11 +1285,25 @@ void PointsTo::Builder::exposeFunction(cir::FuncOp g, const std::string &named) 
 }
 
 void PointsTo::Builder::unknown(llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results, const std::string &at,
-                                const std::string &target) {
+                                const std::string &target, Operation *site) {
     ++unknownCalls;
     if (!args.empty()) {
-        const Node to = handed(at + " hands a value that may point to it to " + target);
-        for (Node a : args) s.copy(a, to);
+        // An argument that points to a class is handed as that class, unless
+        // the call is handed a size too (it may copy the object's bytes);
+        // any other is raw memory.
+        auto c = dyn_cast_or_null<cir::CIRCallOpInterface>(site);
+        bool sized = !c;
+        if (c)
+            for (Value v : c.getArgOperands()) sized |= isa<cir::IntType>(v.getType());
+        const std::string why = at + " hands a value that may point to it to " + target;
+        for (auto [i, a] : llvm::enumerate(args)) {
+            cir::RecordType typed;
+            if (!sized && i < c.getNumArgOperands())
+                if (auto p = dyn_cast<cir::PointerType>(c.getArgOperand(i).getType()))
+                    if (auto r = dyn_cast<cir::RecordType>(p.getPointee()); r && !r.isIncomplete() && !r.isUnion()) typed = r;
+            s.copy(a, handed(why, bool(typed)));
+            if (typed) handAs(a, typed);
+        }
     }
     if (!results.empty()) {
         const Node from = taken(at + " takes a value that may point to it from " + target);
@@ -1450,7 +1703,7 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
     case Lib::Unknown:
         break;
     }
-    unknown(args, results, where(f), name + ", which has no body here");
+    unknown(args, results, where(f), name + ", which has no body here", site);
 }
 
 void PointsTo::Builder::call(cir::CIRCallOpInterface c, cir::FuncOp f) {
@@ -2166,9 +2419,12 @@ void PointsTo::Builder::build() {
     // The outside: what it can name, and what it makes, which it names
     // too; what is stored through "anything" may be stored into it.
     outside = s.addNode();
+    outsideBytes = s.addNode();
+    s.copy(outsideBytes, outside);
     madeObject = s.addOpaqueObject("outside", true);
     made = s.firstLocation(madeObject);
     s.onLocation(outside, [this](Loc l) { expose(l); });
+    s.onLocation(outsideBytes, [this](Loc l) { exposeAll(l); });
     s.addressOf(outside, made);
     if (stopEarly) s.stopWhenAnything(outside);
     s.copy(s.contents(s.anything), outside);

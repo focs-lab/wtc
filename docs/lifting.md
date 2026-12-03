@@ -782,6 +782,47 @@ pass decides that a program is inside that contract.
   handed), take what the outside makes, as before. A program breaks the
   rule by having code the pass does not see call a virtual function on
   an object of another class.
+- **The outside reads a program-only object only through classes it can
+  name** (since 3 Dec 2026). Code the pass does not see that is handed
+  an object of a class only the program's own files have code for (the
+  test of the item above, made on the class's name: an anonymous
+  namespace's class, or, only in a module that is the whole program, a
+  closure type, an unnamed class or a class local to a function, at any
+  depth of template arguments) reads and writes only the object's base
+  subobjects, at any depth, of classes it can name: `std::thread` handed
+  a `_State_impl` built on a lambda reads its `std::thread::_State` base
+  (its vptr and what the C++ ABI reads) and not the lambda's captures.
+  It reaches the rest only through virtual calls into the module's code,
+  which are analysed. This extends "A library `-l` finds only in the
+  system's directories is the system's" in the same way as the item
+  above: the system's libraries were compiled without the program's
+  headers, so they cannot know where a member of such a class lies. The
+  step by which a pointer into an allocation reaches all of it
+  (container_of, a static_cast to the derived class) is taken only from
+  those base subobjects: a part the outside is handed on its own (a
+  pointer to it passed to code the pass does not see) gives it the
+  outermost subobject around it of a class it can name, a member or a
+  base at any depth, whatever starts there: it may reach a struct from
+  its first member (pointer-interconvertible, [basic.compound]) and a
+  containing object from a member by container_of. What lies outside
+  every such subobject, the program-only classes' own members, it does
+  not reach from it. The outside reads and writes the whole of the class
+  it is handed (a pointer's static type at the call, or the type of the
+  cell it reads the pointer from) at the location it is handed, whatever
+  base conversions the module shows; and an object whose class shows no
+  base the outside can name is read in full. The outside reads an object
+  in full, as before, wherever it may copy its bytes without knowing its
+  class: a call to code the pass does not see that is handed an integer
+  too (a size; only an integer argument counts, so a size inside a
+  struct the call is handed keeps the call typed), an argument that is a
+  byte pointer or a pointer to anything but a class (a `void *`, a `char
+  *`), the library models that copy, write, print or link memory
+  (`memcpy`, `fwrite`, `printf`'s strings, libstdc++'s strings and node
+  containers), a value the outside takes from the module as a function's
+  result, and a pointer the outside reads from a cell that is not a
+  pointer to a class: type-erased storage such as `std::function`'s
+  `_Any_data` (a union), a `void *`. What it reads from those it reads
+  as raw memory too.
 - **No address is rebuilt from values selected by its bits.** A soundy
   assumption of its own. The analyses follow an address through what the
   program computes from it: the pointer, an integer made from it, and
