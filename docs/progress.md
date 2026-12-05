@@ -346,6 +346,25 @@ Every requirement that reaches a function counts, not only the first one
 found: the passes that respect requirements take the strictest
 (`RequirementRoots::allReaching`, and `reaching` with a predicate).
 
+A requirement reaches what its function calls directly, through a
+pointer whose targets are known, and through a virtual call, into every
+function in the call's slot of the vtables the module defines (class
+hierarchy analysis, `VirtualCalls.h`): a handler that logs through
+spdlog's `logger::sink_it_` reaches the push of `async_logger::sink_it_`,
+and the check warns of that push. Reaching the queue does not choose its
+implementation there: on the project's port the tag is chosen at run time
+(mpsc for one worker), which the specialisation pass does not rewrite for
+a requirement, and no implementation of an unbounded queue meets a
+handler's requirement anyway, since every push may allocate. A class that
+another translation unit derives, or whose vtable the module only
+declares, is not seen, so a requirement reaches what the module shows it
+reaching, as it does through a pointer whose targets are not known. The
+virtual calls are followed down only: the callers by which the root of a
+thread that raises its own priority is placed keep to calls known to be
+made, since a target too many there would move the root up past the
+function that raises it. The check itself still counts a virtual call as
+a step whose target is not known.
+
 Assumed: a policy that is not a constant is not real-time (it is
 reported); the requirement of a thread that raises its own priority holds
 from its start routine; the Linux values of `SCHED_FIFO`, `SCHED_RR` and

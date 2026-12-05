@@ -50,16 +50,23 @@ std::optional<std::string> VirtualCallees::receiver(cir::CallOp call) {
     return n.empty() ? std::string("an object") : n.str();
 }
 
-llvm::SmallVector<cir::FuncOp, 4> VirtualCallees::targets(cir::CallOp call) {
+llvm::SmallVector<cir::FuncOp, 4> VirtualCallees::targets(cir::CallOp call) { return resolve(call, false); }
+
+llvm::SmallVector<cir::FuncOp, 4> VirtualCallees::visibleTargets(cir::CallOp call) { return resolve(call, true); }
+
+llvm::SmallVector<cir::FuncOp, 4> VirtualCallees::resolve(cir::CallOp call, bool visible) {
+    auto &answers = cache[visible];
+    Operation *key = call.getOperation();
+    if (auto it = answers.find(key); it != answers.end()) return it->second;
     llvm::SmallVector<cir::FuncOp, 4> out;
-    if (!isVirtual(call)) return out;
+    if (!isVirtual(call)) return answers[key] = out;
     auto load = traceToLocalRoot(call->getOperand(0)).getDefiningOp<cir::LoadOp>();
     auto slot = load.getAddr().getDefiningOp<cir::VTableGetVirtualFnAddrOp>();
     auto args = call.getArgOperands();
-    if (args.empty()) return out;
+    if (args.empty()) return answers[key] = out;
     auto self = dyn_cast<cir::PointerType>(args[0].getType());
     auto cls = self ? dyn_cast<cir::RecordType>(self.getPointee()) : cir::RecordType();
-    if (!cls || !cls.getName()) return out;
+    if (!cls || !cls.getName()) return answers[key] = out;
     const std::string T = squashSpaces(cls.getName().getValue());
     // The classes of the system's libraries that are abstract: an object
     // of theirs is always of a derived class, whose vtable a program that
@@ -77,7 +84,11 @@ llvm::SmallVector<cir::FuncOp, 4> VirtualCallees::targets(cir::CallOp call) {
             // hold T.
             if (vt.cls.empty() || !records.count(vt.cls) || (vt.cls != T && !holds(vt.cls, T))) continue;
             if (abstractLibrary.contains(vt.cls)) continue;
-            return {};
+            // The object may be of that class, whose function in the slot
+            // is not known here: all targets are not known, though the
+            // module's own classes' are.
+            if (visible) continue;
+            return answers[key] = llvm::SmallVector<cir::FuncOp, 4>();
         }
         if (!mayDerive(vt, T)) continue;
         for (Attribute group : vt.data) {
@@ -97,7 +108,7 @@ llvm::SmallVector<cir::FuncOp, 4> VirtualCallees::targets(cir::CallOp call) {
             if (same && seen.insert(f.getOperation())) out.push_back(f);
         }
     }
-    return out;
+    return answers[key] = out;
 }
 
 // Whether a vtable's class may be T or derive from T: its record, found by

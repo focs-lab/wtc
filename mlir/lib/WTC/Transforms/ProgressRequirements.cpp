@@ -294,7 +294,7 @@ void RequirementRoots::addRealtime(cir::FuncOp entry, Operation *origin, llvm::S
     roots_.push_back(r);
 }
 
-RequirementRoots::RequirementRoots(ModuleOp module) : module(module) {
+RequirementRoots::RequirementRoots(ModuleOp module) : module(module), virtuals(module) {
     for (cir::FuncOp f : module.getOps<cir::FuncOp>()) {
         if (f.getBody().empty()) continue;
         if (auto req = declaredRequirement(f)) {
@@ -424,6 +424,10 @@ void RequirementRoots::addRealtimeCaller(cir::FuncOp caller, Operation *origin, 
     if (callers_.empty()) {
         module.walk([&](cir::CallOp call) {
             auto from = call->getParentOfType<cir::FuncOp>();
+            // Direct calls and pointers whose targets are known only: a
+            // virtual call's targets by the class hierarchy may be more
+            // than it reaches, and an edge too many here would move the
+            // thread's root up past where it raises its priority.
             llvm::SmallVector<cir::FuncOp, 4> targets;
             if (cir::FuncOp callee = lookupCallee(call)) targets.push_back(callee);
             else targets = indirectCallees(call);
@@ -444,6 +448,21 @@ void RequirementRoots::addRealtimeCaller(cir::FuncOp caller, Operation *origin, 
         for (Operation *c : it->second)
             if (seen.insert(c).second) work.push_back(cast<cir::FuncOp>(c));
     }
+}
+
+// A virtual call reaches what the class hierarchy allows in its slot: a
+// handler that logs through a logger's virtual sink reaches the queue the
+// sink pushes to. The targets may be fewer than the call can reach (a
+// class another translation unit derives, a class of the system's
+// libraries, VirtualCalls.h), as a pointer's whose targets are not known
+// are none: a requirement follows what the module shows it reaching. Used
+// for reach going down only: the callers a real-time root is placed by
+// keep to the calls known to be made.
+llvm::SmallVector<cir::FuncOp, 4> RequirementRoots::targetsOf(cir::CallOp call) {
+    if (cir::FuncOp callee = lookupCallee(call)) return {callee};
+    auto targets = indirectCallees(call);
+    if (targets.empty()) targets = virtuals.visibleTargets(call);
+    return targets;
 }
 
 // The function a call starts as a thread, when it is one the analysis can
@@ -501,9 +520,7 @@ void RequirementRoots::computeReach() {
             cir::FuncOp f = work.front();
             work.pop_front();
             f.walk([&](cir::CallOp call) {
-                llvm::SmallVector<cir::FuncOp, 4> targets;
-                if (cir::FuncOp callee = lookupCallee(call)) targets.push_back(callee);
-                else targets = indirectCallees(call);
+                llvm::SmallVector<cir::FuncOp, 4> targets = targetsOf(call);
                 if (realtime && inherits(call)) {
                     // The started thread is itself one at real-time
                     // priority, checked as a root of its own.

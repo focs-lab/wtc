@@ -3,6 +3,7 @@
 #include "WTC/Transforms/ProgressPaths.h"
 #include "WTC/Transforms/ProgressRequirements.h"
 #include "WTC/Transforms/Utils.h"
+#include "WTC/Transforms/VirtualCalls.h"
 #include "WTC/ProgressTable.h"
 #include "WTC/WTCAttrs.h"
 #include "WTC/WTCOps.h"
@@ -409,8 +410,17 @@ public:
               << "): a push the handler interrupts on its own thread holds a cell the consumer waits for until the "
                  "handler returns; only the single-consumer queue (mpsc) and the rings of indices look past such a "
                  "cell";
-            for (cir::CallOp c : chain)
-                d.attachNote(c.getLoc()) << "calls " << llvm::demangle(lookupCallee(c) ? lookupCallee(c).getSymName().str() : std::string("through a pointer"));
+            // A call through a pointer or a virtual call is named by the
+            // function it enters: the next call's, or the push's.
+            for (auto [i, c] : llvm::enumerate(chain)) {
+                cir::FuncOp entered = i + 1 < chain.size() ? chain[i + 1]->getParentOfType<cir::FuncOp>()
+                                                           : op->getParentOfType<cir::FuncOp>();
+                const bool direct = static_cast<bool>(lookupCallee(c));
+                d.attachNote(c.getLoc()) << "calls " << llvm::demangle(entered.getSymName().str())
+                                         << (direct                           ? ""
+                                             : VirtualCallees::isVirtual(c) ? " by a virtual call"
+                                                                            : " through a pointer");
+            }
             if (root->origin) d.attachNote(root->origin->getLoc()) << "where the handler is installed";
         });
         if (failed && !clWarnOnly) signalPassFailure();

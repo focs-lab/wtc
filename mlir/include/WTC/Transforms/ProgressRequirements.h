@@ -18,6 +18,8 @@
 //                              (WTCBatchPushes.cpp refuses to batch the
 //                              pushes of a queue of the type it pops).
 
+#include "WTC/Transforms/VirtualCalls.h"
+
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 
 #include "mlir/IR/BuiltinOps.h"
@@ -95,8 +97,10 @@ public:
 
     // The first requirement (that `which` accepts, when given) whose
     // function reaches f by direct calls, calls through a pointer whose
-    // targets are known, or, for a real-time thread, the start of a thread
-    // that inherits its policy; with the calls on the way, outermost first.
+    // targets are known, virtual calls into every function the class
+    // hierarchy of the module allows in their slot (VirtualCalls.h), or,
+    // for a real-time thread, the start of a thread that inherits its
+    // policy; with the calls on the way, outermost first.
     // Null when none does. Every requirement that reaches f is in
     // allReaching: a pass that must respect the strictest asks that.
     //
@@ -115,8 +119,13 @@ private:
     void addRealtimeCaller(cir::FuncOp caller, Operation *origin, llvm::StringRef how);
     static cir::FuncOp spawnedEntry(cir::CallOp call);
     void computeReach();
+    // The functions a call may enter, for reach: its callee, the targets
+    // of a pointer that are known, or a virtual call's that the module
+    // shows.
+    llvm::SmallVector<cir::FuncOp, 4> targetsOf(cir::CallOp call);
 
     ModuleOp module;
+    VirtualCallees virtuals;
     std::vector<RequirementRoot> roots_;
     std::vector<std::pair<Operation *, std::string>> unresolved_;
     // For each function and each root that reaches it, the call it was
