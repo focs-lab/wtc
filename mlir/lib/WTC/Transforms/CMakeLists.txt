@@ -16,6 +16,7 @@ add_mlir_library(MLIRWTCTransforms
   ProgressRequirements.cpp
   QueueOwnershipAnalysis.cpp
   ThreadInstances.cpp
+  VirtualCalls.cpp
   WTCAlignByOwner.cpp
   WTCBatchPushes.cpp
   WTCBorrowAnalysis.cpp

@@ -70,6 +70,7 @@
 #include "WTC/Transforms/ProgressRequirements.h"
 #include "WTC/Transforms/Refusal.h"
 #include "WTC/Transforms/Utils.h"
+#include "WTC/Transforms/VirtualCalls.h"
 #include "WTC/WTCDialect.h"
 #include "WTC/WTCOps.h"
 
@@ -558,30 +559,9 @@ std::optional<std::string> identityExternal(cir::FuncOp f) {
 class CodeCheck {
 public:
     CodeCheck(ModuleOp module, LockSummaries &locks, bool uniformThreads, bool resolveVirtual)
-        : module(module), locks(locks), uniformThreads(uniformThreads), resolveVirtual(resolveVirtual) {
+        : module(module), locks(locks), uniformThreads(uniformThreads), resolveVirtual(resolveVirtual),
+          virtuals(module) {
         allocatorHook = allocatorCallbackRegistration(module);
-        module.walk([&](Operation *op) {
-            auto note = [&](Type t) {
-                t.walk([&](cir::RecordType r) {
-                    if (r.getName()) records.try_emplace(squashSpaces(r.getName().getValue()), r);
-                });
-            };
-            for (Type t : op->getResultTypes()) note(t);
-            if (auto g = dyn_cast<cir::GlobalOp>(op)) note(g.getSymType());
-            if (auto f = dyn_cast<cir::FuncOp>(op)) note(f.getFunctionType());
-        });
-        module.walk([&](cir::GlobalOp g) {
-            StringRef sym = g.getSymName();
-            if (!sym.starts_with("_ZTV")) return;
-            VTable vt;
-            std::string d = llvm::demangle(sym.str());
-            if (StringRef(d).starts_with("vtable for ")) vt.cls = squashSpaces(StringRef(d).drop_front(11));
-            if (auto init = dyn_cast_or_null<cir::VTableAttr>(g.getInitialValue().value_or(Attribute())))
-                vt.data = init.getData();
-            else if (!g.isDeclaration())
-                return;
-            vtables.push_back(vt);
-        });
     }
 
     // The first reason an operation of a section, or anything it calls,
@@ -636,14 +616,8 @@ private:
     ModuleOp module;
     LockSummaries &locks;
     bool uniformThreads, resolveVirtual;
+    VirtualCallees virtuals;
     std::optional<std::string> allocatorHook;
-    struct VTable {
-        std::string cls;  // the class, demangled and squashed; empty when unknown
-        ArrayAttr data;   // its groups; null for a vtable only declared here
-    };
-    std::vector<VTable> vtables;
-    llvm::StringMap<cir::RecordType> records;
-    std::map<std::string, bool> holdsMemo;
     llvm::DenseMap<Operation *, std::optional<std::string>> memo;
     llvm::DenseSet<Operation *> inProgress;
     bool metCycle = false;
@@ -782,7 +756,7 @@ private:
         auto targets = indirectCallees(call);
         if (targets.empty()) targets = virtualTargets(call);
         if (targets.empty()) {
-            if (auto self = virtualReceiver(call))
+            if (auto self = VirtualCallees::receiver(call))
                 return "(e) makes a virtual call on " + *self + " the pass cannot resolve";
             return "(e) makes an indirect call the pass cannot resolve";
         }
@@ -796,130 +770,12 @@ private:
         return std::nullopt;
     }
 
-    // A virtual call through a pointer to class T may reach the function
-    // in its slot of the vtable of T or of any class derived from T. The
-    // module's records do not say which members are bases, so a class is
-    // taken to derive from T when it holds T, as a base or as a member, at
-    // any depth: more classes than derive from it, never fewer. A vtable
-    // whose class the pass cannot find among the module's records is
-    // taken to be one of them. A vtable the module only declares (a class
-    // of the system's libraries) of T or of a class holding T leaves the
-    // call unresolved, except the audited abstract classes below, which no
-    // object has as its own type.
-    // The class a virtual call is made on, for remarks.
-    std::optional<std::string> virtualReceiver(cir::CallOp call) {
-        if (call->getNumOperands() == 0 || call.getArgOperands().empty()) return std::nullopt;
-        auto load = traceToLocalRoot(call->getOperand(0)).getDefiningOp<cir::LoadOp>();
-        if (!load || !load.getAddr().getDefiningOp<cir::VTableGetVirtualFnAddrOp>()) return std::nullopt;
-        auto self = dyn_cast<cir::PointerType>(call.getArgOperands()[0].getType());
-        StringRef n = self ? recordName(self.getPointee()) : StringRef();
-        return n.empty() ? std::string("an object") : n.str();
-    }
-
+    // A virtual call: the function in its slot of every vtable of the
+    // module, of the call's signature (VirtualCalls.h), asked only when the
+    // module is the whole program.
     llvm::SmallVector<cir::FuncOp, 4> virtualTargets(cir::CallOp call) {
-        llvm::SmallVector<cir::FuncOp, 4> out;
-        if (!resolveVirtual || call->getNumOperands() == 0) return out;
-        auto load = traceToLocalRoot(call->getOperand(0)).getDefiningOp<cir::LoadOp>();
-        if (!load) return out;
-        auto slot = load.getAddr().getDefiningOp<cir::VTableGetVirtualFnAddrOp>();
-        if (!slot) return out;
-        auto args = call.getArgOperands();
-        if (args.empty()) return out;
-        auto self = dyn_cast<cir::PointerType>(args[0].getType());
-        auto cls = self ? dyn_cast<cir::RecordType>(self.getPointee()) : cir::RecordType();
-        if (!cls || !cls.getName()) return out;
-        const std::string T = squashSpaces(cls.getName().getValue());
-        // The classes of the system's libraries that are abstract: an
-        // object of theirs is always of a derived class, whose vtable a
-        // program that makes it has. std::thread::_State declares _M_run
-        // pure; std::thread's constructor makes a _State_impl.
-        static const llvm::StringSet<> abstractLibrary = {"std::thread::_State"};
-        const uint64_t index = 2 + slot.getIndex();
-        llvm::SetVector<Operation *> seen;
-        for (const VTable &vt : vtables) {
-            if (!vt.data) {
-                // A class of the system's libraries derives from no class
-                // of the program's: only one whose record the module has
-                // can hold T.
-                if (vt.cls.empty() || !records.count(vt.cls) || (vt.cls != T && !holds(vt.cls, T))) continue;
-                if (abstractLibrary.contains(vt.cls)) continue;
-                return {};
-            }
-            if (!mayDerive(vt, T)) continue;
-            for (Attribute group : vt.data) {
-                auto arr = dyn_cast<cir::ConstArrayAttr>(group);
-                if (!arr) continue;
-                auto elts = dyn_cast<ArrayAttr>(arr.getElts());
-                if (!elts || elts.size() <= index) continue;
-                auto view = dyn_cast<cir::GlobalViewAttr>(elts[index]);
-                if (!view) continue;
-                auto f = module.lookupSymbol<cir::FuncOp>(view.getSymbol().getValue());
-                if (!f) continue;
-                // The call's signature, the object aside.
-                auto ft = f.getFunctionType();
-                if (ft.getNumInputs() != args.size()) continue;
-                bool same = true;
-                for (unsigned i = 1; i < args.size(); ++i) same &= ft.getInput(i) == args[i].getType();
-                if (same && seen.insert(f.getOperation())) out.push_back(f);
-            }
-        }
-        return out;
-    }
-
-    // Whether a vtable's class may be T or derive from T: its record, found
-    // by the vtable's name or as the object of a function in it, is T or
-    // holds T. A class that overrides nothing has in the slot what T's own
-    // vtable has there, so the functions' objects stand for it; a vtable
-    // the pass can say nothing of is taken to be one.
-    bool mayDerive(const VTable &vt, const std::string &T) {
-        bool known = false;
-        if (!vt.cls.empty() && records.count(vt.cls)) {
-            known = true;
-            if (vt.cls == T || holds(vt.cls, T)) return true;
-        }
-        for (Attribute group : vt.data) {
-            auto arr = dyn_cast<cir::ConstArrayAttr>(group);
-            auto elts = arr ? dyn_cast<ArrayAttr>(arr.getElts()) : ArrayAttr();
-            if (!elts) continue;
-            for (Attribute e : elts) {
-                auto view = dyn_cast<cir::GlobalViewAttr>(e);
-                auto f = view ? module.lookupSymbol<cir::FuncOp>(view.getSymbol().getValue()) : cir::FuncOp();
-                if (!f || f.getFunctionType().getNumInputs() == 0) continue;
-                auto ptr = dyn_cast<cir::PointerType>(f.getFunctionType().getInput(0));
-                auto r = ptr ? dyn_cast<cir::RecordType>(ptr.getPointee()) : cir::RecordType();
-                if (!r || !r.getName()) continue;
-                known = true;
-                std::string n = squashSpaces(r.getName().getValue());
-                if (n == T || holdsRec(r, T)) return true;
-            }
-        }
-        return !known;
-    }
-
-    // Whether the record named `outer` holds the record named `inner`, at
-    // any depth (squashed names); true when `outer` is not among the
-    // module's records, which the pass cannot read.
-    bool holds(const std::string &outer, const std::string &inner) {
-        auto rec = records.find(outer);
-        if (rec == records.end()) return true;
-        return holdsRec(rec->second, inner);
-    }
-    bool holdsRec(cir::RecordType r, const std::string &inner) {
-        std::string key = squashSpaces(r.getName() ? r.getName().getValue() : "") + "\n" + inner;
-        auto it = holdsMemo.find(key);
-        if (it != holdsMemo.end()) return it->second;
-        holdsMemo[key] = false;  // a record that holds itself through a cycle
-        bool found = false;
-        for (Type m : r.getMembers()) {
-            while (auto arr = dyn_cast<cir::ArrayType>(m)) m = arr.getElementType();
-            auto mr = dyn_cast<cir::RecordType>(m);
-            if (!mr) continue;
-            if ((mr.getName() && squashSpaces(mr.getName().getValue()) == inner) || holdsRec(mr, inner)) {
-                found = true;
-                break;
-            }
-        }
-        return holdsMemo[key] = found;
+        if (!resolveVirtual) return {};
+        return virtuals.targets(call);
     }
 };
 
