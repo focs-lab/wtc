@@ -290,8 +290,23 @@ of the program.
   constant function installed by `signal()`, or stored into the
   `sa_handler` or `sa_sigaction` of the `struct sigaction` a call of
   `sigaction()` is handed. The check reports the first chain to what
-  blocks: the allocator (`backtrace` included, which loads the unwinder),
-  a mutex, a condition variable's wait or notify. A handler that pushes to
+  blocks below each operation of the handler, and then chains to each
+  other kind of step it reaches (`BlockingQuery::stepsIn`): a lock,
+  a condition variable's wait or notify, the allocator (`backtrace`
+  included, which loads the unwinder), a loop that waits, a throw, a call
+  whose target is not known, a function not seen into. The first step
+  below a call hides the rest: a handler that logs through spdlog reaches
+  a throw in the formatting before the allocation of its message and the
+  lock and condition variable of the queue it goes to, which are what a
+  program interrupted in them hangs on. Each kind is named by a short
+  chain, at most ten kinds (a note counts the rest); a kind a thread
+  waits in (a lock, a condition variable, the allocator, another wait, a
+  loop that waits) is named again, one note each, for up to five more
+  functions of the program's own code (outside the system's headers)
+  that lead to it, at most fifteen notes in all, a kind the first chains
+  already end in included. A virtual call, still a step whose target is
+  not known, is followed for these chains into the functions in its slot
+  of the vtables the module defines. A handler that pushes to
   a queue is one more producer (it is address-taken, so the topology
   already counts it as any number of threads), and a push it interrupts on
   its own thread may hold a cell taken and not filled: only the

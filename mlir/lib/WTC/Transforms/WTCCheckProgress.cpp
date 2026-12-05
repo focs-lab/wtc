@@ -75,26 +75,70 @@ std::string describeBound(const Bound &b) {
     return "at most " + b.str() + " steps";
 }
 
+// Enough chains to act on; the rest are counted, not listed.
+constexpr size_t kMaxSites = 8;
+// And at most this many more, to the other kinds of step, and this many
+// one-note mentions of where else a kind is reached.
+constexpr size_t kMaxSteps = 10;
+constexpr size_t kMaxAlso = 15;
+
+// One chain, as notes: each call or operation on the way, then the step.
+void reportChain(InFlightDiagnostic &d, const BlockingSite &found) {
+    for (auto [call, entered] : llvm::zip(found.chain, found.via)) {
+        cir::FuncOp target = entered;  // a copy: the handle is not const
+        const std::string callee = llvm::demangle(target.getSymName().str());
+        auto c = dyn_cast<cir::CallOp>(call);
+        if (!c) {
+            d.attachNote(call->getLoc()) << "runs the element's " << describeSpecialMember(target) << ", "
+                                         << callee;
+            continue;
+        }
+        d.attachNote(call->getLoc()) << "calls " << callee
+                                     << (lookupCallee(c)                ? ""
+                                         : VirtualCallees::isVirtual(c) ? " by a virtual call"
+                                                                        : " through a pointer");
+    }
+    d.attachNote(found.leaf->getLoc()) << "which " << found.why;
+}
+
 // One chain for each blocking site, as the error's notes.
 void reportSites(InFlightDiagnostic &d, cir::FuncOp f, llvm::MutableArrayRef<BlockingSite> sites) {
-    // Enough chains to act on; the rest are counted, not listed.
-    constexpr size_t kMaxSites = 8;
-    for (BlockingSite &found : sites.take_front(kMaxSites)) {
-        for (auto [call, target] : llvm::zip(found.chain, found.via)) {
-            const std::string callee = llvm::demangle(target.getSymName().str());
-            auto c = dyn_cast<cir::CallOp>(call);
-            if (!c) {
-                d.attachNote(call->getLoc()) << "runs the element's " << describeSpecialMember(target) << ", "
-                                             << callee;
-                continue;
-            }
-            d.attachNote(call->getLoc()) << "calls " << callee << (!lookupCallee(c) ? " through a pointer" : "");
-        }
-        d.attachNote(found.leaf->getLoc()) << "which " << found.why;
-    }
+    for (BlockingSite &found : sites.take_front(kMaxSites)) reportChain(d, found);
     if (const size_t more = sites.size() > kMaxSites ? sites.size() - kMaxSites : 0)
         d.attachNote(f.getLoc()) << "and " << more << " more blocking site" << (more == 1 ? "" : "s")
                                  << ", not shown";
+}
+
+// The chains to the other kinds of step the function reaches
+// (BlockingQuery::stepsIn), after a note that lists the kinds; then, one
+// note each, where else the program's own code leads to a kind a thread
+// waits in.
+void reportSteps(InFlightDiagnostic &d, cir::FuncOp f, const BlockingQuery::Steps &steps) {
+    if (!steps.first.empty()) {
+        llvm::SmallVector<std::string, 8> kinds;
+        for (const BlockingSite &s : steps.first) kinds.push_back(BlockingQuery::stepKind(s));
+        d.attachNote(f.getLoc()) << "other kinds of blocking step it reaches: " << llvm::join(kinds, ", ");
+        for (const BlockingSite &s : steps.first) reportChain(d, s);
+    }
+    if (steps.moreKinds)
+        d.attachNote(f.getLoc()) << "and " << steps.moreKinds << " more kind" << (steps.moreKinds == 1 ? "" : "s")
+                                 << " of blocking step, not shown";
+    // Where else: the program's own function that leads to the step, at
+    // its call out of its own code (or the function itself, when none of
+    // the chain is the program's).
+    size_t printed = 0;
+    for (const BlockingSite &s : steps.also) {
+        if (printed == kMaxAlso) break;
+        auto at = BlockingQuery::programStep(s);
+        cir::FuncOp from = at ? cir::FuncOp(s.via[*at]) : f;
+        const size_t next = at ? *at + 1 : 0;
+        Operation *step = next < s.chain.size() ? s.chain[next] : s.leaf;
+        d.attachNote(step->getLoc()) << BlockingQuery::stepKind(s) << " again, from "
+                                     << llvm::demangle(from.getSymName().str()) << ", which " << s.why;
+        ++printed;
+    }
+    if (steps.also.size() > printed)
+        d.attachNote(f.getLoc()) << "and " << steps.also.size() - printed << " more, not shown";
 }
 
 // What a path guarantees, in words, for a remark.
@@ -332,6 +376,10 @@ public:
                     complain("wtc: " + name + " " + declared + (root.inferred() ? ", but it can block" : " but can block"));
                 origin(d);
                 reportSites(d, f, sites);
+                // The first step below each operation hides the others
+                // further on: name one chain for each other kind.
+                auto shown = llvm::ArrayRef<BlockingSite>(sites).take_front(kMaxSites);
+                reportSteps(d, f, (realtime ? rtBlocking : blocking).stepsIn(f, shown, kMaxSteps));
                 d.report();
                 composed();
                 continue;

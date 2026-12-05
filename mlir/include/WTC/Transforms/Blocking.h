@@ -40,16 +40,23 @@
 // adds its own check, which is run at every operation the walk visits
 // before the shared facts are.
 
+#include "WTC/Transforms/VirtualCalls.h"
+
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 
 #include "mlir/IR/BuiltinOps.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <cstdint>
 #include <functional>
+#include <map>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -167,10 +174,62 @@ public:
     // reason.
     llvm::SmallVector<BlockingSite> sitesIn(cir::FuncOp f);
 
+    // Chains to the kinds of blocking step f reaches (stepKind). sitesIn
+    // names the first step below each operation, which hides what lies
+    // further on: a handler that logs reaches a throw in the formatting
+    // before the allocation and the lock of the queue its message goes
+    // to. `first` holds a short chain of each kind no chain of `shown`
+    // ends in, most telling kind first, at most `cap` (the rest counted in
+    // `moreKinds`). `also` holds more chains of the kinds a thread waits
+    // in (a lock, a condition variable, the allocator, another wait, a
+    // loop that waits), shown ones included, up to five of a kind, each
+    // that the program's own code leads to from another function
+    // (programStep): a lock the queue's enqueue takes and one the error
+    // handler takes are two, though both end in __gthread_mutex_lock. The
+    // program's functions are walked breadth-first; a function of the
+    // system's headers is summarised once, a chain per kind, and joined to
+    // every call of the program's into it. A virtual call is a step whose
+    // target is not known, and is also followed into the functions in its
+    // slot of the vtables the module defines (VirtualCalls.h): the chains
+    // below it are what the program reaches if the module's classes are
+    // all there are, which only adds steps to report.
+    struct Steps {
+        llvm::SmallVector<BlockingSite> first;
+        size_t moreKinds = 0;  // kinds past `cap`, not in `first`
+        llvm::SmallVector<BlockingSite> also;
+    };
+    Steps stepsIn(cir::FuncOp f, llvm::ArrayRef<BlockingSite> shown, size_t cap);
+    // The link of a chain whose function is the deepest defined outside
+    // the system's headers (a path under /usr/): the program's own code
+    // that leads to the step. Nothing when every function is the system's.
+    static std::optional<size_t> programStep(const BlockingSite &site);
+    // The kind of step a site ends in, in words: "a lock", "a condition
+    // variable", "the allocator", "a loop that waits", "a throw", ...
+    static std::string stepKind(const BlockingSite &site);
+
 private:
+    ModuleOp module;
     BlockingKinds accepted;
     Extra extra;
     Accept acceptOp;
+    // Built on the first stepsIn.
+    std::unique_ptr<VirtualCallees> virtuals;
+    // For stepsIn: what a function reaches, one site per kind, its chain
+    // starting inside it.
+    std::map<Operation *, llvm::StringMap<BlockingSite>> kindsMemo;
+    // A summary made inside a cycle still being walked, which is
+    // incomplete and is not kept.
+    std::map<Operation *, llvm::StringMap<BlockingSite>> kindsScratch;
+    // The functions being summarised, by depth, and the least depth of
+    // one a call came back to.
+    llvm::DenseMap<Operation *, size_t> kindsDepth;
+    size_t kindsLow = SIZE_MAX;
+    const llvm::StringMap<BlockingSite> &kindsBelow(cir::FuncOp t);
+    // Every step in g's own code (`local`: what g's operations do, and
+    // calls into what has no body here), and every call into a function
+    // with a body (`into`), a virtual call's possible targets included.
+    void forEachStep(cir::FuncOp g, bool inCallee, llvm::function_ref<void(BlockingSite)> local,
+                     llvm::function_ref<void(cir::CallOp, cir::FuncOp)> into);
     llvm::DenseMap<Operation *, std::optional<BlockingSite>> memo;
     llvm::DenseSet<Operation *> inProgress;
     // Set when a walk met a function still being walked further up: its

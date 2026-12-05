@@ -14,6 +14,9 @@
 #include "llvm/Support/Regex.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
+#include <deque>
+
 using namespace mlir;
 using namespace mlir::wtc;
 
@@ -221,7 +224,7 @@ bool onlyNonBlockingInstructions(llvm::StringRef text, bool inert) {
 }
 
 BlockingQuery::BlockingQuery(ModuleOp module, BlockingKinds accepted, Extra extra, Accept accept)
-    : accepted(accepted), extra(std::move(extra)), acceptOp(std::move(accept)), elements(module) {
+    : module(module), accepted(accepted), extra(std::move(extra)), acceptOp(std::move(accept)), elements(module) {
     module.walk([&](QueuePopOp pop) {
         if (pop.getBorrowed() && pop.getImpl() == Impl::spsc_inline && pop.getOut())
             ownerlessSlots.insert(pop.getOut());
@@ -492,6 +495,252 @@ llvm::SmallVector<BlockingSite> BlockingQuery::sitesIn(cir::FuncOp f) {
     inProgress.erase(f);
     metCycle = false;
     return sites;
+}
+
+namespace {
+
+// At most this many chains of a kind of step a thread waits in, each led
+// to by another of the program's functions (BlockingQuery::programStep);
+// of any other kind, one.
+constexpr size_t kPerKind = 6;
+
+// Whether a place is in a header of the system's (a path under /usr/):
+// the standard library's code, which every chain to a lock or to the
+// allocator ends in.
+bool inSystemHeader(Location loc) {
+    std::optional<llvm::StringRef> file;
+    loc->walk([&](Location l) {
+        if (auto f = dyn_cast<FileLineColLoc>(l)) {
+            file = f.getFilename().getValue();
+            return WalkResult::interrupt();
+        }
+        return WalkResult::advance();
+    });
+    return file && file->starts_with("/usr/");
+}
+
+} // namespace
+
+std::optional<size_t> BlockingQuery::programStep(const BlockingSite &s) {
+    for (size_t i = s.via.size(); i-- > 0;) {
+        cir::FuncOp f = s.via[i];
+        if (!inSystemHeader(f.getLoc())) return i;
+    }
+    return std::nullopt;
+}
+
+std::string BlockingQuery::stepKind(const BlockingSite &site) {
+    cir::FuncOp callee = site.callee;  // a copy: the handle is not const
+    const llvm::StringRef sym = callee ? callee.getSymName() : llvm::StringRef();
+    const std::string name = site.callee ? llvm::demangle(sym.str()) : std::string();
+    const llvm::StringRef demangled(name);
+    switch (site.kind) {
+    case BlockingKind::Allocates: return "the allocator";
+    case BlockingKind::Waits:
+        if (sym.starts_with("pthread_cond_") || sym.starts_with("cnd_") || demangled.contains("condition_variable"))
+            return "a condition variable";
+        if (sym.starts_with("pthread_mutex_") || sym.starts_with("pthread_rwlock_") ||
+            sym.starts_with("pthread_spin_") || sym.starts_with("mtx_") || sym.starts_with("sem_"))
+            return "a lock";
+        if (sym.starts_with("__cxa_guard_acquire")) return "a static-initialisation lock";
+        if (!site.callee) return "a wait in a queue operation or a first use";
+        return "another wait";
+    case BlockingKind::Refused: return "a loop that waits";
+    case BlockingKind::Threading: return "the threading library";
+    case BlockingKind::InputOutput: return "input or output";
+    case BlockingKind::Sleeps: return "a sleep";
+    case BlockingKind::Throws: return "a throw";
+    case BlockingKind::MayThrow: return "a call that may throw";
+    case BlockingKind::Opaque: return "a function not seen into";
+    case BlockingKind::UnknownTarget: return "a call whose target is not known";
+    case BlockingKind::Assembly: return "inline assembly";
+    }
+    return "another step";
+}
+
+void BlockingQuery::forEachStep(cir::FuncOp g, bool inCallee, llvm::function_ref<void(BlockingSite)> local,
+                                llvm::function_ref<void(cir::CallOp, cir::FuncOp)> into) {
+    g.walk([&](Operation *op) {
+        if (acceptOp && acceptOp(op)) return;
+        if (extra)
+            if (auto s = extra(op, inCallee)) return local(std::move(*s));
+        auto call = dyn_cast<cir::CallOp>(op);
+        if (!call) {
+            if (auto s = siteAt(op, inCallee)) local(std::move(*s));
+            return;
+        }
+        llvm::SmallVector<cir::FuncOp, 4> targets;
+        if (cir::FuncOp callee = lookupCallee(call)) {
+            if (call.getNumOperands() > 0 && ownerless(call.getOperand(0))) return;
+            targets.push_back(callee);
+        } else {
+            targets = indirectCallees(call);
+            if (targets.empty()) {
+                if (auto s = site(call, BlockingKind::UnknownTarget, "makes an indirect call whose target is not known here"))
+                    local(std::move(*s));
+                targets = virtuals->visibleTargets(call);
+            }
+        }
+        for (cir::FuncOp t : targets) {
+            if (t.getBody().empty() || cir::isInterposableLinkage(t.getLinkage())) {
+                if (auto s = enter(call, t, call.getNothrow())) local(std::move(*s));
+                continue;
+            }
+            into(call, t);
+        }
+    });
+}
+
+const llvm::StringMap<BlockingSite> &BlockingQuery::kindsBelow(cir::FuncOp t) {
+    static const llvm::StringMap<BlockingSite> none;
+    if (auto it = kindsMemo.find(t.getOperation()); it != kindsMemo.end()) return it->second;
+    // A call back into a function still being summarised adds nothing
+    // here: its own walk, further up, finds what it reaches. What is found
+    // below it meanwhile is incomplete, and is kept only until the
+    // outermost function of the cycle is done (kindsLow: the depth of the
+    // outermost one met).
+    if (auto at = kindsDepth.find(t.getOperation()); at != kindsDepth.end()) {
+        kindsLow = std::min(kindsLow, at->second);
+        return none;
+    }
+    const size_t depth = kindsDepth.size();
+    kindsDepth[t.getOperation()] = depth;
+    const size_t outerLow = kindsLow;
+    kindsLow = SIZE_MAX;
+    llvm::StringMap<BlockingSite> out;
+    auto add = [&](BlockingSite s) { out.try_emplace(stepKind(s), std::move(s)); };
+    forEachStep(t, /*inCallee=*/true, add, [&](cir::CallOp call, cir::FuncOp u) {
+        for (const auto &below : kindsBelow(u)) {
+            if (out.count(below.getKey())) continue;
+            BlockingSite s = below.getValue();
+            s.chain.insert(s.chain.begin(), call.getOperation());
+            s.via.insert(s.via.begin(), u);
+            out.try_emplace(below.getKey(), std::move(s));
+        }
+    });
+    kindsDepth.erase(t.getOperation());
+    const bool complete = kindsLow >= depth;
+    kindsLow = complete ? outerLow : std::min(outerLow, kindsLow);
+    if (complete) return kindsMemo[t.getOperation()] = std::move(out);
+    return kindsScratch[t.getOperation()] = std::move(out);
+}
+
+BlockingQuery::Steps BlockingQuery::stepsIn(cir::FuncOp f, llvm::ArrayRef<BlockingSite> shown, size_t cap) {
+    if (!virtuals) virtuals = std::make_unique<VirtualCallees>(module);
+    // The kinds, most telling first: what a thread waits for, what may
+    // wait for the allocator's lock, then what is merely not known.
+    static const char *const order[] = {"a lock",
+                                        "a condition variable",
+                                        "a static-initialisation lock",
+                                        "another wait",
+                                        "a wait in a queue operation or a first use",
+                                        "the allocator",
+                                        "a loop that waits",
+                                        "a sleep",
+                                        "the threading library",
+                                        "input or output",
+                                        "a throw",
+                                        "a call that may throw",
+                                        "inline assembly",
+                                        "a call whose target is not known",
+                                        "a function not seen into"};
+    // Breadth-first over the calls, so that each kind's chain is a short
+    // one; each function of the program's is entered once, by the call
+    // that first reached it.
+    llvm::DenseMap<Operation *, std::pair<Operation *, Operation *>> reachedBy;  // function -> (call, caller)
+    // For each kind, the chains found, each by the program's own function
+    // that leads to its step: a lock taken by the queue's enqueue and one
+    // taken by the error handler are two chains, though both end in
+    // __gthread_mutex_lock.
+    struct Kind {
+        llvm::SmallVector<BlockingSite, 6> sites;
+        llvm::StringSet<> by;
+    };
+    auto waitsIn = [](llvm::StringRef k) {
+        return k == "a lock" || k == "a condition variable" || k == "a static-initialisation lock" ||
+               k == "another wait" || k == "a wait in a queue operation or a first use" || k == "the allocator" ||
+               k == "a loop that waits";
+    };
+    llvm::StringMap<Kind> found;
+    // The program's own function that leads to a site's step; the
+    // function the site is in when none of the chain is the program's.
+    auto byOf = [](const BlockingSite &s, cir::FuncOp in) {
+        auto at = programStep(s);
+        cir::FuncOp by = at ? cir::FuncOp(s.via[*at]) : in;
+        return by.getSymName();
+    };
+    // A kind a shown chain ends in has its chain already: it is named only
+    // again, from other functions of the program's.
+    llvm::StringSet<> shownKinds;
+    for (const BlockingSite &s : shown) {
+        const std::string k = stepKind(s);
+        shownKinds.insert(k);
+        found[k].by.insert(byOf(s, f));
+    }
+    std::deque<cir::FuncOp> work{f};
+    reachedBy[f.getOperation()] = {nullptr, nullptr};
+    auto note = [&](cir::FuncOp in, std::optional<BlockingSite> s) {
+        if (!s) return;
+        const std::string k = stepKind(*s);
+        const bool again = shownKinds.contains(k);
+        if (again && !waitsIn(k)) return;
+        Kind &kind = found[k];
+        if (kind.sites.size() >= (waitsIn(k) ? kPerKind - again : 1)) return;
+        llvm::SmallVector<Operation *, 8> calls;
+        llvm::SmallVector<cir::FuncOp, 8> funcs;
+        for (Operation *at = in.getOperation();;) {
+            auto [call, from] = reachedBy.lookup(at);
+            if (!call) break;
+            calls.push_back(call);
+            funcs.push_back(cast<cir::FuncOp>(at));
+            at = from;
+        }
+        std::reverse(calls.begin(), calls.end());
+        std::reverse(funcs.begin(), funcs.end());
+        s->chain.insert(s->chain.begin(), calls.begin(), calls.end());
+        s->via.insert(s->via.begin(), funcs.begin(), funcs.end());
+        if (!kind.by.insert(byOf(*s, in)).second) return;
+        kind.sites.push_back(std::move(*s));
+    };
+    // The program's own functions are walked breadth-first, each once.
+    // A function of the system's headers is not walked again for every
+    // caller: what it reaches, one chain per kind, is summarised once
+    // (kindsBelow) and joined to each call of the program's that enters
+    // it, so that a lock the queue's enqueue takes through std::mutex
+    // is found though the error handler's lock entered std::mutex first.
+    while (!work.empty()) {
+        cir::FuncOp g = work.front();
+        work.pop_front();
+        forEachStep(g, g != f, [&](BlockingSite s) { note(g, std::move(s)); },
+                    [&](cir::CallOp call, cir::FuncOp t) {
+                        if (inSystemHeader(t.getLoc())) {
+                            for (const auto &below : kindsBelow(t)) {
+                                BlockingSite s = below.getValue();
+                                s.chain.insert(s.chain.begin(), call.getOperation());
+                                s.via.insert(s.via.begin(), t);
+                                note(g, std::move(s));
+                            }
+                            return;
+                        }
+                        if (reachedBy.try_emplace(t.getOperation(), std::make_pair(call.getOperation(), g.getOperation()))
+                                .second)
+                            work.push_back(t);
+                    });
+    }
+    // Every kind's first chain, most telling first, but for the kinds
+    // shown already; then the others.
+    Steps out;
+    for (const char *k : order)
+        if (auto it = found.find(k); it != found.end() && !it->second.sites.empty()) {
+            size_t i = 0;
+            if (!shownKinds.contains(k)) {
+                i = 1;
+                if (out.first.size() < cap) out.first.push_back(it->second.sites.front());
+                else ++out.moreKinds;
+            }
+            for (; i < it->second.sites.size(); ++i) out.also.push_back(it->second.sites[i]);
+        }
+    return out;
 }
 
 } // namespace mlir::wtc
