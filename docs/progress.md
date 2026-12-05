@@ -352,10 +352,10 @@ of the program.
   the requirement on the thread's entry (`WTC_WAIT_FREE`).
 
 These requirements are the program's, unstated: their violations are
-warnings, or errors under `--wtc-check-progress=inferred-errors=true`. A
-handler or a thread the analysis cannot name (a handler that is not a
-constant, a policy set on a `std::thread`'s native handle) is reported
-as not checked.
+warnings, or errors under `--wtc-check-progress=inferred-errors=true`
+(`wtc-cc --inferred-progress-errors`). A handler or a thread the
+analysis cannot name (a handler that is not a constant, a policy set on
+a `std::thread`'s native handle) is reported as not checked.
 
 Every requirement that reaches a function counts, not only the first one
 found: the passes that respect requirements take the strictest

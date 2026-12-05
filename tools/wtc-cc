@@ -66,6 +66,14 @@
 #                      nm lists for them (named-elsewhere); a C struct's
 #                      queue then does not lift, other units seeing it
 #   --wtc-opt-arg ARG  pass ARG to wtc-opt (repeatable), e.g. --mlir-timing
+#   --inferred-progress-errors  fail the build, rather than warn, when a
+#                      signal handler or a real-time thread misses the
+#                      requirement the program states without saying so
+#                      (--wtc-check-progress=inferred-errors=true,
+#                      docs/progress.md "Requirements"); a declared
+#                      requirement fails the build either way. --wtc-opt-arg
+#                      cannot ask for it: its arguments go before the
+#                      pipeline, where a second check would run first
 #   --delegate MUTEX   run the critical sections of MUTEX on a server thread
 #                      for it (--wtc-delegate-sections, docs/delegation.md):
 #                      Class::member, as CIR names the class, or a global's
@@ -117,7 +125,7 @@ ROOT=$(cd "$HERE/.." && pwd)
 
 SRCS=()
 KEEP=""; SPECIALIZE=1; LIFT=0; TSAN=0; CENSUS=0; COMPILE_ONLY=0; FORCE=""; FORCE_INLINE=""; TOOLCHAIN=""; OUT="a.out"; SRC=""
-BATCH_COST=""; BATCH_HOST=""; BATCH_NS=""; DELEGATE=""; DELEGATE_UNIFORM=0
+BATCH_COST=""; BATCH_HOST=""; BATCH_NS=""; DELEGATE=""; DELEGATE_UNIFORM=0; INFERRED_ERRORS=0
 PASSTHRU=(); LINKARGS=(); OPTARGS=(); UNREAD=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -138,6 +146,7 @@ while [ $# -gt 0 ]; do
     --census) CENSUS=1; shift ;;
     -c) COMPILE_ONLY=1; shift ;;
     --wtc-opt-arg) OPTARGS+=("$2"); shift 2 ;;
+    --inferred-progress-errors) INFERRED_ERRORS=1; shift ;;
     -o) OUT=$2; shift 2 ;;
     *.cpp|*.cc|*.cxx|*.c) SRCS+=("$1"); shift ;;
     *.o|*.a|*.so|*.so.[0-9]*|-l?*|-L?*|-Wl,*) LINKARGS+=("$1"); shift ;;
@@ -412,7 +421,7 @@ if (( SPECIALIZE )); then
 else
   PASSES+=(--wtc-specialize=rewrite=false)
 fi
-PASSES+=(--wtc-check-progress)
+if (( INFERRED_ERRORS )); then PASSES+=(--wtc-check-progress=inferred-errors=true); else PASSES+=(--wtc-check-progress); fi
 # Delegation outlines sections from flattened functions, so it runs after
 # every analysis that reads the structured form.
 if [ -n "$DELEGATE" ]; then
