@@ -18,6 +18,7 @@ namespace mlir::wtc {
     void registerWTCCriticalSectionsPass();
     void registerWTCDelegateSectionsPass();
     void registerWTCPointsToPass();
+    void registerWTCAllocationKindsPass();
 }
 
 #endif

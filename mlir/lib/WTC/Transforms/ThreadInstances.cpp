@@ -1320,7 +1320,9 @@ static bool harmlessCallee(cir::FuncOp f) {
         return true;
     const StringRef n = f.getSymName();
     if (n == "memcpy" || n == "memmove") return false;
-    return touchesOnlyItsArguments(f) || n == "free" || n == "rte_free" || n == "puts" || n == "printf" || n == "fprintf";
+    const AllocKind freed = deallocationKind(f);
+    return touchesOnlyItsArguments(f) || freed == AllocKind::Malloc || freed == AllocKind::Rte || n == "puts" ||
+           n == "printf" || n == "fprintf";
 }
 
 // Whether the function, by its name, writes through its argument `arg`.
@@ -2109,7 +2111,7 @@ void ThreadInstanceWalk::computeEntryFields() const {
                 for (Operation *u : c.getResult().getUsers()) {
                     auto call = dyn_cast<cir::CallOp>(u);
                     cir::FuncOp callee = call ? lookupCallee(call) : cir::FuncOp();
-                    if (!callee || callee.getSymName() != "free") onlyFree = false;
+                    if (deallocationKind(callee) != AllocKind::Malloc) onlyFree = false;
                 }
                 if (!onlyFree) rejected.insert(r);
             }
@@ -2120,7 +2122,7 @@ void ThreadInstanceWalk::computeEntryFields() const {
             cir::FuncOp callee = lookupCallee(call);
             const bool shown = callee && !callee.getBody().empty();
             const bool spawn = callee && getSemanticKind(callee) == SemanticOpKind::ThreadSpawn;
-            if (shown || spawn || (callee && callee.getSymName() == "free")) return;
+            if (shown || spawn || deallocationKind(callee) == AllocKind::Malloc) return;
             for (Value o : call.getOperands())
                 if (Type r = mentioned(o.getType())) rejected.insert(r);
             for (Type t : call->getResultTypes())
