@@ -56,6 +56,10 @@ using namespace mlir::wtc;
 //     "may this wait" (Transforms/Blocking.h) says may wait;
 //   - nothing leaves the loop but its end or a break: no return, no goto,
 //     and no call that may throw;
+//   - the element's constructors, move-assignment and destructor, which
+//     the deferred push runs, keep the two rules above: a copy that waits
+//     for the consumer waits for an element the run holds back, and one
+//     that throws leaves the run unpublished;
 //   - every call reaches only code the module can see, through a pointer
 //     whose targets are all known if need be, or external functions known
 //     not to wait: the allocator (unless the program registers code for it
@@ -168,6 +172,21 @@ public:
         auto s = query.at(o);
         if (!s) return std::nullopt;
         return Refusal{s->chain.empty() ? s->leaf : s->chain.front(), words(*s)};
+    }
+    // The element's own code, which the deferred push runs inside it: the
+    // constructor the push calls, and, on the general-purpose queue, what
+    // the publishing of a run calls for each of its elements (it moves them
+    // into their cells, takes one back when a pop skipped its cell, and
+    // destroys them). Asked apart, since a push by const reference is said
+    // to run no move constructor, and the run's publishing does.
+    std::optional<Refusal> element(QueuePushOp push) {
+        auto s = query.atElement(push, element_copy_ctor | element_move_ctor);
+        if (!s) s = query.atElement(push, element_move_ctor | element_move_assign | element_dtor);
+        if (!s) return std::nullopt;
+        const bool entered = !s->via.empty();
+        const std::string member = entered ? describeSpecialMember(s->via.front()) : "special members";
+        if (entered) s->via.erase(s->via.begin());
+        return Refusal{push, "the push runs the element's " + member + ", where " + words(*s)};
     }
 
 private:
@@ -356,7 +375,7 @@ private:
                 found = legal.op(o);
             return found ? WalkResult::interrupt() : WalkResult::advance();
         });
-        return found;
+        return found ? found : legal.element(push);
     }
 
     LogicalResult rewrite(ModuleOp module, cir::LoopOpInterface loop, QueuePushOp push) {

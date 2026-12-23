@@ -334,6 +334,9 @@ ElementMembers::Found ElementMembers::of(Operation *op, unsigned flags) {
     if (!isa<cir::RecordType>(elem)) return out;
     auto it = members.find(elem);
     if (it == members.end()) return out;
+    // An rvalue is moved wherever the element has a move constructor.
+    if ((flags & element_move_ctor) && llvm::any_of(it->second, [](auto &m) { return m.first == element_move_ctor; }))
+        flags &= ~element_copy_ctor;
     // In the order the operation runs them: the producer's constructor, the
     // consumer's assignment, then the destructor of what is left in the
     // cell.

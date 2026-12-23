@@ -169,6 +169,9 @@ public:
 
     // Whether op, or anything it calls, may block in a way not accepted.
     std::optional<BlockingSite> at(Operation *op) { return siteAt(op, /*inCallee=*/false); }
+    // Whether one of the element's special members in `flags`
+    // (ProgressSpec::element), run by the queue operation op, may.
+    std::optional<BlockingSite> atElement(Operation *op, unsigned flags) { return elementSite(op, flags); }
     // Every operation of f's own body that may block, each with the first
     // chain found below it, once per distinct chain of source locations and
     // reason.
