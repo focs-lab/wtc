@@ -25,6 +25,7 @@ int main(int argc, char **argv) {
   mlir::wtc::registerWTCSpecializePass();
   mlir::wtc::registerWTCBorrowAnalysisPass();
   mlir::wtc::registerWTCCheckProgressPass();
+  mlir::wtc::registerWTCOpListPass();
   mlir::wtc::registerWTCBatchPushesPass();
   mlir::wtc::registerWTCBatchLocksPass();
   mlir::wtc::registerWTCFalseSharingDiagnosePass();

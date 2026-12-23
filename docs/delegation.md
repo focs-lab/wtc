@@ -407,13 +407,20 @@ remark: wtc: delegated section <function> #<n> on <mutex> not delegated: (<c>) <
   of the thread (`pthread_self`, `gettid`, `syscall`, `pthread_sigmask`,
   `sigaction`, `raise`, `sched_getcpu`, `getrusage`, ...), no thread's CPU
   clock (`clock_gettime` only with a system clock it reads as a constant),
-  no stack frame's address (`__builtin_frame_address`); no `setjmp`/
-  `longjmp`; no thread started, unless `assume-uniform-threads` (below);
-  in the section's own code, no stack memory of run-time size (a
-  variable-length array, `alloca`, a stack save or restore), which would be
-  on the server's stack and gone before the code after the unlock reads
-  it. The global `operator new` and `operator delete` are allowed: a
-  failure throws, which (b) covers.
+  no stack frame's address (`__builtin_frame_address`), return address or
+  `cpuid`; no `setjmp`/`longjmp`, by the library or the compiler; no
+  `throw;` of an exception the function did not catch itself (the
+  exception being handled is the thread's); no pointer into a segment
+  (`%fs`, an address space of the target's); no register that inline
+  assembly hands out without writing it, and none bound to the stack or
+  the frame; no floating point compiled to respect the thread's rounding
+  mode (`-frounding-math`, strict exceptions, `FENV_ACCESS`); no thread
+  started, unless `assume-uniform-threads` (below); in the section's own
+  code, no stack memory of run-time size (a variable-length array,
+  `alloca`, a stack save or restore), which would be on the server's stack
+  and gone before the code after the unlock reads it. The global `operator
+  new` and `operator delete` are allowed: a failure throws, which (b)
+  covers.
 - **(b) It is one section.** One entry, its lock; every path from the lock
   reaches an unlock of the same mutex, of the same object, without
   returning from the function, without taking the mutex again, and without
@@ -449,13 +456,18 @@ remark: wtc: delegated section <function> #<n> on <mutex> not delegated: (<c>) <
   condition wait, join, sleep, yield, semaphore, input or output, no lock
   with a time limit. A section that waits on the server holds up every
   client, and may wait for one of them.
-- **(e) The pass sees all of its code.** A function with no body here must
-  be on the audited list; an indirect call must resolve (a function pointer
-  parameter, as `Utils.h`'s `indirectCallees` resolves it, or a virtual
-  call, below); inline assembly may only wait or order memory (`pause`,
-  fences: not `rdtscp`, `rdpid` or `cpuid`, which read the CPU), and so may
-  an intrinsic (deny by default: `pause`, the fences, `prefetch`,
-  `expect`, `assume`; not `rdtscp`, `rdpid`).
+- **(e) The pass sees all of its code.** An operation must be on the list
+  of those the pass reads (`mlir/include/WTC/Transforms/OpReading.h`,
+  shared with the progress check), so that one it has never heard of
+  refuses: a coroutine's resumption, whose code is not known here, does. A
+  function with no body here must be on the audited list; an indirect call
+  must resolve (a function pointer parameter, as `Utils.h`'s
+  `indirectCallees` resolves it, or a virtual call, below); inline
+  assembly may only wait or order memory (`pause`, fences, `rdtsc`: not
+  `rdtscp`, `rdpid` or `cpuid`, which read the CPU), and an intrinsic only
+  those or compute (deny by default: the vector extensions' arithmetic,
+  `prefetch`, `expect`, `assume`; not `rdtscp`, `rdpid`, nor the ones that
+  read or set the floating-point control word).
 
 The audited list, functions with no body here a delegated section may
 call: the lock and unlock primitives of pthread mutexes, read-write locks,
@@ -489,19 +501,21 @@ in the module; then the call is unresolved, except for
 
 The tests: `test/Transforms/DelegateSections/accepts.cpp` (every form of
 lock, LevelDB's `Get` reduced, results through a local, a member and a
-return value, the lowering), `refusals.cpp` (each condition, and a
-thread start admitted under the assumption), `exceptions.cpp` (built with
+return value, the lowering), `refusals.cpp` (each condition, and a thread
+start admitted under the assumption), `exceptions.cpp` (built with
 exceptions), `pthread.c` (a C program's global mutex and its lock helpers,
 and a module that may make it recursive), and the findings of the review
 of 23 Nov 2026: `stack_identity.c` (stack memory of run-time size,
 variadic arguments, an intrinsic that reads the CPU, a frame's address,
-`sqrt`'s `errno`, a thread's CPU clock), `lock_order.c` (a read lock of the
-named lock, a caller's lock let go and taken back), `recursive.c` and
+`sqrt`'s `errno`, a thread's CPU clock), `lock_order.c` (a read lock of
+the named lock, a caller's lock let go and taken back), `recursive.c` and
 `recursive_member.cpp` (a recursive mutex the module may make, in a member
 of a global, through C11, in a default member initialiser, or in files the
 pass does not see) and `virtual_lock.cpp` (a lock taken through a virtual
-call); and, through `wtc-cc`, built as
-written, delegated, and delegated under ThreadSanitizer,
+call); what tells a thread by an operation rather than a call, each beside
+a section that uses the same operation and cannot tell
+(`tells-thread.cpp`); and, through `wtc-cc`, built as written, delegated,
+and delegated under ThreadSanitizer,
 `test/Integration/Delegate/leveldb_get.cpp` (a reduced model of LevelDB's
 DB mutex: `Get`'s two sections, a compaction scheduled through a virtual
 `Env` whose first call starts the background thread, a write that waits on

@@ -53,7 +53,7 @@ void add_all(int n, ...) {
     pthread_mutex_unlock(&lock);
 }
 
-// CHECK-DAG: [[@LINE+3]]:{{.*}} remark: wtc: delegated section cpu #1 on lock not delegated: (e) calls the intrinsic x86.rdtscp, which is not on the audited list
+// CHECK-DAG: [[@LINE+3]]:{{.*}} remark: wtc: delegated section cpu #1 on lock not delegated: (a) depends on the thread that runs it: it reads which CPU it runs on (x86.rdtscp)
 unsigned cpu(void) {
     unsigned aux;
     pthread_mutex_lock(&lock);

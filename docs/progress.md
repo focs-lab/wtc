@@ -216,6 +216,14 @@ uses them (its operations answer through the table), but read directly
 the classifier is not more optimistic than the table
 (`test/Transforms/Progress/runtime-loops.cpp`).
 
+What the operations of a body may do is read from one list, which the
+delegation of critical sections shares
+(`mlir/include/WTC/Transforms/OpReading.h`): an operation of ClangIR that
+is not on it, or is on it as not read (a coroutine's resumption, `setjmp`
+and `longjmp`), is counted as blocking, and so is an intrinsic. An atomic
+access of more than eight bytes is a call of libatomic, which may take a
+lock, unless the function is compiled for a double-width compare-and-swap.
+
 Assumed, or approximated:
 
 - The program is free of data races. A plain load is no evidence of a

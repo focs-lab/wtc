@@ -30,11 +30,12 @@
 //
 //   (a) it cannot tell which thread runs it: no thread-local storage, no
 //       errno, no thread id, signal state, affinity, thread name,
-//       cancellation state, thread CPU clock or stack frame address, no
-//       thread started (unless assume-uniform-threads says the program does
-//       not depend on such a thread's attributes), no allocation by the C
-//       library's malloc, which reports failure through errno, and, in the
-//       section itself, no stack memory of run-time size;
+//       cancellation state, thread CPU clock, stack frame address, segment
+//       register or exception being handled, no thread started (unless
+//       assume-uniform-threads says the program does not depend on such a
+//       thread's attributes), no allocation by the C library's malloc,
+//       which reports failure through errno, and, in the section itself,
+//       no stack memory of run-time size;
 //   (b) it is a section: one entry, the lock; every path from it reaches
 //       an unlock of the mutex without leaving the function, taking the
 //       mutex again or unwinding; no exception can leave it, and it does
@@ -47,7 +48,8 @@
 //       reaches no other section of the same mutex;
 //   (d) it waits for no other thread but by taking such a lock: no
 //       condition wait, join, sleep, semaphore, input or output;
-//   (e) the pass sees all of its code: no call of a function with no body
+//   (e) the pass sees all of its code: no operation that is not on the list
+//       of those read (OpReading.h), no call of a function with no body
 //       here that the audited list does not name, no indirect call it
 //       cannot resolve, no inline assembly that does more than wait or
 //       order memory.
@@ -66,6 +68,7 @@
 #include "WTC/Transforms/ClosedWorld.h"
 #include "WTC/Transforms/CriticalSections.h"
 #include "WTC/Transforms/LiftNames.h"
+#include "WTC/Transforms/OpReading.h"
 #include "WTC/Transforms/Passes.h"
 #include "WTC/Transforms/ProgressRequirements.h"
 #include "WTC/Transforms/Refusal.h"
@@ -511,7 +514,7 @@ std::optional<Allowed> allowedExternal(cir::FuncOp f) {
         // on the server as it would have on the client
         "abort", "__assert_fail", "__stack_chk_fail", "__cxa_pure_virtual", "_ZSt9terminatev",
         "__cxa_throw", "__cxa_allocate_exception", "__cxa_free_exception", "__cxa_begin_catch",
-        "__cxa_end_catch", "__cxa_rethrow", "_Unwind_Resume"};
+        "__cxa_end_catch", "_Unwind_Resume"};
     if (inert.contains(n)) return Allowed::Yes;
     // The global operator new and delete, but not the nothrow new, whose
     // failure leaves errno set (by malloc) and returns null.
@@ -667,30 +670,28 @@ private:
     }
 
     std::optional<std::string> local(Operation *o) {
-        if (auto gg = dyn_cast<cir::GetGlobalOp>(o)) {
-            auto g = module.lookupSymbol<cir::GlobalOp>(gg.getName());
-            if (gg.getTls() || (g && g.getTlsModel()))
-                return "(a) depends on the thread that runs it: it reads the thread-local " +
-                       llvm::demangle(gg.getName().str());
-            return std::nullopt;
-        }
+        // What the operation does itself, by the one list of the operations
+        // read (OpReading.h): deny by default.
+        if (auto why = tellsThread(o)) return "(a) depends on the thread that runs it: " + *why;
         if (auto asmOp = dyn_cast<cir::InlineAsmOp>(o)) {
-            StringRef text = asmOp.getAsmString();
-            if (onlyNonBlockingInstructions(text) && !text.contains("rdtscp") && !text.contains("rdpid") &&
-                !text.contains("cpuid"))
-                return std::nullopt;
+            StringRef text = asmOp.getAsmString();  // rdtscp waits for nothing, and reads the CPU
+            if (onlyNonBlockingInstructions(text) && !text.contains("rdtscp")) return std::nullopt;
             return "(e) runs inline assembly the pass does not read";
         }
-        if (isa<cir::IndirectBrOp>(o)) return std::nullopt;
-        if (isa<cir::FrameAddrOp, cir::AddrOfReturnAddrOp>(o))
-            return "(a) depends on the thread that runs it: it reads the address of a stack frame";
-        if (auto in = dyn_cast<cir::LLVMIntrinsicCallOp>(o)) {
-            // Deny by default: the intrinsics that only wait or order memory.
-            static const llvm::StringSet<> inert = {"x86.sse2.pause", "x86.sse2.mfence", "x86.sse2.lfence",
-                                                    "x86.sse.sfence", "prefetch", "expect", "assume"};
-            if (inert.contains(in.getIntrinsicName())) return std::nullopt;
-            return "(e) calls the intrinsic " + in.getIntrinsicName().str() + ", which is not on the audited list";
+        const StringRef name = o->getName().getStringRef();
+        const OpFacts facts = readingOf(name);
+        if (facts.reading == OpReading::Unknown || facts.reading == OpReading::NotRead) {
+            // A section already outlined, of another mutex, runs on the
+            // thread that reaches it (runtime/delegate.hpp).
+            if (isa<DelegateOp>(o)) return std::nullopt;
+            return ("(e) runs " + name + (facts.why.empty() ? "" : " (" + facts.why + ")") +
+                    ", which the pass does not read")
+                .str();
         }
+        if (auto in = dyn_cast<cir::LLVMIntrinsicCallOp>(o))
+            if (mayBlock(o))
+                return "(e) calls the intrinsic " + in.getIntrinsicName().str() + ", which is not on the audited list";
+        if (isa<cir::TryCallOp>(o)) return std::string("(b) makes a call an exception may leave");
         auto call = dyn_cast<cir::CallOp>(o);
         if (!call) return std::nullopt;
         if (call.isIndirect()) return indirect(call);

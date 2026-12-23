@@ -30,7 +30,10 @@
 //     function it may reach (indirectCallees), or counted as unknown when
 //     those are not known;
 //   - inline assembly is not looked into, except a string made only of the
-//     handful of instructions that cannot wait (onlyNonBlockingInstructions).
+//     handful of instructions that cannot wait (onlyNonBlockingInstructions);
+//   - any other operation is read by its name, from the one list of those
+//     understood (OpReading.h); one that is not on it, or is not read (a
+//     coroutine's resumption, a longjmp), is counted as blocking.
 //
 // What a pass does with a fact is its own: the progress check accepts no
 // kind of blocking, the batching of critical sections the allocator, the
@@ -73,6 +76,7 @@ enum class BlockingKind : unsigned {
     Opaque,         // a function without a body here that is none of the above
     UnknownTarget,  // an indirect call whose targets are not known here
     Assembly,       // inline assembly not made only of instructions that cannot wait
+    NotRead,        // an operation that is not on the list of those read (OpReading.h), or may wait itself
     Refused,        // the asking pass's own check (BlockingQuery::Extra)
 };
 

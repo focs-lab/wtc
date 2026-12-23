@@ -1,4 +1,5 @@
 #include "WTC/Transforms/Blocking.h"
+#include "WTC/Transforms/OpReading.h"
 #include "WTC/Transforms/Utils.h"
 #include "WTC/WTCAttrs.h"
 #include "WTC/WTCInterfaces.h"
@@ -394,12 +395,13 @@ std::optional<BlockingSite> BlockingQuery::siteAt(Operation *op, bool inCallee) 
         if (onlyNonBlockingInstructions(asmOp.getAsmString())) return std::nullopt;
         return site(op, BlockingKind::Assembly, "runs inline assembly, which is not looked into");
     }
-    if (op->getName().getStringRef().contains("asm"))
-        return site(op, BlockingKind::Assembly, "runs inline assembly, which is not looked into");
     // ClangIR spells a throw as operations, not as calls into the runtime.
     if (isa<cir::ThrowOp, cir::AllocExceptionOp>(op))
         return site(op, BlockingKind::Throws, "throws: the C++ runtime allocates the exception and unwinds the stack");
     if (auto call = dyn_cast<cir::CallOp>(op)) return callSite(call);
+    // Anything else by the one list of the operations read (OpReading.h):
+    // an operation that is not on it is counted as blocking.
+    if (auto why = mayBlock(op)) return site(op, BlockingKind::NotRead, *why);
     return std::nullopt;
 }
 
@@ -557,6 +559,7 @@ std::string BlockingQuery::stepKind(const BlockingSite &site) {
     case BlockingKind::Opaque: return "a function not seen into";
     case BlockingKind::UnknownTarget: return "a call whose target is not known";
     case BlockingKind::Assembly: return "inline assembly";
+    case BlockingKind::NotRead: return "an operation not read";
     }
     return "another step";
 }
@@ -645,6 +648,7 @@ BlockingQuery::Steps BlockingQuery::stepsIn(cir::FuncOp f, llvm::ArrayRef<Blocki
                                         "a throw",
                                         "a call that may throw",
                                         "inline assembly",
+                                        "an operation not read",
                                         "a call whose target is not known",
                                         "a function not seen into"};
     // Breadth-first over the calls, so that each kind's chain is a short

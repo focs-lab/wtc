@@ -1,4 +1,5 @@
 #include "WTC/Transforms/ProgressPaths.h"
+#include "WTC/Transforms/OpReading.h"
 #include "WTC/Transforms/Utils.h"
 #include "WTC/WTCAttrs.h"
 #include "WTC/WTCInterfaces.h"
@@ -655,6 +656,7 @@ PathProgress PathComposer::op(Operation *o) {
     }
     if (isa<cir::ThrowOp, cir::AllocExceptionOp>(o))
         return blocked(o, Level::blocking_df, "throws: the C++ runtime allocates the exception and unwinds the stack");
+    if (auto why = mayBlock(o)) return blocked(o, Level::blocking_df, *why);
     // One step for each atomic access.
     PathProgress p;
     if (auto ld = dyn_cast<cir::LoadOp>(o); ld && (ld.getMemOrder() || ld.getIsVolatile()))

@@ -10,6 +10,7 @@ namespace mlir::wtc {
     void registerWTCSpecializePass();
     void registerWTCBorrowAnalysisPass();
     void registerWTCCheckProgressPass();
+    void registerWTCOpListPass();
     void registerWTCBatchPushesPass();
     void registerWTCBatchLocksPass();
     void registerWTCFalseSharingDiagnosePass();
