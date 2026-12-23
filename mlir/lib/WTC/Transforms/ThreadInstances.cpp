@@ -1743,9 +1743,11 @@ bool ThreadInstanceWalk::placesOfLoad(Value at, Instance *inst, unsigned depth,
                     break;
                 }
             }
+            llvm::SmallVector<Value, 4> stored;
+            for (cir::StoreOp st : stores) stored.push_back(st.getValue());
             llvm::SmallVector<Place, 4> places;
             Unplaced w = why;
-            const bool ok = listed && resolveSources(stores, inst, false, depth, places, w);
+            const bool ok = listed && onlyListed(at, stored) && resolveSources(stores, inst, false, depth, places, w);
             Candidates &m = slotCandidates_[slotKey];
             m.inProgress = false;
             m.ok = ok;
@@ -1789,6 +1791,9 @@ bool ThreadInstanceWalk::placesOfLoad(Value at, Instance *inst, unsigned depth,
     } else {
         return false;
     }
+    llvm::SmallVector<Value, 8> stored;
+    for (cir::StoreOp st : stores) stored.push_back(st.getValue());
+    if (!onlyListed(at, stored, constants)) return false;
     (void)instancesOf(cir::FuncOp());   // refresh the index, and the memo with it
     // Looked up afresh after the nested resolution: a query inside it may
     // have grown the map.
@@ -1917,7 +1922,9 @@ Operation *ThreadInstanceWalk::resolveRootImpl(Value v, Instance *inst, unsigned
         if (auto gg = at.getDefiningOp<cir::GetGlobalOp>()) {
             why = Unplaced::LoadedGlobal;
             auto g = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
-            if (Value stored = g ? singleStoredGlobalValue(g) : Value()) {
+            Value stored = g ? singleStoredGlobalValue(g) : Value();
+            if (stored && !onlyListed(at, stored)) return fail(why);
+            if (stored) {
                 Value s = traceToRoot(stored);
                 if (auto call = s.getDefiningOp<cir::CallOp>()) {
                     llvm::SmallVector<cir::CallOp, 4> sites = allocationsBehind(call);

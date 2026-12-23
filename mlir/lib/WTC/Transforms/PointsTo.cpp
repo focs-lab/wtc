@@ -502,6 +502,7 @@ private:
     // operands into the queue and back.
     void queueOperation(llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results);
     std::optional<std::string> namedReason(const ObjectGroup &group);
+    bool holdsOnly(Value at, llvm::ArrayRef<Value> stored, llvm::ArrayRef<Attribute> constants);
     // A reason in the program's own code, before one in a library's or the
     // runtime's, whose code an object reaches once it is out.
     std::optional<std::string> programCause(Object o);
@@ -3358,6 +3359,35 @@ std::optional<std::string> PointsTo::Builder::namedReason(const ObjectGroup &gro
     return std::nullopt;
 }
 
+bool PointsTo::Builder::holdsOnly(Value at, llvm::ArrayRef<Value> stored, llvm::ArrayRef<Attribute> constants) {
+    if (s.budgetSpent() || s.stopped()) return false;
+    const Node address = nodeOf(at);
+    if (address == kNone) return false;
+    LocSet known;
+    for (Value v : stored)
+        if (const Node n = nodeOf(v); n != kNone) known |= s.pointsTo(n);
+    for (Attribute a : constants) flatten(a, Type(), 0, [&](uint64_t, Loc l) { known.set(l); });
+    if (known.test(s.anything)) return false;
+    // An object that collapsed after a value was stored has two locations
+    // for one place.
+    auto isKnown = [&](Loc l) {
+        if (known.test(l)) return true;
+        const Object o = s.objectOf(l);
+        if (s.isCollapsed(o))
+            for (Loc k : known)
+                if (s.objectOf(k) == o) return true;
+        return false;
+    };
+    for (Loc l : s.pointsTo(address)) {
+        if (l == s.anything) return false;
+        for (Loc held : s.holds(l)) {
+            if (held == s.anything) return false;
+            if (!isMade(held) && held != abi && !functionOf.count(s.objectOf(held)) && !isKnown(held)) return false;
+        }
+    }
+    return true;
+}
+
 PointsTo::PointsTo(std::unique_ptr<Builder> solved) : builder(std::move(solved)) {}
 
 std::unique_ptr<PointsTo> PointsTo::forTopology(ModuleOp module, const ClosedWorld &world) {
@@ -3373,6 +3403,9 @@ std::unique_ptr<PointsTo> PointsTo::forTopology(ModuleOp module, const ClosedWor
 }
 
 std::optional<std::string> PointsTo::named(const ObjectGroup &group) { return builder->namedReason(group); }
+bool PointsTo::holdsOnly(Value at, llvm::ArrayRef<Value> stored, llvm::ArrayRef<Attribute> constants) {
+    return builder->holdsOnly(at, stored, constants);
+}
 
 PointsTo::PointsTo(ModuleOp module, Options options, const ClosedWorld *world, std::vector<std::string> verdict)
     : builder(std::make_unique<Builder>(module, options, world)) {

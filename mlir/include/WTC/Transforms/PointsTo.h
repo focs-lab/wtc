@@ -253,6 +253,10 @@ public:
     // group's objects, or none.
     static std::unique_ptr<PointsTo> forTopology(ModuleOp module, const ClosedWorld &world);
     std::optional<std::string> named(const ObjectGroup &group);
+    // Whether a load from `at` gives nothing but what the `stored` values and
+    // the `constants` may point to. What the outside may have put there does
+    // not count: it has no address of an object it cannot name (named()).
+    bool holdsOnly(Value at, llvm::ArrayRef<Value> stored, llvm::ArrayRef<Attribute> constants);
 
     // Every location of every alloca and global that holds something, and
     // what; what the outside names; the operations not modelled; then the

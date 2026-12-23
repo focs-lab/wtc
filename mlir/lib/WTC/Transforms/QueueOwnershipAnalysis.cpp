@@ -708,6 +708,10 @@ private:
                          llvm::cl::desc("Print what the points-to analysis did")};
     ClosedWorld world;
     std::unique_ptr<PointsTo> sets;   // solved when first asked
+    PointsTo &pointsTo() {
+        if (!sets) sets = PointsTo::forTopology(module, world);
+        return *sets;
+    }
     bool openWorld = false;
     std::string openWorldWhy;
     llvm::StringSet<> namedElsewhere;
@@ -1984,9 +1988,8 @@ void QueueOwnershipAnalysisPass::poisonEscapes() {
     // modelled is the outside's: a list of the ways out, which this was,
     // never ends -- a base class's pointer, a closure, a copied buffer, a
     // thrown pointer were each missing from it.
-    if (!sets) sets = PointsTo::forTopology(module, world);
     for (auto &[t, group] : groups) {
-        std::optional<std::string> why = sets->named(group);
+        std::optional<std::string> why = pointsTo().named(group);
         if (!why) continue;
         poisonedTypes.insert(t);
         poisonWhy[t] = "it escapes this translation unit: " + *why;
@@ -2405,6 +2408,11 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
                     l == cir::GlobalLinkageKind::WeakODRLinkage) &&
                    visibleElsewhere(f);
         });
+    // A pointer read from memory is one of those the walk saw stored there
+    // only if the points-to sets know of no other.
+    walk.setLoadCheck([this](Value at, llvm::ArrayRef<Value> stored, llvm::ArrayRef<Attribute> constants) {
+        return pointsTo().holdsOnly(at, stored, constants);
+    });
     self = &walk;
     this->walk = &walk;
 

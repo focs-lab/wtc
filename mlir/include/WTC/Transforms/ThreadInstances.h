@@ -212,6 +212,17 @@ public:
         callableElsewhere_ = std::move(calledElsewhere);
     }
 
+    // A pointer read from a slot, a global or a field is resolved from a list
+    // of the stores there. The list is made from the uses of the address the
+    // walk can read, and memory may be written under other names: through
+    // the pointer malloc returned, a view of another type, a thread's void *.
+    // `listed(at, stored, constants)` says whether a load from `at` gives
+    // nothing but what those stores and initialisers put there; where it
+    // does not, the pointer is unresolved. Set before run(); without it the
+    // list is taken for complete.
+    using ListedFn = std::function<bool(Value at, llvm::ArrayRef<Value> stored, llvm::ArrayRef<Attribute> constants)>;
+    void setLoadCheck(ListedFn listed) { listed_ = std::move(listed); }
+
     // The root object a handle refers to -- a cir.global, a cir.alloca, or
     // the cir.call that allocated it -- resolved through the chain of call
     // sites that created this instance, through a stack slot written once,
@@ -490,6 +501,13 @@ private:
     ModuleOp module_;
     llvm::function_ref<bool(cir::FuncOp)> relevant_;
     std::function<bool(cir::FuncOp)> callableElsewhere_;
+    ListedFn listed_;
+    mutable llvm::DenseMap<Value, bool> listedAt_;   // what it said, by the address
+    bool onlyListed(Value at, llvm::ArrayRef<Value> stored, llvm::ArrayRef<Attribute> constants = {}) const {
+        if (!listed_) return true;
+        if (auto it = listedAt_.find(at); it != listedAt_.end()) return it->second;
+        return listedAt_[at] = listed_(at, stored, constants);
+    }
     unsigned cap_;
     bool reachesComputed_ = false;
     unsigned nextThread_ = 0;
