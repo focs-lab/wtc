@@ -74,13 +74,8 @@ unsigned LoopClassifier::summary(cir::FuncOp f) {
         }
     });
     // A compare-and-swap reached through a function of the program's own
-    // (anything but std::atomic's members) has an expected value the loop
-    // cannot read: a try_lock is a test-and-set.
-    if (flags & evCas) {
-        const std::string name = llvm::demangle(f.getSymName().str());
-        if (!llvm::StringRef(name).starts_with("std::atomic") && !llvm::StringRef(name).starts_with("std::__atomic_base"))
-            flags |= evHelperCas;
-    }
+    // (anything but the standard library's atomics).
+    if ((flags & evCas) && !isAtomicLibrary(f)) flags |= evHelperCas;
     inProgress.erase(f);
     if (!metCycle) summaries[f] = flags;
     metCycle = outer || metCycle;
@@ -100,7 +95,7 @@ bool LoopClassifier::setsConstantInside(Operation *loop, Value slot) {
 
 // Whether the object of a compare-and-swap can be written by no other
 // thread: a thread_local global, or a local variable whose address goes
-// only to loads, stores and the members of std::atomic.
+// nowhere (LoopPaths::escapes).
 bool LoopClassifier::singleWriter(Value object) {
     if (!object) return false;
     Value root = object;
@@ -117,31 +112,7 @@ bool LoopClassifier::singleWriter(Value object) {
         return g && g.getTlsModel().has_value();
     }
     auto slot = root.getDefiningOp<cir::AllocaOp>();
-    if (!slot) return false;
-    llvm::SmallVector<Value, 4> work{slot.getResult()};
-    while (!work.empty()) {
-        Value v = work.pop_back_val();
-        for (Operation *u : v.getUsers()) {
-            if (isa<cir::BaseClassAddrOp, cir::CastOp>(u)) {
-                work.push_back(u->getResult(0));
-                continue;
-            }
-            // Its contents copied in or out: the address goes nowhere.
-            if (isa<cir::LoadOp, cir::CopyOp, cir::LifetimeStartOp, cir::LifetimeEndOp>(u)) continue;
-            if (auto st = dyn_cast<cir::StoreOp>(u)) {
-                if (st.getValue() == v) return false;  // the address itself is stored
-                continue;
-            }
-            auto call = dyn_cast<cir::CallOp>(u);
-            cir::FuncOp callee = call ? lookupCallee(call) : cir::FuncOp();
-            if (!callee) return false;
-            const std::string name = llvm::demangle(callee.getSymName().str());
-            if (!llvm::StringRef(name).starts_with("std::atomic") &&
-                !llvm::StringRef(name).starts_with("std::__atomic_base"))
-                return false;
-        }
-    }
-    return true;
+    return slot && !paths.escapes(slot);
 }
 
 // The backward slice of v inside the loop, collecting what it depends on.
@@ -251,51 +222,91 @@ void LoopClassifier::slice(Operation *loop, Value v, Evidence &ev, llvm::DenseSe
         });
 }
 
-LoopClass LoopClassifier::decide(const Evidence &ev, Operation *at) {
+// Why a loop whose exit depends on this waits.
+LoopClass LoopClassifier::waits(const Evidence &ev) {
     LoopClass c;
+    c.kind = LoopKind::Wait;
     if ((ev.flags & evCas) && !(ev.flags & (evConstCas | evHelperCas))) {
-        if (singleWriter(ev.casObject)) {
+        c.evidence = ev.cas;
+        c.why = "retries a compare-and-swap whose expected value is not, unmodified, the value just read from the "
+                "location: it goes on failing until another thread writes the value it wants";
+        return c;
+    }
+    Operation *e = (ev.flags & (evConstCas | evHelperCas)) ? ev.cas
+                   : (ev.flags & evRead)                   ? ev.read
+                                                           : ev.rmw;
+    const char *what = (ev.flags & evConstCas)    ? "a compare-and-swap of an expected value it sets itself, a spin lock"
+                       : (ev.flags & evHelperCas) ? "a compare-and-swap inside a helper, which the check cannot tell "
+                                                    "from a spin lock's test-and-set"
+                       : (ev.flags & evRead)      ? "an atomic or volatile load"
+                                                  : "an exchange or a fetch-and-op";
+    c.why = std::string("spins until another thread changes what it reads (") + what + "): it waits for another thread";
+    c.evidence = e;
+    return c;
+}
+
+LoopClass LoopClassifier::decide(const Evidence &ev, const PathVerdict &p) {
+    LoopClass c;
+    c.evidence = (ev.flags & evCas) ? ev.cas : ev.read ? ev.read : ev.rmw ? ev.rmw : ev.pop;
+    if (p.finite && !p.byOthers) {
+        c.kind = LoopKind::Unknown;
+        c.why = p.chain ? "goes round at most as often as a list has links: finite if the list has an end, which is "
+                          "assumed of one tested for null"
+                        : "goes round at most as often as a counter of its own allows: finite, with no bound read";
+        return c;
+    }
+    if (p.finite) {
+        if ((ev.flags & evCas) && !(ev.flags & ~evCas) && singleWriter(ev.casObject)) {
             c.kind = LoopKind::SingleWriter;
             c.trips = Count::one();
             c.why = "retries a compare-and-swap on a location no other thread writes, so it never fails";
-        } else {
-            c.kind = LoopKind::Retry;
-            c.why = "retries a compare-and-swap that fails only when another thread changed the location: lock-free";
+            return c;
         }
-        c.evidence = ev.cas;
+        c.kind = LoopKind::Retry;
+        c.why = (ev.flags & (evCas | evConstCas | evHelperCas))
+                    ? "retries a compare-and-swap that fails only when another thread changed the location: lock-free"
+                    : "goes round again only when another thread changed what it read: lock-free";
+        if (p.chain)
+            c.why = "goes round again only when another thread changed what it read, or to go one link further along a "
+                    "chain: lock-free if the chain has an end, which is assumed of one tested for null";
         return c;
     }
-    if (ev.flags & evPop) {
+    if ((ev.flags & evPop) && !(ev.flags & (evCas | evConstCas | evHelperCas))) {
         c.kind = LoopKind::Dual;
         c.why = "waits for an element of a queue, or for room in one: a dual wait, for data, not for an operation in "
                 "progress";
         c.evidence = ev.pop;
         return c;
     }
-    if (ev.flags & (evRead | evRmw | evConstCas | evHelperCas)) {
-        c.kind = LoopKind::Wait;
-        Operation *e = (ev.flags & (evConstCas | evHelperCas)) ? ev.cas : (ev.flags & evRead) ? ev.read : ev.rmw;
-        const char *what =
-            (ev.flags & evConstCas)    ? "a compare-and-swap of an expected value it sets itself, a spin lock"
-            : (ev.flags & evHelperCas) ? "a compare-and-swap inside a helper, which the check cannot tell from a "
-                                         "spin lock's test-and-set"
-            : (ev.flags & evRead)      ? "an atomic or volatile load"
-                                       : "an exchange or a fetch-and-op";
-        c.why = std::string("spins until another thread changes what it reads (") + what +
-                "): it waits for another thread";
-        c.evidence = e;
-        return c;
-    }
-    c.kind = LoopKind::Unknown;
-    c.why = "depends only on the thread's own data: finite, with no bound read";
-    (void)at;
-    return c;
+    return waits(ev);
+}
+
+// Whether the step of a for is signed arithmetic, whose overflow is
+// undefined.
+static bool stepsWithoutWrap(cir::ForOp f) {
+    bool wraps = false, steps = false;
+    f.getStep().walk([&](Operation *op) {
+        if (auto i = dyn_cast<cir::IncOp>(op)) steps = true, wraps |= !i.getNoSignedWrap();
+        if (auto a = dyn_cast<cir::AddOp>(op)) steps = true, wraps |= !a.getNoSignedWrap();
+    });
+    return steps && !wraps;
 }
 
 LoopClass LoopClassifier::classify(Operation *loop) {
+    if (!isa<cir::LoopOpInterface>(loop)) return {};
+    if (auto it = classes.find(loop); it != classes.end()) return it->second;
+    return classes[loop] = read(loop);
+}
+
+LoopClass LoopClassifier::read(Operation *loop) {
     if (auto f = dyn_cast<cir::ForOp>(loop)) {
         Count trips = loopTrips(f);
-        if (!trips.isUnbounded()) {
+        // A bound a counter may equal and go on from, the largest number
+        // there is, is none, where going past it is defined.
+        bool fixed = true;
+        if (auto l = countedLoop(f); l && !trips.isUnbounded())
+            fixed = !l->inclusive || stepsWithoutWrap(f);
+        if (!trips.isUnbounded() && fixed) {
             LoopClass c;
             c.kind = LoopKind::Counted;
             c.trips = trips;
@@ -303,7 +314,6 @@ LoopClass LoopClassifier::classify(Operation *loop) {
             return c;
         }
     }
-    if (!isa<cir::LoopOpInterface>(loop)) return {};
     Evidence ev;
     bool none = false;
     exits(loop, ev, /*residual=*/false, none);
@@ -324,18 +334,39 @@ LoopClass LoopClassifier::classify(Operation *loop) {
         c.evidence = (body.flags & evPop) ? body.pop : nullptr;
         return c;
     }
-    LoopClass c = decide(ev, loop);
-    if (c.kind == LoopKind::Retry || c.kind == LoopKind::SingleWriter) {
-        // A retry only if nothing but the compare-and-swap decides: what
-        // the exits depend on besides it, and what decides whether it
-        // continues past the compare-and-swap, must read nothing another
-        // thread writes. A test-and-test-and-set fails here.
+    if (!ev.flags) {
+        LoopClass c;
+        c.why = "depends only on the thread's own data: finite, with no bound read";
+        return c;
+    }
+    const PathVerdict p = paths.ofLoop(loop);
+    LoopClass c = decide(ev, p);
+    if (c.kind == LoopKind::Wait && p.searches) {
+        c.why = "goes along a chain of links for what other threads write there: a test for null does not say that "
+                "the chain is no circle, and round one it waits for them; count the steps against the number of "
+                "elements";
+        return c;
+    }
+    if (c.kind == LoopKind::Unknown && p.counter) {
+        // Counted, from where the variable starts.
+        if (auto first = constantBefore(loop, cast<cir::AllocaOp>(p.counter))) {
+            const __int128 span = (p.step > 0 ? static_cast<__int128>(p.bound) - *first
+                                              : static_cast<__int128>(*first) - p.bound) + (p.inclusive ? 1 : 0);
+            const __int128 by = p.step > 0 ? p.step : -static_cast<__int128>(p.step);
+            // One more: a test at the end runs the body before it.
+            c.kind = LoopKind::Counted;
+            c.trips = Count::constant(1 + (span > 0 ? static_cast<uint64_t>((span + by - 1) / by) : 0));
+            c.why = "runs " + c.trips.str() + " times at most";
+        }
+    }
+    if (c.kind == LoopKind::Wait && (ev.flags & evCas) && !(ev.flags & (evConstCas | evHelperCas))) {
+        // What the exits depend on besides the compare-and-swap, and what
+        // decides whether it continues past it: a test-and-test-and-set
+        // reads that the word is held.
         Evidence rest;
         bool unused = false;
         exits(loop, rest, /*residual=*/true, unused);
-        if (rest.flags & (evRead | evRmw | evPop | evConstCas | evHelperCas)) {
-            c.kind = LoopKind::Wait;
-            c.trips = Count::unbounded();
+        if (rest.flags) {
             c.why = "retries a compare-and-swap only when what it read says the location is free, and otherwise "
                     "skips it: it waits on the value it read, as a spin lock does";
             c.evidence = rest.read ? rest.read : rest.rmw ? rest.rmw : c.evidence;
@@ -384,10 +415,15 @@ LoopClass LoopClassifier::classifyGoto(cir::GotoOp go) {
     if (s & evRead) note(ev, evRead, go);
     if (s & evRmw) note(ev, evRmw, go);
     if (s & evPop) note(ev, evPop, go);
-    LoopClass c = decide(ev, go);
+    if (!ev.flags) {
+        LoopClass c;
+        c.why = "depends only on the thread's own data: finite, with no bound read";
+        return c;
+    }
+    LoopClass c = decide(ev, PathVerdict{});
     // The function's own code is all a goto can loop over: a retry is not
     // read through one, and any synchronisation in reach makes it a wait.
-    if (c.kind == LoopKind::Retry || c.kind == LoopKind::SingleWriter) {
+    if (ev.flags & evCas) {
         c.kind = LoopKind::Wait;
         c.why = "jumps by goto in a function that synchronises, which the check cannot read as a loop: counted as "
                 "a wait";

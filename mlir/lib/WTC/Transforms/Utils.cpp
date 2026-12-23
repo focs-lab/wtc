@@ -940,6 +940,9 @@ Count loopTrips(cir::ForOp loop) {
         // or more is that number, not a negative one. The first value was
         // stored into i, of the same type.
         const __int128 bound = ty.isSigned() ? static_cast<__int128>(k.getSInt()) : static_cast<__int128>(k.getUInt());
+        // Every number of the type is at most the largest.
+        if (inclusive && (ty.isSigned() ? k.getValue().isMaxSignedValue() : k.getValue().isMaxValue()))
+            return Count::unbounded();
         const __int128 from =
             ty.isSigned() ? static_cast<__int128>(*first)
                           : static_cast<__int128>(static_cast<uint64_t>(*first) &
@@ -990,9 +993,19 @@ static std::optional<int64_t> stepsByOneFrom(cir::ForOp loop, cir::AllocaOp slot
         ++steps;
     }
     if (steps != 1) return std::nullopt;
-    // Where it starts: the nearest store to i before the loop in its block,
-    // of a constant, with nothing in between that writes i.
-    for (Operation *op = loop->getPrevNode(); op; op = op->getPrevNode()) {
+    return constantBefore(loop, slot);
+}
+
+std::optional<int64_t> constantBefore(Operation *loop, cir::AllocaOp slot) {
+    // The nearest store to i before the loop in its block, or in the block
+    // of the scope around it, of a constant, with nothing in between that
+    // writes i.
+    for (Operation *op = loop; op;) {
+        if (Operation *before = op->getPrevNode()) op = before;
+        else if (isa_and_nonnull<cir::ScopeOp>(op->getParentOp())) {
+            op = op->getParentOp();
+            continue;
+        } else break;
         if (auto st = dyn_cast<cir::StoreOp>(op); st && st.getAddr() == slot.getResult()) {
             auto c = st.getValue().getDefiningOp<cir::ConstantOp>();
             auto v = c ? dyn_cast<cir::IntAttr>(c.getValue()) : cir::IntAttr();
@@ -1000,7 +1013,11 @@ static std::optional<int64_t> stepsByOneFrom(cir::ForOp loop, cir::AllocaOp slot
             return v.getSInt();
         }
         bool writes = false;
-        op->walk([&](cir::StoreOp st) { writes |= st.getAddr() == slot.getResult(); });
+        // Written, or handed to something that may write it.
+        op->walk([&](Operation *o) {
+            writes |= !isa<cir::LoadOp, cir::LifetimeStartOp, cir::LifetimeEndOp>(o) &&
+                      llvm::is_contained(o->getOperands(), slot.getResult());
+        });
         if (writes) return std::nullopt;
     }
     return std::nullopt;

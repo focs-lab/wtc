@@ -203,11 +203,46 @@ before it or in it, and the calls it makes
 | class | exit depends on | level |
 |---|---|---|
 | counted | an induction variable against a bound the program fixes (a constant read with its signedness, or a variable read without synchronising) | the body's, its bound multiplied, the condition counted once more |
-| retry | the loop's own compare-and-swap of a value it read, and nothing else | lock-free; once, on a location no other thread writes |
-| wait | an atomic or volatile load, an exchange or fetch-and-op, a compare-and-swap of a constant (a spin lock), one inside a helper of the program's, or one the loop skips while what it read says the word is held | blocking |
+| retry | what other threads write, and every way round is one their progress sent it (below) | lock-free; once, on a location no other thread writes |
+| wait | what other threads write, with a way round that has no such reason: a flag, a spin lock by exchange or compare-and-swap, a ticket | blocking |
 | dual | whether a queue had an element, or room | partial: a wait for data |
-| unknown | the thread's own data only | wait-free, no bound read |
+| unknown | the thread's own data only, or every way round counts a variable of the loop's own towards a bound or walks a list | wait-free, no bound read (a constant one from a constant start is) |
 | forever | nothing: a constant true condition and no break or return | blocking: the path never completes |
+
+A loop whose exits depend on what other threads write is then read path by
+path (`mlir/include/WTC/Transforms/LoopPaths.h`). It is a retry, not a
+wait, when each way round has one of these reasons, and finite by itself
+when each has one of the last two:
+
+| reason | the way round | found in |
+|---|---|---|
+| changed | a compare-and-swap failed whose expected value is, unmodified, the value just read from the same location; or two reads of one location differed | Treiber's stack, a maximum, a reference count; a hazard pointer's publication, a snapshot |
+| helped | it tried to move a location from the node read there to a link read in that node and found not null, and would have left for nothing else but that the location was at another's value | the tail of Michael and Scott's queue |
+| counted | it moved a variable of the loop's own by a constant step, or one it clamped to at least one, towards a bound the loop does not change, against which it is tested, and which it reaches within its type | a bounded spin, a batch |
+| walked | it moved a pointer of the loop's own to a link of the node it was at, having found one or the other not null, and would have left for nothing else but a key | counting a list, summing over the records of a domain, a bucket's chain, the last link of a list |
+
+A counter that leaves its type before it reaches its bound starts again
+below it: a byte counted to a setting of 1000, an unsigned number that may
+equal the largest there is, a stride past the end of the type. It is no
+reason, unless its arithmetic is signed, whose overflow is undefined.
+
+A search along a chain for what other threads write there (the first free
+slot of a ring, a hazard domain's idle record) is a wait. A test for null
+does not say that the chain ends, a ring of slots is linked as a list is,
+and round a ring the search waits for a slot. Count the steps against the
+number of elements, and the same search is finite, and accepted. A search
+for what a node was made with and keeps, a key, is read as a walk to the
+end: a field that nothing in the module writes but the record's
+constructors and code that has just allocated the object. Nobody fills or
+frees such a node, and a circle of them would be a mistake in any program.
+That holds for a pointer of the loop's own, not for a shared location
+moved round. Where a verdict does rest on a chain's end, the remark's note
+says that it is assumed.
+
+"Just read" is in this iteration or the one before (a failed
+compare-and-swap leaves what it found). A location the thread has written
+since does not count, nor does a value it changed: a lock bit masked off,
+a ticket. A successful compare-and-swap is no reason, whatever it moved.
 
 A function declared lock-free fails on a wait and on a dual wait. A goto
 is read as a loop over its function: a wait if the function reads what
@@ -233,14 +268,18 @@ Assumed, or approximated:
 - A call's result depends on everything its callee reads atomically,
   pops or compares-and-swaps; that is coarse, and only ever more
   pessimistic.
-- A loop that tries a compare-and-swap of a constant on each element of a
-  list (the hazard records' scan) is read as a spin lock, a loop bounded
-  by a counter beside an atomic condition (`i < 64 && !flag.load()`) as a
-  wait, and a retry whose compare-and-swap is in a helper of the
-  program's as a spin lock: pessimistic, by design.
-- A retry is lock-free only when its exit depends on its compare-and-swap
-  alone: nothing it read decides whether it continues, skips the
-  compare-and-swap or leaves. What its body calls is judged on its own.
+- A location another thread changed was changed by an operation that got
+  somewhere. Two threads that undo each other's attempts for ever are not
+  lock-free, and pass.
+- A chain of links that a loop tests for null, and searches for nothing
+  else but a key, has an end, and grows only by other threads' finished
+  operations. A key is a field the module writes only as it makes the
+  object; a file compiled apart is taken not to write it either.
+- A retry around a helper that makes several attempts of its own (SCQ's
+  dequeue), or whose end follows from an invariant of the whole structure,
+  is read as a wait: pessimistic, by design.
+- A loop of more than 256 paths, or 32 states at its end, is not followed
+  and is a wait if its exit depends on what other threads write.
 - A summary read while a function of its call cycle is still being read
   is not remembered, so the answer does not depend on the order in which
   functions are asked about.
@@ -531,9 +570,13 @@ What the analysis takes on trust, each stated where it is used above:
   from its start routine, and threads it starts without explicit
   scheduling inherit it (a std::thread it starts is not followed, and is
   reported);
-- a loop whose exit depends on anything but its own compare-and-swap, or
-  that skips the compare-and-swap on what it read, waits; a loop with no
-  exit never completes;
+- a loop whose exit depends on what other threads write waits, unless
+  every way round it is one their progress sent it, or a step of its own
+  towards an end ("Loops"); a change of a location is taken for progress,
+  and a chain of links tested for null, and searched for no more than a
+  key, for finite; a loop with no exit never completes;
+- a loop over the thread's own data ends: one that never does by itself (a
+  byte counted to 256) is the program's own fault, and is not looked for;
 - first-use effects (a static-initialisation guard, a per-thread record)
   block, in the runtime's operations as in the program's; the per-thread
   record allocates only under conditions known at run time (a pthread key
@@ -562,8 +605,7 @@ What the analysis takes on trust, each stated where it is used above:
 
 Left for later: the single-writer proof of a retry covers locals and
 thread-local globals only, not a location the topology proves one
-thread writes; a loop bounded by a counter beside an atomic condition is
-read as a wait; the per-thread record of a thread's first operation is
+thread writes; the per-thread record of a thread's first operation is
 counted as a first-use effect even where the process's keys would let it
 take one without the allocator, which keeps jiffy and wcq from being
 chosen; wcq cannot be built in a wtc-cc build until ClangIR compiles the

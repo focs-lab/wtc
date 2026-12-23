@@ -297,6 +297,11 @@ struct CountedLoop {
 };
 std::optional<CountedLoop> countedLoop(cir::ForOp loop);
 
+// The constant a variable is set to before a loop: by the nearest store to
+// it before the loop, in the loop's block or that of a scope around it, with
+// nothing in between that writes it. Nothing when there is none.
+std::optional<int64_t> constantBefore(Operation *loop, cir::AllocaOp slot);
+
 // How many times a loop's body runs at most: for a counted loop whose bound
 // is a constant, that number (bound - first, plus one when inclusive, zero
 // when negative); for one whose bound is a variable (countedLoop), the

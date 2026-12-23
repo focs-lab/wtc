@@ -10,34 +10,30 @@
 //   counted   a `for` whose trip count the program fixes (loopTrips in
 //             Utils.h): it multiplies its body's bound, and its level is
 //             its body's;
-//   retry     the exit depends on a compare-and-swap that failed because
-//             another thread changed the location since it was read:
-//             lock-free, with no bound; a single-writer retry (the location
-//             is a local that no other thread can name) never fails and
-//             runs once;
+//   retry     every way round the loop is one another thread's progress
+//             sent it: a compare-and-swap failed because the location had
+//             changed since it was read, two reads of a location differed,
+//             or the loop helped a location on along a chain of links
+//             (LoopPaths.h). Lock-free, with no bound; a single-writer
+//             retry (the location is a local that no other thread can name)
+//             never fails and runs once;
 //   wait      the exit depends on what another thread writes, read by an
-//             atomic or volatile load, an exchange or a fetch-and-op, or a
-//             compare-and-swap of an expected value the loop sets itself
-//             (a spin lock): blocking;
+//             atomic or volatile load, an exchange, a fetch-and-op or a
+//             compare-and-swap, and some way round has no such reason: a
+//             spin on a flag, a spin lock, a ticket, a compare-and-swap
+//             whose expected value is not the value just read;
 //   dual      the exit depends on whether a queue had an element: a wait
 //             for data, which is the request of a dual operation
 //             (partial), not a wait for another operation in progress;
 //   unknown   anything else: the exit depends on the thread's own data
-//             only. Finite, no other thread can stretch it, and no number
-//             can be printed;
+//             only, or every way round counts a variable of the loop's own
+//             towards a bound, or walks a list. Finite, no other thread can
+//             stretch it, and no number can be printed;
 //   forever   no exit at all: a constant true condition and nothing that
 //             breaks out or returns. It does not complete, which no
 //             requirement allows; one that polls a queue on the way is a
 //             dual wait that never ends, one that reads what other threads
 //             write a wait.
-//
-// A retry is read only where the loop's exit depends on nothing but its
-// compare-and-swap, made in the loop itself or by a member of std::atomic,
-// and nothing it read decides whether it skips the compare-and-swap (a
-// test-and-test-and-set continues, or branches around it, while the word
-// is held): anything else is a wait. A compare-and-swap inside a helper of
-// the program's (a try_lock) cannot be told from a test-and-set and counts
-// as a spin lock.
 //
 // What the exit depends on is the backward slice of the loop's condition
 // and of the conditions under which it breaks or returns, through the
@@ -50,6 +46,7 @@
 
 #include "WTC/Progress.h"
 #include "WTC/Transforms/Blocking.h"
+#include "WTC/Transforms/LoopPaths.h"
 
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 
@@ -94,7 +91,7 @@ private:
         evPop = 4,        // whether a queue had an element
         evRmw = 8,        // an exchange, a test-and-set or a fetch-and-op's result
         evConstCas = 16,  // a compare-and-swap of an expected value the loop sets itself
-        evHelperCas = 32, // a compare-and-swap inside a helper of the program's, not readable as a retry
+        evHelperCas = 32, // a compare-and-swap inside a helper of the program's
     };
     struct Evidence {
         unsigned flags = 0;
@@ -108,8 +105,7 @@ private:
 
     unsigned summary(cir::FuncOp f);
     // `residual`: what the value depends on other than through a
-    // compare-and-swap, which is then not followed. A retry is a loop whose
-    // exit depends on its compare-and-swap alone.
+    // compare-and-swap, which is then not followed.
     void slice(Operation *loop, Value v, Evidence &ev, llvm::DenseSet<Value> &seen, bool residual = false);
     // The exits of a loop: its condition, the conditions under which it
     // breaks out, returns or continues, as evidence; `none` when it has no
@@ -119,9 +115,13 @@ private:
     void note(Evidence &ev, unsigned flag, Operation *op);
     bool setsConstantInside(Operation *loop, Value slot);
     bool singleWriter(Value object);
-    LoopClass decide(const Evidence &ev, Operation *at);
+    LoopClass read(Operation *loop);
+    LoopClass decide(const Evidence &ev, const PathVerdict &paths);
+    LoopClass waits(const Evidence &ev);
 
     ModuleOp module;
+    LoopPaths paths;
+    llvm::DenseMap<Operation *, LoopClass> classes;
     llvm::DenseMap<Operation *, unsigned> summaries;
     llvm::DenseSet<Operation *> inProgress;
 };
