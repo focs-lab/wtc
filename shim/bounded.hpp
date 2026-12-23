@@ -67,7 +67,9 @@ namespace wtc {
 // settled). With one producer no pop waits for a push, with one consumer
 // no push waits for a pop; the many side's wait remains. They are
 // announced as well (offers_*_settled); a queue built to overrun keeps the
-// ring whatever its tag.
+// ring whatever its tag. On the two with one producer, spsc_settled and
+// spmc_settled, the copy or move that a push runs must not push to the same
+// queue (runtime/own_push.hpp).
 template <typename T>
 class bounded {
 public:

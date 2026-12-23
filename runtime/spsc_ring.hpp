@@ -17,6 +17,11 @@
 //   detected at runtime unless WTC_CHECK is defined, and TSan reports it only
 //   on interleavings where it happens to occur.
 //
+// And of the element: the copy or move that a push of it runs does not push
+// to the same ring. It runs with the element's slot chosen and not yet
+// passed, so the inner push would build in the same slot, and one of the
+// two elements would be lost. With WTC_CHECK such a push aborts.
+//
 // Semantics preserved from the generic queue: FIFO; push never blocks and
 // never fails; try_pop never blocks and returns false only when the queue
 // was empty at some instant during the call; no capacity.
@@ -98,6 +103,8 @@
 
 #ifdef WTC_CHECK
 #include <pthread.h>
+
+#include "own_push.hpp"
 #endif
 
 #include "stream_gate.hpp"
@@ -212,6 +219,7 @@ class spsc_ring {
 #ifdef WTC_CHECK
   alignas(kLine) std::atomic<std::uintptr_t> owner_p_;
   std::atomic<std::uintptr_t> owner_c_;
+  bool filling_ = false;  // the producer's (own_push.hpp)
 #endif
   char tail_pad_[kLine];
 
@@ -404,6 +412,9 @@ public:
     claim(owner_p_, "producer");
 #endif
     if (p_.off == kSlots) turn_over();
+#ifdef WTC_CHECK
+    const own_push_check own(filling_, this, "SPSC");
+#endif
     ::new (static_cast<void*>(p_.blk->slots[p_.off].raw)) Slot(std::forward<S>(s));
     ++p_.off;
     ++p_.count;

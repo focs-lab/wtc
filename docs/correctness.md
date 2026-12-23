@@ -81,7 +81,8 @@ read at the construction (`decisions/0005`).
 ## 3. Each implementation is a contract queue under its precondition
 
 **Lemma 1 (spsc ring).** `spsc_ring<T>` is a contract queue whenever
-exactly one thread ever pushes and exactly one ever pops.
+exactly one thread ever pushes, exactly one ever pops, and no push is
+made by the element's copy or move that another push to it is running.
 
 *Sketch.* Elements are numbered by the producer; element `i` lives in a
 fixed slot of a block (`runtime/spsc_ring.hpp`, "Design"). The producer
@@ -104,7 +105,10 @@ it has left a block (`pop_pub_`, release) only after loading the block's
 acquiring `pop_pub_` past the block's end, so no slot is overwritten while
 the consumer can still read it. The precondition is what makes the two
 private states (`p_`, `c_`) single-writer; a second thread on either side
-races on them, and nothing in the ring is defined after that.
+races on them, and nothing in the ring is defined after that. A push from
+inside the construction of another push's element would find the
+producer's position not yet moved on and build in the same slot, hence
+the last condition (`runtime/own_push.hpp`).
 
 **Lemma 2 (spsc ring, inline).** With `spsc_inline`, `try_pop()` returns
 a `shared_ptr` that owns nothing and points into the slot; the element is
@@ -123,7 +127,8 @@ destructor runs, is unobservable because `T` is trivially destructible.
 Under O-transfer the element is moved out, as with any implementation.
 
 **Lemma 3 (spmc queue).** `spmc_queue<T>` is a contract queue whenever
-exactly one thread ever pushes.
+exactly one thread ever pushes, and no push is made by the element's copy
+or move that another push to it is running (as in Lemma 1).
 
 *Sketch.* The producer alone constructs elements in the tail segment's
 cells, in order, and publishes a prefix of them with a release store of the
@@ -347,7 +352,9 @@ implementations and mechanisms below; each has tests (`runtime/test`,
 **Lemma 6 (the precondition holds).** If Fact T gives one thread on a side
 of an object, every execution of `P'` has at most one thread on that side;
 if Fact O gives O-borrow or O-transfer for every pop, the obligations of
-Lemma 2 hold.
+Lemma 2 hold. That no element's copy or move pushes to its own queue, which
+Lemmas 1 and 3 also ask, neither fact states: it is an assumption on the
+program, which a build with `WTC_CHECK` checks.
 
 *Sketch.* Fact T is an over-approximation of the set of threads reaching
 each operation, computed on the whole module under the

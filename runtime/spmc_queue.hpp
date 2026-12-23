@@ -14,6 +14,11 @@
 // read half-built. Nothing is detected at runtime unless WTC_CHECK is
 // defined, and TSan reports it only on interleavings where it occurs.
 //
+// And of the element: the copy or move that a push of it runs does not push
+// to the same queue. It runs with the element's cell chosen and not yet
+// passed, so the inner push would build in the same cell, and one of the
+// two elements would be lost. With WTC_CHECK such a push aborts.
+//
 // Semantics preserved from the generic queue (decisions/0003): every push
 // happens-before the pop that returns its element; linearisable and FIFO in
 // the order of the pushes; push never blocks and never fails; no capacity;
@@ -75,6 +80,8 @@
 
 #ifdef WTC_CHECK
 #include <pthread.h>
+
+#include "own_push.hpp"
 #endif
 
 namespace wtc::rt {
@@ -156,6 +163,9 @@ class spmc_queue {
             tail_ = fresh;
             filled_ = 0;
         }
+#ifdef WTC_CHECK
+        const own_push_check own(filling_, this, "SPMC");
+#endif
         ::new (static_cast<void*>(tail_->cells[filled_].raw)) Slot(std::forward<S>(s));
         ++filled_;
     }
@@ -249,6 +259,7 @@ class spmc_queue {
         std::abort();
     }
     alignas(kLine) std::atomic<std::uintptr_t> producer_{0};
+    bool filling_ = false;  // the producer's (own_push.hpp)
     const hazard::home home_;
 #endif
 

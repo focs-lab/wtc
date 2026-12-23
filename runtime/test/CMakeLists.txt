@@ -252,6 +252,22 @@ set_tests_properties(lemma_spmc_liveness_spmc PROPERTIES
 set_tests_properties(lemma_rings_test lemma_segment_test lemma_spmc_liveness_generic
                      lemma_spmc_liveness_spmc PROPERTIES TIMEOUT 300)
 
+# Elements whose copy or move pushes to the queue they are entering: every
+# element arrives where that is allowed, and where it is not, on the queues
+# whose one producer builds in place, the contract check says so
+# (own_push.hpp).
+add_executable(own_push_test own_push_test.cpp)
+target_link_libraries(own_push_test PRIVATE wtc_rt_flags)
+target_compile_options(own_push_test PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-attributes>)
+add_test(NAME own_push_allowed COMMAND own_push_test allowed)
+add_test(NAME own_push_others COMMAND own_push_test others)
+if(WTC_CHECK)
+  foreach(tag spsc spmc spsc_settled spmc_settled)
+    add_test(NAME own_push_${tag}_is_caught
+             COMMAND sh -c "$<TARGET_FILE:own_push_test> ${tag} 2>&1 | grep -q 'contract violated: the copy or move of an element'")
+  endforeach()
+endif()
+
 # The waiting pop (waiter.hpp) through the shim's queue, on every topology
 # and wait policy: the lost wake-up's window forced, one element at a time
 # to consumers that sleep, producers that pause at random, close() with

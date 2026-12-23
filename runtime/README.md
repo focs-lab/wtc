@@ -17,11 +17,12 @@ Every implementation carries, in its header comment:
 
 | file | substitutes for | the fact to prove |
 |---|---|---|
-| `spsc_ring.hpp` | `wtc::queue<T>` | exactly one thread ever pushes, exactly one ever pops, and the destructor runs after both are done |
+| `spsc_ring.hpp` | `wtc::queue<T>` | exactly one thread ever pushes, exactly one ever pops, the copy or move a push runs does not push to the same queue, and the destructor runs after both are done |
 | `segment_queue.hpp` | nothing: it is `wtc::queue<T>`'s general-purpose implementation | none: any number of producers and consumers |
 | `segment_queue.hpp`, single-consumer form | `wtc::queue<T>` | exactly one thread ever pops, any number push, and the destructor runs after all are done |
-| `spmc_queue.hpp` | `wtc::queue<T>` | exactly one thread ever pushes, any number pop, and the destructor runs after all are done |
+| `spmc_queue.hpp` | `wtc::queue<T>` | exactly one thread ever pushes, any number pop, the copy or move a push runs does not push to the same queue, and the destructor runs after all are done |
 | `stream_gate.hpp` | nothing: whether a single consumer waits for a batch, shared by the ring and the single-consumer form | none |
+| `own_push.hpp` | nothing: with `WTC_CHECK`, catches an element whose copy or move pushes to the one-producer queue it is entering | none |
 | `hazard.hpp` | nothing: hazard pointers for the segmented queues, one slot for pops, one for a push and one for each of up to four pushes nested in it through elements' code (a fifth aborts), one for a push whose elements run no code, and the records by which the wait-free ring's thread slots tell a live thread from one that has exited; a thread's first operation takes a record without allocating unless more than 256 are held at once or the pthread key that gives it back at exit is not among glibc's first 32, and a fork's child gets back the records of the threads that did not survive (not after `_Fork()` or a raw clone, which run no atfork handler); a program and its shared objects share the one domain where the dynamic linker can bind them to one copy of its symbols (the header lists where it cannot; `WTC_CHECK` catches a queue passed there) | none |
 | `waiter.hpp` | nothing: how a pop that waits for an element waits (spin, park, or spin then park), and the wake-up a publish owes a sleeping consumer, shared by every queue above; also a wait whose loop is the caller's (`begin`, `step`, `end`), for a program's own wait lifted off its condition variable (`shim/lifted.hpp`) | none |
 | `bounded_ring.hpp` | a bounded ring a program wrote itself under a mutex (spdlog's `circular_q`), through `shim/bounded.hpp` | the ring's capacity and its answers to a full queue, read from its member functions (`docs/lifting.md`, "The bound"); with one producer or one consumer, that side is single |

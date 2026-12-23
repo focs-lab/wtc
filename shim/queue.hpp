@@ -64,7 +64,12 @@ using wait_policy = rt::wait_policy;
 // element type's move, copy and destructor may push to a wtc::queue but
 // must not pop from one (runtime/hazard.hpp, kPopSlot); a push runs them
 // too, and pushes may nest so up to four deep inside one push, one inside
-// another, the fifth aborting (runtime/hazard.hpp, kNestedPushes).
+// another, the fifth aborting (runtime/hazard.hpp, kNestedPushes). One of
+// those pushes is not allowed: with one producer (spsc, spsc_inline, spmc)
+// the copy or move that a push runs must not push to the same queue. Such
+// a push builds its element in the cell the next push will take until it
+// is done, and one of the two elements would be lost; with WTC_CHECK it
+// aborts (runtime/own_push.hpp). On the other topologies it may.
 //
 // A run of pushes from one producer can be batched: batch_begin, then
 // push_deferred for each element, then batch_end. The elements become

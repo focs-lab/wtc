@@ -135,6 +135,12 @@
 // may still be moving out. With many on both sides both waits remain.
 // Either way the waits are on an operation already in progress.
 //
+// With one producer, settled, the copy or move that a push of an element
+// runs must not push to the same ring: ticket t is not taken until the
+// element is built, so the inner push would take it too, and one of the two
+// elements would be lost. With WTC_CHECK such a push aborts. Every other
+// form takes the ticket first, and an inner push takes the next one.
+//
 // It is not the default because it costs: the other side meets the cell
 // only after it is published, where with the ticket first it overlaps
 // the fill, and the spsc ring ran at 0.62 and the spmc one at 0.73 of the
@@ -163,6 +169,8 @@
 
 #ifdef WTC_CHECK
 #include <pthread.h>
+
+#include "own_push.hpp"
 #endif
 
 // With WTC_TEST_PUSH_STEPS, a push of the split layout calls
@@ -283,6 +291,9 @@ public:
                 if (!mp_) {
                     if (settled_) {
                         // Fill, then publish: no pop of this ticket waits.
+#ifdef WTC_CHECK
+                        const own_push_check own(filling_, this, "settled bounded ring");
+#endif
                         fill(t, std::forward<V>(v));
                         tail_.store(t + 1, std::memory_order_seq_cst);
                         return true;
@@ -542,6 +553,7 @@ private:
         std::abort();
     }
     std::atomic<std::uintptr_t> producer_{0}, consumer_{0};
+    bool filling_ = false;  // the one producer's (own_push.hpp)
 #endif
 
     // Read-only after construction.
