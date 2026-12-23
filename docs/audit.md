@@ -53,6 +53,49 @@ not compile under any compiler because its move constructor was written
 
 ## Still open
 
+**What a verdict rests on (23 Dec).** A queue is counted from the walk of
+the module's threads. An operation the walk cannot place makes its type
+unknown, and so does a pointer read from memory that the points-to sets
+know to be written where the walk did not look. And a queue is kept only if
+those sets show that no code outside the module can name it; whatever they
+do not model counts against it.
+
+What is taken for granted, and would make a verdict wrong if it failed:
+libraries hold no code compiled from the program's sources or the shim;
+they do what the models say (`LibraryModels.cpp`), a function of a
+library's name being the program's if a linked file defines it, or, under
+`-c`, unless a system header declares it or the language reserves the name;
+an inline function or class is the same in every file (the one-definition
+rule); a virtual call reaches only functions of the object's vtable; the
+shim's functions hand the queue they are called on to nobody (the note in
+`shim/queue.hpp`, `test/Integration/shim_hands_out_no_queue.cpp`), nor do
+the runtime's calls of the system. An address leaves in values, not in
+decisions: an integer the program converts one to and then uses as an
+index, compares or tests is an escape, unless it keeps only the bits the
+queue's alignment fixes, but the order of two pointers, the bucket a
+library's hash table picks, and tests of bytes a pointer was copied into
+are taken to tell nobody where a queue is; what is printed on the standard
+output is read back by no file, unless one in sight names `stdout`,
+`freopen` or `dup2`. A call made inside a system header hands a function of
+the program's to nobody unless the models say so. And the program has no
+undefined behaviour of its own, a data race included. What a later search
+finds outside these is a defect; what it finds inside them is this
+paragraph's price.
+
+**Known wrong: a thread nobody joins may read what is gone (24 Dec).** An
+element is lent where each destruction of the queue is on the thread that
+pops, or comes after a join and before no other join, in its function and
+in the callers, and the program detaches no thread. A queue with static
+storage is destroyed when main has returned, so for it no thread may be
+detached, nor joined by the destructor of a static object defined before
+it. A legal program may also start a thread and neither join nor detach it,
+as `pthread_create` and a `std::thread` that is never destroyed allow,
+learn by a flag that it is done with the queue, and delete the queue, or
+return from main when the queue has static storage. That thread may still
+be reading the element it popped last. The element is the
+program's own by then; lent, it is gone. So it is in a constructor that
+throws after it has started such a thread.
+
 **One module is seen; the rest of the program is assumed, and partly
 checked (29 Oct; several files in main since 23 Nov).** The analysis sees one
 module: one translation unit, or several source files that `wtc-cc`
@@ -63,30 +106,17 @@ assumes of the others, and what it now enforces
 (`test/Transforms/QueueOwnershipAnalysis/escapes.cpp`, `other-units.cpp`,
 `test/Integration/wtc_cc_other_files.cpp`):
 
-- *Enforced, always.* A queue that code outside this unit may name
-  escapes: every queue of its type is unknown and keeps the
-  general-purpose implementation, and a remark says how it gets out. The
-  question is put to the points-to sets lifting uses (`PointsTo.h`), in
-  which an operation or a function that is not modelled is the outside's,
-  so that a way out nobody listed counts as one. Until 23 Dec it was a list
-  of the ways out, and each look at it found more
+- *Enforced, always.* A queue that code outside this unit may name escapes:
+  every queue of its type is unknown and keeps the general-purpose
+  implementation, and a remark says how it gets out. The question is put to
+  the points-to sets lifting uses (`PointsTo.h`), in which an operation or
+  a function that is not modelled is the outside's, so that a way out
+  nobody listed counts as one. Until 23 Dec it was a list of the ways out,
+  and each look at it found more
   (`test/Integration/escape_to_another_file.cpp`). The class filters
   lifting uses are off here, since a pointer they drop would be an escape
   not seen. The work is bounded (`work-budget`); spent, every queue is
   unknown.
-- *Trusted, there.* The shim's functions hand the queue they are called on
-  to nobody (the note in `shim/queue.hpp`,
-  `test/Integration/shim_hands_out_no_queue.cpp`), and neither do the
-  runtime's calls of `syscall`, `pthread_setspecific`,
-  `pthread_key_create` and `pthread_atfork`. An address on the standard
-  output is read back by no file of the program, unless a file names
-  `stdout`, `freopen` or `dup2`, or not all files are known; one printed
-  anywhere else, `stderr` included, is an escape. An address leaves in
-  values, not in decisions: an integer the program converts one to and then
-  uses as an index, compares or tests is an escape -- unless it keeps only
-  the bits the queue's alignment fixes -- but the order of two
-  pointers, the bucket a library's hash table picks, and tests of bytes a
-  pointer was copied into are assumed to tell nobody where a queue is.
 - *Enforced where other units share this one's symbols.* That is a unit
   compiled with `wtc-cc -c` (`open-world`); a unit without `main`, unless
   the rest of the program is listed; and, for the symbols they name, the
@@ -109,8 +139,9 @@ assumes of the others, and what it now enforces
   unless other units share its symbols.
 - *Not covered.* The other passes that run the same walk for questions of
   their own -- push batching, the layout passes -- do not add these roots
-  or escapes yet; the borrow analysis acts only on a queue this analysis
-  proved spsc, and inherits them.
+  or escapes yet, nor check a list of stores against the points-to sets;
+  the borrow analysis acts only on a queue this analysis proved spsc, and
+  inherits them.
   An escape poisons a type, not a queue: one escaping `queue<int>` keeps
   every `queue<int>` general.
 
