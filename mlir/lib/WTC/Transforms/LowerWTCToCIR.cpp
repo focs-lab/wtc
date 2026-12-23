@@ -4,9 +4,12 @@
 using namespace mlir;
 using namespace mlir::wtc;
 
+#include "clang/CIR/Dialect/IR/CIRAttrs.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/DialectConversion.h"
+
+#include "llvm/ADT/DenseSet.h"
 
 #include <type_traits>
 
@@ -195,6 +198,49 @@ struct LowerDelegatePattern : public OpConversionPattern<DelegateOp> {
     }
 };
 
+// The shim's operations are annotated so that the passes find them, and some
+// are gnu::used, called or not, so that a pass may call them. LLVM keeps
+// what either names. Once the operations are lowered both have served, and
+// what nothing calls would stay in the program for every element type:
+// every implementation of push, say, for a queue that is always a ring. A
+// function every file that calls it has its own copy of (inline, a template
+// instance) may go when nothing here calls it.
+void releaseShim(ModuleOp module) {
+    // Not the marks a program puts on functions of its own (wtc_batch,
+    // wtc_progress_*), which it may keep for reasons of its own.
+    auto shims = [](StringRef name) {
+        return name.starts_with("wtc_queue_") || name.starts_with("wtc_mutex_");
+    };
+    llvm::DenseSet<StringRef> released;
+    module.walk([&](cir::FuncOp f) {
+        auto annotations = f.getAnnotationsAttr();
+        if (!annotations || !cir::isDiscardableIfUnused(f.getLinkage())) return;
+        SmallVector<Attribute, 2> kept;
+        for (Attribute a : annotations)
+            if (auto ann = dyn_cast<cir::AnnotationAttr>(a); !ann || !shims(ann.getName().getValue())) kept.push_back(a);
+        if (kept.size() == annotations.size()) return;
+        released.insert(f.getSymName());
+        if (kept.empty()) f.removeAnnotationsAttr();
+        else f.setAnnotationsAttr(ArrayAttr::get(f.getContext(), kept));
+    });
+    auto used = module.lookupSymbol<cir::GlobalOp>("llvm.compiler.used");
+    auto list = used && used.getInitialValue() ? dyn_cast<cir::ConstArrayAttr>(*used.getInitialValue())
+                                               : cir::ConstArrayAttr();
+    auto elements = list ? dyn_cast<ArrayAttr>(list.getElts()) : ArrayAttr();
+    if (!elements || released.empty()) return;
+    SmallVector<Attribute, 8> kept;
+    for (Attribute e : elements)
+        if (auto view = dyn_cast<cir::GlobalViewAttr>(e); !view || !released.contains(view.getSymbol().getValue()))
+            kept.push_back(e);
+    if (kept.empty()) {
+        used.erase();
+        return;
+    }
+    auto type = cir::ArrayType::get(cast<cir::ArrayType>(list.getType()).getElementType(), kept.size());
+    used.setSymType(type);
+    used.setInitialValueAttr(cir::ConstArrayAttr::get(type, ArrayAttr::get(module.getContext(), kept)));
+}
+
 struct LowerWTCToCIRPass : public PassWrapper<LowerWTCToCIRPass, OperationPass<ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(LowerWTCToCIRPass)
 
@@ -261,6 +307,7 @@ struct LowerWTCToCIRPass : public PassWrapper<LowerWTCToCIRPass, OperationPass<M
             for (StringAttr name : drop)
                 op->removeDiscardableAttr(name);
         });
+        releaseShim(module);
     }
 };
 
