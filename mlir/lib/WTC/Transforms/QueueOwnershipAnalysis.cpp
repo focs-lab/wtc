@@ -698,6 +698,25 @@ private:
     // Whether another translation unit may name this function or global,
     // and if so why, in the words of a remark.
     bool visibleElsewhere(Operation *symbol, std::string *why = nullptr);
+    // The global a counted loop's bound is read from -- at the loop, or at
+    // the call that passes it (via) -- when another translation unit may
+    // name it, and so write it between the queue's construction and the
+    // loop; null when none.
+    cir::GlobalOp boundElsewhere(Operation *loop, Operation *via) {
+        auto of = [&](Value addr) -> cir::GlobalOp {
+            auto gg = addr.getDefiningOp<cir::GetGlobalOp>();
+            auto g = gg ? module.lookupSymbol<cir::GlobalOp>(gg.getName()) : cir::GlobalOp();
+            return g && !g.getConstant() && visibleElsewhere(g) ? g : cir::GlobalOp();
+        };
+        if (auto f = dyn_cast<cir::ForOp>(loop))
+            if (std::optional<CountedLoop> l = countedLoop(f))
+                if (cir::GlobalOp g = of(l->bound.getAddr())) return g;
+        if (auto call = dyn_cast_or_null<cir::CallOp>(via))
+            for (Value v : call.getArgOperands())
+                if (auto ld = v.getDefiningOp<cir::LoadOp>())
+                    if (cir::GlobalOp g = of(ld.getAddr())) return g;
+        return {};
+    }
     // Every shim queue type a queue of which leaves this translation unit
     // -- its address handed to a function with no body here, or, where
     // other units may name this one's symbols, kept in or reachable from a
@@ -2425,6 +2444,14 @@ void QueueOwnershipAnalysisPass::writeVerdicts(bool capExceeded) {
                   std::tuple{c, &info.consumers, "consumers", kConsumersLoopAttrName, kConsumersViaAttrName}}) {
                 Operation *loop = n == 2 ? side->countLoop() : nullptr;
                 if (!loop) continue;
+                if (cir::GlobalOp g = boundElsewhere(loop, side->countVia())) {
+                    root->emitRemark() << "wtc: queue " << label << ": " << what << ": the loop at "
+                                       << whereOf(loop->getLoc(), /*fileOnly=*/true) << " runs as many times as "
+                                       << llvm::demangle(g.getSymName().str())
+                                       << " says, which another translation unit may write";
+                    ++remarks;
+                    continue;
+                }
                 auto [it, fresh] = loopIds.try_emplace(loop, static_cast<int64_t>(loopIds.size()));
                 if (fresh)
                     loop->setAttr(kSpawnLoopAttrName, IntegerAttr::get(IntegerType::get(ctx, 64), it->second));
