@@ -110,9 +110,15 @@ class spmc_queue {
         // The producer's line: cells published.
         alignas(kLine) std::atomic<std::uint64_t> enq{0};
         alignas(kLine) std::atomic<segment*> next{nullptr};
-        alignas(kLine) cell cells[kSegment];
+        alignas(kLine) alignas(cell) cell cells[kSegment];
     };
-    static_assert(sizeof(segment) < 4 * kLine + sizeof(cell) * kSegment, "a segment's header is three lines");
+    // The cells follow the header at once, or at their own alignment where
+    // an element is aligned to more than a line.
+    static constexpr std::size_t kAlign = alignof(segment);
+    static_assert(sizeof(segment) ==
+                      (3 * kLine + kAlign - 1) / kAlign * kAlign +
+                          (sizeof(cell) * kSegment + kAlign - 1) / kAlign * kAlign,
+                  "a segment's header is three lines");
 
  public:
     spmc_queue() {

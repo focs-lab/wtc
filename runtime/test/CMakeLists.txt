@@ -268,6 +268,13 @@ if(WTC_CHECK)
   endforeach()
 endif()
 
+# Elements aligned to more than a cache line, on every queue: they compile,
+# and each is built where its type says it must be.
+add_executable(aligned_test aligned_test.cpp)
+target_link_libraries(aligned_test PRIVATE wtc_rt_flags)
+target_compile_options(aligned_test PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-attributes>)
+add_test(NAME aligned_test COMMAND aligned_test)
+
 # The waiting pop (waiter.hpp) through the shim's queue, on every topology
 # and wait policy: the lost wake-up's window forced, one element at a time
 # to consumers that sleep, producers that pause at random, close() with

@@ -176,7 +176,7 @@ class spsc_ring {
     alignas(Slot) unsigned char raw[sizeof(Slot)];
   };
 
-  struct alignas(kLine) block {
+  struct alignas(kLine) alignas(cell) block {
     // Written by the producer only: once at construction and once per
     // insertion. Read by the consumer at turnover, after it has seen a
     // published count beyond this block.
@@ -188,7 +188,7 @@ class spsc_ring {
     // exactly one line and no line is shared by two consecutive slots.
     // Without this, 64-byte elements straddled two lines each, both sides
     // touched every line, and throughput fell by forty times, measured.
-    alignas(kLine) cell slots[kSlots];
+    alignas(kLine) alignas(cell) cell slots[kSlots];
 
     block() : next(nullptr), end(0) {}
   };

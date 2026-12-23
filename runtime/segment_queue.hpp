@@ -165,7 +165,7 @@ class segment_queue {
     // the states' line.
     struct body {
         alignas(kLine) std::atomic<std::uint32_t> state[kSegment];
-        alignas(kLine) cell cells[kSegment];
+        alignas(kLine) alignas(cell) cell cells[kSegment];
         body() {
             for (unsigned i = 0; i < kSegment; ++i) state[i].store(kEmpty, std::memory_order_relaxed);
         }
@@ -213,7 +213,11 @@ class segment_queue {
         if constexpr (kFolds) return *s->b;
         else return s->b;
     }
-    static_assert(sizeof(segment) == 3 * kLine + (kFolds ? 0 : sizeof(body)), "a segment's header is three lines");
+    // The body follows the header at once, or at its own alignment where an
+    // element is aligned to more than a line.
+    static constexpr std::size_t kBodyAt = (3 * kLine + alignof(body) - 1) / alignof(body) * alignof(body);
+    static_assert(sizeof(segment) == (kFolds ? 3 * kLine : kBodyAt + sizeof(body)),
+                  "a segment's header is three lines");
 
     static void pause() {
 #if defined(__x86_64__) || defined(__i386__)
