@@ -45,8 +45,9 @@ other objects. This is the contract of `decisions/0003`, option 2.
 ## 2. The facts the analyses prove
 
 **Fact T (topology).** For each queue object, the thread-instance walk
-(`mlir/lib/WTC/Transforms/ThreadInstances.cpp`) computes an
-over-approximation of the set of threads that may execute each push and
+(`mlir/lib/WTC/Transforms/ThreadInstances.cpp`) computes what has to be an
+over-approximation, and is not one for every valid program today (section
+6), of the set of threads that may execute each push and
 each pop of that object over the object's lifetime, as a count on each
 side: one or many. "One" means every execution of the program has at most
 one thread calling that side of that object. The walk counts a spawn in a
@@ -55,9 +56,8 @@ any number of times, an unresolved entry as many, a function called from
 no known place as many; a counted spawn loop records the loop instead of
 a count (section 5). The destructor is ordered after every operation: a
 queue is destroyed by its owner after the threads that use it have been
-joined, or it is a global destroyed after `main`, and the analysis does
-not place a verdict on an object whose destruction it cannot order after
-its uses.
+joined, or it is a global destroyed after `main`. The analysis assumes
+that and does not check it.
 
 **Fact O (ownership).** For a queue proved single-consumer, the borrow
 analysis (`WTCBorrowAnalysis.cpp`) proves, for every pop of the object,
@@ -120,7 +120,8 @@ Lemma 1's queue returning a copy.
 and its next pop of the same object, and keeps no pointer past it; in that
 interval the slot is not overwritten (Lemma 1's reuse rule, since the
 consumer has not announced leaving the block) and not destroyed (the ring
-destroys the lent element only at the next pop). Every read the program
+destroys the lent element only at the next pop or with itself, and a use
+past the queue's destruction is not O-borrow either). Every read the program
 makes therefore returns the value the producer wrote, which is the value
 the copy would have held. The difference that remains, when the element's
 destructor runs, is unobservable because `T` is trivially destructible.
@@ -339,6 +340,10 @@ implementations and mechanisms below; each has tests (`runtime/test`,
   the two-fence argument in the header (`runtime/waiter.hpp`, "The lost
   wake-up, and the two fences that rule it out"), tested by forcing the
   window (`runtime/test/waiter_test.cpp`), not a lemma;
+- an exception out of the queue's own allocation or an element's
+  assignment: a `bad_alloc` in the single consumer's pop leaves the queue
+  stuck, and an assignment that throws in a batch leaves cells that no pop
+  reaches (23 Dec);
 - the hazard pointers (`runtime/hazard.hpp`) beyond the reclamation rule
   Lemmas 3 and 4 use: the record pool, a slot per nested push, the
   records given back after a fork;
@@ -388,8 +393,11 @@ pessimistic answer and sound for them.
 
 A reviewer should see each soundness obligation and the lemma it serves.
 
-- **Thread instances over-approximate.** Any thread that may reach an
-  operation is counted. The walk treats a spawn in a loop, a spawn with an
+- **Thread instances have to over-approximate.** Any thread that may reach
+  an operation has to be counted, and some still are not: `docs/audit.md`
+  ("Known to be missed") lists valid programs in which an escape, or a
+  write of a pointer to a queue, is not seen. The walk treats a spawn in a
+  loop, a spawn with an
   unresolved entry, a function whose address is taken, a function called
   from nowhere visible, and recursion as "many" (`ThreadInstances.cpp`).
   A missed thread breaks Lemma 6 and so the precondition of Lemmas 1 to 3
@@ -407,7 +415,8 @@ A reviewer should see each soundness obligation and the lemma it serves.
   Until 29 October that was all: a function this unit also calls, a queue
   another unit could name, and a queue handed to a function with no body
   here were counted from what was in sight, and a missed thread there
-  breaks Lemma 6 as any other does. Now the last always escapes, and where
+  breaks Lemma 6 as any other does. Now the last escapes where the walk sees
+  the address handed over, and where
   other units may name this one's symbols the first is a root as well and
   the second escapes; a unit with `main`, linked with no library but C's and
   C++'s, is still
@@ -427,7 +436,17 @@ A reviewer should see each soundness obligation and the lemma it serves.
   program's joins; a queue destroyed while a thread may still use it is a
   bug of the original program under any implementation, and not covered.
 - **The counted loop's shape.** Lemma 7 holds only for the shape
-  `decisions/0005` describes; any other shape keeps the static verdict.
+  `decisions/0005` describes; any other shape keeps the static verdict. A
+  bound also written through an alias of its symbol is not seen, and breaks
+  it (`docs/audit.md`).
+- **Reclamation, in the runtime and not the analysis.** That no thread frees
+  a segment another may still read (Lemma 4) needs every exchange that moves
+  the tail to be sequentially consistent under RC11, the model the checker
+  uses. A push's is a release, and the checker finds a run in which a segment
+  is freed under its reader; on x86 the two compile alike. It also needs one
+  set of hazard records in the process: a queue passed between shared objects
+  built with hidden visibility has one in each, and its segments are freed
+  too early.
 
 ## 7. What is not claimed
 

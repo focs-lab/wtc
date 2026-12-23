@@ -26,7 +26,7 @@ Read "Still open" and the October section before building anything on top of a v
 | Lowering dereferenced an optional attribute and crashed | it diagnoses instead | `check-wtc` runs lowering over every analysis test |
 | The verdict went to standard output and nothing could read it | it is an attribute on the IR, plus remarks | all of the above |
 | Output order came from a hash map | insertion-ordered, and the two-queue test matches in order | `multi-queue.mlir` |
-| No end-to-end example from C++ source | `examples/`, `tools/wtc-cc`, and seven `.cpp` lit tests | the tests themselves |
+| No end-to-end example from C++ source | `examples/`, `tools/wtc-cc`, and `.cpp` lit tests | the tests themselves |
 | A test used unordered matching that would accept swapped verdicts | ordered matching | `multi-queue.mlir` |
 | The single-consumer queue's pop answered empty at a reserved, unfilled cell while a later push had finished: not linearisable, so substituting it for the general queue could add a behaviour (26 Oct) | the pop takes the first filled cell after it, out of order, and answers empty only when none is filled | `runtime/test/segment_queue_empty_test.cpp`, `lemma_segment_test.cpp` |
 | The queue for one producer was a ring whose consumers took turns under one spin lock, moving the element inside the turn: a thread pool lost to the general queue (0.51× at eight workers, 1 µs tasks), and an element whose move takes a lock another consumer holds could deadlock (26 Oct) | replaced by `runtime/spmc_queue.hpp`: a consumer claims its cell with a compare-and-swap and moves the element out after the claim, holding nothing the others wait on | `runtime/test/lemma_spmc_liveness.cpp`, `spmc_queue_stress.cpp` |
@@ -177,6 +177,24 @@ allocation site makes are one queue to the analysis: sound for counting,
 since the threads of each are among the threads of all, but a per-thread
 queue made in a loop is many producers' queue to it, and a declared spsc
 there cannot be verified (`one-per-thread.cpp`).
+
+**Defects outside the queue analysis (23 Dec).** The same review found, each
+with a program that shows it:
+
+- *delegation* lets through a section with an operation of ClangIR the pass
+  does not know, among them a rethrow of the exception its client is
+  handling and a load through a segment register, and its server blocks the
+  signals a SIGSEGV handler of the program needs;
+- *the progress check* passes a spin on a ring's cached index, which waits
+  for the other side, as wait-free;
+- *lifting* loses a pointer kept in storage built with placement new, and an
+  element whose destructor pops from another queue corrupts memory;
+- *the runtime* frees a segment too early in two cases, and is left stuck or
+  with cells no pop reaches by two exceptions (`docs/correctness.md`,
+  section 6 and "Not covered by a lemma").
+
+A batched push whose element's copy constructor waits or throws is not
+checked for either.
 
 **The dialect carries no memory ordering.** The operations carry the
 contract of `decisions/0003` (a push happens before its pop, each queue is
