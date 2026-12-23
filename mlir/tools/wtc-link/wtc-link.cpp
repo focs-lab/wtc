@@ -17,6 +17,8 @@
 //     inline (linkonce) definitions, as the linker keeps one copy of an
 //     inline function; declarations go. Two strong definitions are an
 //     error, as they are for the linker;
+//   - a list every unit may add to (appending linkage: the functions marked
+//     [[gnu::used]]) is one list, the units' elements one after another;
 //   - a record type is the program's when every unit that defines its name
 //     defines it the same; one that a unit defines otherwise (C's struct
 //     tags are the unit's own) is renamed for that unit, as are the
@@ -41,7 +43,9 @@
 #include "mlir/Support/FileUtilities.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/CommandLine.h"
@@ -395,6 +399,45 @@ int main(int argc, char **argv) {
                     m->setAttr(list, ArrayAttr::get(&ctx, out));
                 }
             SymbolTable::setSymbolName(op, newName);
+        }
+    }
+
+    // A list each unit adds to (appending linkage: llvm.compiler.used, which
+    // [[gnu::used]] fills, as the shim's own functions do) is one list for
+    // the program, every unit's elements in the order of the units. The
+    // runtime's units add none: what is kept of them is decided below.
+    {
+        struct List {
+            cir::GlobalOp global;
+            llvm::SetVector<Attribute> elements;
+        };
+        llvm::MapVector<StringRef, List> lists;
+        for (size_t i = 0; i < units.size(); ++i)
+            for (auto g : llvm::make_early_inc_range(units[i]->getOps<cir::GlobalOp>())) {
+                if (g.getLinkage() != cir::GlobalLinkageKind::AppendingLinkage) continue;
+                if (isRuntime[i]) {
+                    g.erase();
+                    continue;
+                }
+                auto init = g.getInitialValue();
+                auto array = init ? dyn_cast<cir::ConstArrayAttr>(*init) : cir::ConstArrayAttr();
+                auto elements = array ? dyn_cast<ArrayAttr>(array.getElts()) : ArrayAttr();
+                auto type = dyn_cast<cir::ArrayType>(g.getSymType());
+                if (!elements || !type || elements.size() != type.getSize())
+                    return fail("cannot read the list " + g.getSymName() + " of " + files[i]);
+                auto [it, fresh] = lists.insert({g.getSymNameAttr().getValue(), List{g, {}}});
+                List &list = it->second;
+                if (cast<cir::ArrayType>(list.global.getSymType()).getElementType() != type.getElementType())
+                    return fail(g.getSymName() + " has elements of another type in " + files[i]);
+                list.elements.insert(elements.begin(), elements.end());
+                if (!fresh) g.erase();
+            }
+        for (auto &[name, list] : lists) {
+            auto type = cir::ArrayType::get(cast<cir::ArrayType>(list.global.getSymType()).getElementType(),
+                                            list.elements.size());
+            list.global.setSymType(type);
+            list.global.setInitialValueAttr(
+                cir::ConstArrayAttr::get(type, ArrayAttr::get(&ctx, list.elements.getArrayRef())));
         }
     }
 
