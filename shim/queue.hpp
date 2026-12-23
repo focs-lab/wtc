@@ -35,7 +35,10 @@ using wait_policy = rt::wait_policy;
 // the producer fills alone and the consumers claim cells of with a
 // compare-and-swap (runtime/spmc_queue.hpp). The tag is the whole substitution
 // mechanism: the compiler rewrites the constant at one constructor call and
-// every operation on that object follows it through one predictable branch.
+// every operation on that object follows it through one predictable branch,
+// or, where the compiler knows the tag of the one queue an operation acts
+// on, calls that implementation's own entry point (push_ring and the
+// others below) in place of it.
 //
 // Every implementation holds the elements themselves in its cells: a push
 // copies or moves its argument into the cell, and nothing is allocated per
@@ -501,6 +504,117 @@ public:
             break;
         }
         wait_.notify(1);
+    }
+
+private:
+    // push and try_pop with the ring's own code first: one test of the tag,
+    // then the few instructions a push or a pop of the ring is, small
+    // enough to inline where it is called, which push and try_pop are not.
+    // Any other tag goes to push or try_pop. So each does what its original
+    // does on every queue, and is only faster on one that runs the ring.
+    //
+    // The compiler calls these in place of push and try_pop where it knows
+    // the queue runs the ring (LowerWTCToCIR.cpp), and finds them by
+    // annotation, wtc_impl_<implementation>_<operation>. It knows it of the
+    // queues it sees, not of every queue the call will meet: the call may
+    // be in an inline function, of which the linker keeps one copy for all
+    // the program's files. That is why the tag is still tested.
+    //
+    // Private, because the analysis counts the threads that push and pop by
+    // the calls it lifts, and these are not lifted. gnu::used for the
+    // reason given at batch_begin.
+    friend struct queue_entry_points;  // runtime/test/waiter_test.cpp
+
+    // What goes to push or try_pop is a copy, where nobody can tell: handed
+    // the caller's own element, a call that is never made would still keep
+    // that element in memory, and a push would write it there word by word
+    // and read it back whole, which the processor stalls on, instead of
+    // building it in the ring's slot. The copy takes room in the caller's
+    // frame whether it is made or not, hence the limit; up to it, building
+    // in place was measured to pay.
+    static constexpr bool kCopyUnseen = std::is_trivially_copyable_v<T> && sizeof(T) <= 1024;
+
+    bool runs_ring() const {
+        return __builtin_expect(tag_ == topology::spsc || tag_ == topology::spsc_inline, 1);
+    }
+
+    [[gnu::used, gnu::always_inline, clang::annotate("wtc_impl_spsc_push"),
+      clang::annotate("wtc_impl_spsc_inline_push")]]
+    void push_ring(const T& new_value) {
+        if constexpr (std::is_copy_constructible_v<T>) {
+            if (!runs_ring()) {
+                if constexpr (kCopyUnseen) {
+                    const T copy(new_value);
+                    return push(copy);
+                } else {
+                    return push(new_value);
+                }
+            }
+            impl_.ring.push(new_value);
+            wait_.notify_one();
+        } else {
+            (void)new_value;
+            std::abort();
+        }
+    }
+
+    [[gnu::used, gnu::always_inline, clang::annotate("wtc_impl_spsc_push"),
+      clang::annotate("wtc_impl_spsc_inline_push")]]
+    void push_ring(T&& new_value) {
+        if (!runs_ring()) {
+            if constexpr (kCopyUnseen) {
+                T copy(std::move(new_value));
+                return push(std::move(copy));
+            } else {
+                return push(std::move(new_value));
+            }
+        }
+        impl_.ring.push(std::move(new_value));
+        wait_.notify_one();
+    }
+
+    // Borrow. The share form has no entry here: it allocates the element it
+    // returns, next to which the call and the dispatch are little.
+    [[gnu::used, gnu::always_inline, clang::annotate("wtc_impl_spsc_inline_try_pop")]]
+    std::shared_ptr<T> try_pop_ring() {
+        if (__builtin_expect(tag_ != topology::spsc_inline, 0)) {
+            std::shared_ptr<T> other = try_pop();
+            return std::shared_ptr<T>(std::move(other));
+        }
+#ifdef WTC_CHECK
+        check_returned("at the next try_pop");
+#endif
+        T* p = impl_.ring.try_pop_borrow();
+        if (!p) return std::shared_ptr<T>();
+#ifdef WTC_CHECK
+        return std::shared_ptr<T>(guard_, p);
+#else
+        return std::shared_ptr<T>(std::shared_ptr<void>(), p);
+#endif
+    }
+
+    [[gnu::used, gnu::always_inline, clang::annotate("wtc_impl_spsc_try_pop_into"),
+      clang::annotate("wtc_impl_spsc_inline_try_pop_into")]]
+    bool try_pop_ring(T& out) {
+        if constexpr (std::is_move_assignable_v<T>) {
+            if (!runs_ring()) {
+                if constexpr (kCopyUnseen && std::is_default_constructible_v<T>) {
+                    T copy;
+                    if (!try_pop(copy)) return false;
+                    out = std::move(copy);
+                    return true;
+                } else {
+                    return try_pop(out);
+                }
+            }
+#ifdef WTC_CHECK
+            check_returned("at the next try_pop");
+#endif
+            return impl_.ring.consume([&](T&& e) noexcept { out = std::move(e); });
+        } else {
+            (void)out;
+            std::abort();
+        }
     }
 };
 

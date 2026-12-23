@@ -35,6 +35,15 @@ cir::FuncOp lookupCallee(cir::CallOp op) {
     return f;
 }
 
+bool isEntryPoint(cir::FuncOp f) {
+    auto annotations = f ? f.getAnnotationsAttr() : ArrayAttr();
+    if (!annotations) return false;
+    return llvm::any_of(annotations, [](Attribute a) {
+        auto an = mlir::dyn_cast<cir::AnnotationAttr>(a);
+        return an && an.getName().getValue().starts_with("wtc_impl_");
+    });
+}
+
 static bool liftedRuntimeFunction(cir::FuncOp f) {
     auto annotations = f ? f.getAnnotationsAttr() : ArrayAttr();
     if (!annotations) return false;
@@ -45,7 +54,8 @@ static bool liftedRuntimeFunction(cir::FuncOp f) {
 }
 
 bool insideLiftedRuntime(cir::CallOp op) {
-    return liftedRuntimeFunction(op->getParentOfType<cir::FuncOp>()) && !liftedRuntimeFunction(lookupCallee(op));
+    auto f = op->getParentOfType<cir::FuncOp>();
+    return isEntryPoint(f) || (liftedRuntimeFunction(f) && !liftedRuntimeFunction(lookupCallee(op)));
 }
 
 bool holdsByValue(mlir::Type t, mlir::Type of) {

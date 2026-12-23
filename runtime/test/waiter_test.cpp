@@ -46,6 +46,12 @@
 #endif
 #endif
 
+// The entry point the compiler calls for a push into the ring.
+struct wtc::queue_entry_points {
+  template <class T>
+  static void push(queue<T>& q, T&& e) { q.push_ring(std::move(e)); }
+};
+
 namespace {
 
 using clk = std::chrono::steady_clock;
@@ -117,6 +123,14 @@ elem make(unsigned producer, std::uint64_t seq) { return (elem{producer} << 40) 
 unsigned producer_of(elem e) { return static_cast<unsigned>(e >> 40); }
 std::uint64_t seq_of(elem e) { return e & ((elem{1} << 40) - 1); }
 
+// A push of the program's: q.push, or on a queue that runs the ring, every
+// other time, the entry point the compiler calls in its place, which has a
+// wake-up of its own (waiter.hpp, notify_one).
+void give(wtc::queue<elem>& q, topology t, elem e) {
+  if ((t == topology::spsc || t == topology::spsc_inline) && seq_of(e) % 2) wtc::queue_entry_points::push(q, std::move(e));
+  else q.push(std::move(e));
+}
+
 // What the consumers saw: each element once, each producer's in order.
 struct ledger {
   explicit ledger(unsigned producers, std::uint64_t per) : per_(per), seen(producers * per) {}
@@ -156,7 +170,8 @@ struct ledger {
 // published and notified, and then answers "nothing", as a look made just
 // before the publish would.
 void interleave() {
-  for (int round = 0; round < 2; ++round) {
+  const char* const what[] = {"publish", "close", "publish of an inlined push"};
+  for (int round = 0; round < 3; ++round) {
     wtc::rt::waiter w(wait_policy::park);
     std::atomic<bool> has{false};
     std::atomic<int> looks{0};
@@ -177,25 +192,26 @@ void interleave() {
     while (!at.load(std::memory_order_acquire)) std::this_thread::yield();
     // Announced before its last look: the producer must see it.
     EXPECT(w.waiting() == 1);
-    if (round == 0) {
-      has.store(true, std::memory_order_release);
-      w.notify(1);
-    } else {
+    if (round == 1) {
       w.close();
+    } else {
+      has.store(true, std::memory_order_release);
+      if (round == 0) w.notify(1);
+      else w.notify_one();
     }
     go.store(true, std::memory_order_release);
     const auto until = clk::now() + std::chrono::seconds(3);
     while (result.load(std::memory_order_acquire) < 0) {
       if (clk::now() > until) {
         std::fprintf(stderr, "lost wake-up: a %s between the last look and the sleep\n",
-                     round == 0 ? "publish" : "close");
+                     what[round]);
         std::fflush(stderr);
         std::_Exit(2);
       }
       std::this_thread::yield();
     }
     consumer.join();
-    EXPECT(result.load() == (round == 0 ? 1 : 0));
+    EXPECT(result.load() == (round == 1 ? 0 : 1));
     EXPECT(w.waiting() == 0);
   }
 }
@@ -225,7 +241,7 @@ void pingpong(std::uint64_t rounds) {
         const auto until = clk::now() + delay;
         while (clk::now() < until) {
         }
-        for (unsigned k = 0; k < burst; ++k) q.push(make(0, seq++));
+        for (unsigned k = 0; k < burst; ++k) give(q, t, make(0, seq++));
         await(led.taken, seq, "a consumer slept through a push", t, p);
       }
       q.close();
@@ -271,7 +287,7 @@ void stress(std::uint64_t n) {
               }
             }
             if (run == 1) {
-              q.push(make(pr, i++));
+              give(q, t, make(pr, i++));
             } else {
               wtc::queue<elem>::batch b;
               q.batch_begin(b);

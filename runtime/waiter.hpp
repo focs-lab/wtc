@@ -254,6 +254,19 @@ public:
         wake(published > INT_MAX ? INT_MAX : static_cast<int>(published));
     }
 
+    // notify(1) for a push that is itself inlined where it is called
+    // (shim/queue.hpp, push_ring): the same steps, with the wake-up, a
+    // system call, left out of line, so that what is inlined is one read
+    // of the policy, and the fence and one more read when it can park.
+    void notify_one() noexcept {
+        if (__builtin_expect(policy_ == wait_policy::spin, 1)) return;
+#ifdef WTC_TEST_DROP_WAKEUPS
+        return;
+#endif
+        fence();
+        if (__builtin_expect(waiters_.load(std::memory_order_relaxed) != 0, 0)) wake_one();
+    }
+
     // After a change that may make several waiters' predicates true (a
     // stop flag set): wakes every sleeper, if any is announced. The fence
     // pairs with the one in prepare(), as notify's does.
@@ -472,6 +485,8 @@ private:
             cv_.wait(lk, [&] { return epoch_.load(std::memory_order_acquire) != key; });
 #endif
     }
+
+    [[gnu::noinline, gnu::cold]] void wake_one() noexcept { wake(1); }
 
     void wake(int n) noexcept {
         epoch_.fetch_add(1, std::memory_order_release);

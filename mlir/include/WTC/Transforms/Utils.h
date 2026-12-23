@@ -58,8 +58,16 @@ cir::FuncOp lookupCallee(cir::CallOp op);
 // lifted queue (shim/lifted.hpp): it sits in a function annotated
 // wtc_lifted_* and calls a function that is not one. wtc::lifted's own
 // functions are the queue's operations; the wtc::queue calls inside them
-// implement those and are neither raised nor counted again.
+// implement those and are neither raised nor counted again. The same goes
+// for the calls in the shim's entry points for one implementation
+// (wtc_impl_<implementation>_<operation>, shim/queue.hpp).
 bool insideLiftedRuntime(cir::CallOp op);
+
+// Whether a function is one of the shim's entry points for one
+// implementation (annotated wtc_impl_*): there for the lowering to call
+// (LowerWTCToCIR.cpp), and before that called by nothing, although
+// llvm.compiler.used names it.
+bool isEntryPoint(cir::FuncOp f);
 
 bool hasAnnotation(cir::FuncOp funcOp, StringRef annotation);
 

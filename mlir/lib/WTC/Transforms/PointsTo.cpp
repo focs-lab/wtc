@@ -887,7 +887,7 @@ void PointsTo::Builder::global(cir::GlobalOp g) {
             g.getInitialValue()->walk([&](cir::GlobalViewAttr v) {
                 const StringRef kept = v.getSymbol().getValue();
                 auto fn = module.lookupSymbol<cir::FuncOp>(kept);
-                if (fn && getSemanticKind(fn) != SemanticOpKind::Unknown) return;
+                if (fn && (getSemanticKind(fn) != SemanticOpKind::Unknown || isEntryPoint(fn))) return;
                 s.addressOf(handed(why), symbolLocation(kept, ArrayAttr()));
             });
         }
