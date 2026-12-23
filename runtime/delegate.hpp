@@ -647,6 +647,7 @@ private:
         registry& g = reg();
         std::lock_guard<std::mutex> lock(g.m);
         add(g.ended_tally, me.tally);
+        me.tally = {};  // the report, run after main's thread has ended, adds the caller's own
         for (auto it = g.clients.begin(); it != g.clients.end(); ++it)
             if (*it == &me) {
                 g.clients.erase(it);
@@ -930,11 +931,13 @@ private:
         const int result = r->fn(r->env);
         waiter* client = r->client;
         r->result = result;
+        // Counted before the client is answered: the program may end, and
+        // the report be printed, as soon as it is.
+        s->served->store(s->served->load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         // After this store the request, on the client's stack, may be
         // gone; the client's waiter is not (waiter_pool).
         r->done.store(true, std::memory_order_release);
         if (client->waiting()) client->notify(1);
-        s->served->store(s->served->load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     }
 
     // The server ends: it is taken out of its entry, then it answers every
