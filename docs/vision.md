@@ -106,17 +106,19 @@ instead of calling through a function pointer.
 ### Safe memory reclamation
 
 Lock-free structures need a scheme for freeing memory that another thread might
-still be reading: hazard pointers, epochs, read-copy-update. These schemes are
-correct and expensive, and most of the expense is in the wrong place. A
-traversal that protects every node it visits pays a memory barrier per
-iteration; if the traversal is read-only and the protection is invariant across
-it, the boundary belongs outside the loop. Establishing that it is invariant is
-an aliasing question, which is a compiler's job.
+still be reading: hazard pointers, epochs, read-copy-update. A traversal
+that protects every node it visits announces each one, and in the original
+scheme pays a memory barrier for it; libraries have since moved the barrier
+to the thread that reclaims (`related-work.md`, section 10). If the
+traversal is read-only and the protection is invariant across it, the
+boundary still belongs outside the loop. Establishing that it is invariant
+is an aliasing question, which is a compiler's job; what it saves has to be
+measured against those libraries.
 
-The reclamation schedule is also a compiler's business. Freeing in large
-batches, which epoch-based schemes do naturally, defeats the allocator's own
-amortisation and shows up as latency spikes under bursty load. Spreading the
-frees out fixes it, and the right spacing depends on the program.
+The reclamation schedule does not need a compiler. Freeing in large
+batches, which epoch-based schemes do naturally, defeats the allocator's
+own amortisation and shows up as latency spikes, and spreading the frees
+out inside the library fixes it.
 
 ### Micro-architectural tuning
 
@@ -191,17 +193,20 @@ program is not universal.
 Program synthesis from specifications attacked the problem from the other end
 and has struggled to scale to production-sized data structures.
 
-Static analysis tools find concurrency bugs and stop there, by design: they
-verify, they do not transform.
+Static analysis tools mostly find concurrency bugs and stop there.
+Compilers that transform on such an analysis exist: they have specialised
+the channels of HACL and Concurrent ML and the clocks of X10 by how each is
+used, removed Java's locks, made composed operations atomic and moved Go's
+critical sections to hardware transactions (`related-work.md`).
 
 Type systems that prevent data races, as Rust's ownership model does, address
 correctness rather than the cost of being conservative, and say nothing about
 false sharing, lock placement, or whether the chosen algorithm fits the use.
 
-What is different here is using analysis, which the field has treated as a
-verification tool, to drive substitution. That requires keeping enough meaning
-in the intermediate representation to reason about, which is what MLIR makes
-practical and what previous attempts lacked.
+What is different here is the subject: the queues and mutexes of C++ programs,
+with pointers and threads, in a compiler that builds whole programs. That
+requires keeping enough meaning in the intermediate representation to reason
+about, which is what MLIR makes practical.
 
 ## What exists today
 
@@ -214,15 +219,18 @@ topology attribute and an implementation attribute
 answers what it guarantees about progress (`decisions/0004`). Lifting reads
 what the compiler actually emits. The ownership analysis counts threads
 rather than spawn sites, resolves parameters by index through the call
-site, and answers `unknown` wherever it cannot be sure. A specialisation
+site, and answers `unknown` wherever it knows it cannot be sure. A
+specialisation
 pass acts on that verdict by rewriting one constant: the topology tag a
 queue's constructor receives. `runtime/` holds the specialised
 implementations, and the tests compile the original prototype program
 through the whole pipeline and run it.
 
-The unsound cases `audit.md` listed are closed, each with a test that would
-fail if it came back. What remains is written down there too, and the shape of
-it is that the analysis gives up safely rather than often. It was first one
+The unsound cases `audit.md` first listed are closed, each with a test that
+would fail if it came back, and so are those a review found first on 23 Dec
+2026. Others it found are open: in some valid programs the analysis still
+misses an escape or a write, and the wrong queue is substituted. It does
+not yet always give up safely. It was first one
 translation unit, with a queue reached through a member or the heap
 `unknown`; a queue that is a member of a struct or a heap object is now
 resolved (README, "What is there"), and in main since 23 Nov several source files
