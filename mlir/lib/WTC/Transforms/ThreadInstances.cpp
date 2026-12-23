@@ -2525,12 +2525,14 @@ void ThreadInstanceWalk::expand(Instance &inst) {
                 if (k >= call.getNumOperands()) return;
                 resolveEntries(call.getOperand(k), &inst, entries);
             }
-            if (entries.empty() || llvm::any_of(entries, [](cir::FuncOp e) { return e.getBody().empty(); })) {
+            // One of several entries may be another file's: it starts nothing
+            // here, and those with a body here start their threads all the
+            // same. Handing them to the spawn is no address taken, so nothing
+            // else accounts for them.
+            if (entries.empty() || llvm::any_of(entries, [](cir::FuncOp e) { return e.getBody().empty(); }))
                 noteRemark(call, "wtc: spawn target could not be resolved to a function in this module");
-                return;
-            }
             for (cir::FuncOp entry : entries) {
-                if (!relevant_(entry)) continue;
+                if (entry.getBody().empty() || !relevant_(entry)) continue;
                 // A site whose multiplicity is a guess (a goto in this function,
                 // no loop around the site) makes the child's count unknown rather
                 // than many: an earlier version took the guess, so one spawn
