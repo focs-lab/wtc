@@ -158,6 +158,7 @@ struct State {
     How how = How::Go;
     llvm::SmallVector<Sym, 1> yielded;
     Operation *lastAtomic = nullptr;
+    llvm::SmallVector<Sym, 4> next;  // a recursion's arguments, for the next time
 };
 
 // What an operation other than a call writes, but for the variables of its
@@ -219,6 +220,20 @@ public:
         return judge(once);
     }
 
+    PathVerdict recursion(cir::FuncOp f) {
+        self = f;
+        Block &entry = f.getBody().front();
+        auto once = [&](State s) {
+            llvm::SmallVector<Sym, 4> args = s.next;
+            s.next.clear();
+            for (auto [i, a] : llvm::enumerate(entry.getArguments()))
+                s.vals[a] = args.size() == entry.getNumArguments() ? args[i] : leaf(a.getAsOpaquePointer());
+            enterFunction(f, s);
+            return region(f.getBody(), std::move(s));
+        };
+        return judge(once);
+    }
+
 private:
     LoopPaths &facts;
     std::map<Expr, Sym> ids;
@@ -227,6 +242,7 @@ private:
     size_t steps = 0;
     bool gaveUp = false;
     Operation *head = nullptr;
+    cir::FuncOp self;
     llvm::SmallVector<Operation *, 4> stack;  // the functions entered
 
     // ---- Expressions.
@@ -416,7 +432,7 @@ private:
         return at(a).kind == Expr::Leaf && at(a).n == 1;
     }
 
-    ModuleOp module() { return head->getParentOfType<ModuleOp>(); }
+    ModuleOp module() { return (head ? head : self.getOperation())->getParentOfType<ModuleOp>(); }
 
     // What a constant global holds (a static constexpr member, which the
     // front end reads from memory): the same for good.
@@ -936,10 +952,11 @@ private:
     // A loop inside: what it writes is not known after it. Whether it
     // waits is asked of it by itself.
     std::vector<State> inner(Operation *l, State s) {
-        // A jump is not followed.
+        // A recursion made in a loop is not followed, nor a jump.
         bool lost = false;
         cir::ReturnOp ret;
         l->walk([&](Operation *o) {
+            if (auto c = dyn_cast<cir::CallOp>(o); c && self && lookupCallee(c) == self) lost = true;
             if (isa<cir::GotoOp, cir::LabelOp, cir::IndirectGotoOp, cir::IndirectBrOp>(o)) lost = true;
             if (auto r = dyn_cast<cir::ReturnOp>(o)) ret = r;
             clobberedBy(o, s);
@@ -1043,8 +1060,24 @@ private:
             }
         }
         cir::FuncOp f = lookupCallee(call);
+        if (f && self && f == self && stack.empty()) {
+            for (Value v : call.getOperands()) s.next.push_back(val(s, v));
+            s.how = How::Round;
+            // What follows the call runs after the next time round; other
+            // calls there are other ways round.
+            State after = s;
+            after.how = How::Go;
+            after.next.clear();
+            havocAll(after);
+            after.seen.clear();
+            for (Value v : call.getOperands())
+                if (isa<cir::PointerType>(v.getType())) havoc(after, val(after, v));
+            for (Value r : call->getResults()) after.vals[r] = fresh();
+            return two(std::move(s), std::move(after));
+        }
         if (f && !f.getBody().empty() && !cir::isInterposableLinkage(f.getLinkage()) && stack.size() < kMaxDepth &&
-            !llvm::is_contained(stack, f.getOperation()) && head->getParentOfType<cir::FuncOp>() != f) {
+            f != self && !llvm::is_contained(stack, f.getOperation()) &&
+            (!head || head->getParentOfType<cir::FuncOp>() != f)) {
             Block &entry = f.getBody().front();
             if (entry.getNumArguments() == call.getNumOperands()) {
                 for (auto [p, v] : llvm::zip(entry.getArguments(), call.getOperands())) {
@@ -1101,9 +1134,10 @@ private:
         bool chain = false;    // it goes along a chain of links
     };
 
-    // What a variable of the loop's own held when the iteration started.
+    // What a variable of the loop's own held when the iteration started:
+    // for a recursion, its parameter; for a loop, what is in its slot.
     struct Var {
-        Sym key;     // its slot
+        Sym key;     // the slot, or the parameter
         Sym before;  // its value when the iteration started
         Sym after;   // and when it goes round
     };
@@ -1432,6 +1466,14 @@ private:
 
     std::vector<Var> variables(State &end, const State &start) {
         std::vector<Var> out;
+        if (self) {
+            for (auto [i, a] : llvm::enumerate(self.getBody().front().getArguments())) {
+                const Sym key = leaf(a.getAsOpaquePointer());
+                const Sym before = i < start.next.size() ? start.next[i] : key;
+                if (i < end.next.size()) out.push_back({key, before, end.next[i]});
+            }
+            return out;
+        }
         for (auto &[addr, v] : end.mem) {
             if (at(addr).kind != Expr::Slot) continue;
             State was = start;
@@ -1458,6 +1500,7 @@ private:
             State t;
             t.mem = s.mem;
             t.clobbers = s.clobbers;
+            t.next = s.next;
             for (const Seen &r : s.seen) t.seen.push_back({r.location, r.value, false});
             starts.push_back(std::move(t));
         }
@@ -1687,6 +1730,8 @@ bool LoopPaths::setOnce(Type record, unsigned member, ModuleOp module) {
 }
 
 PathVerdict LoopPaths::ofLoop(Operation *loop) { return Reader(*this).loop(loop); }
+
+PathVerdict LoopPaths::ofRecursion(cir::FuncOp f) { return Reader(*this).recursion(f); }
 
 unsigned LoopPaths::writesOf(cir::FuncOp f) {
     if (!f) return memory | atomics;

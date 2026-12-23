@@ -204,10 +204,20 @@ before it or in it, and the calls it makes
 |---|---|---|
 | counted | an induction variable against a bound the program fixes (a constant read with its signedness, or a variable read without synchronising) | the body's, its bound multiplied, the condition counted once more |
 | retry | what other threads write, and every way round is one their progress sent it (below) | lock-free; once, on a location no other thread writes |
-| wait | what other threads write, with a way round that has no such reason: a flag, a spin lock by exchange or compare-and-swap, a ticket | blocking |
+| wait | what other threads write, with a way round that has no such reason: a flag, a spin lock by exchange or compare-and-swap, a ticket, a cached index | blocking |
 | dual | whether a queue had an element, or room | partial: a wait for data |
 | unknown | the thread's own data only, or every way round counts a variable of the loop's own towards a bound or walks a list | wait-free, no bound read (a constant one from a constant start is) |
 | forever | nothing: a constant true condition and no break or return | blocking: the path never completes |
+
+The slice goes through memory. A value loaded depends on every value the
+loop may have stored in that place, itself or in what it calls, and on the
+conditions under which it stored it: a member (a ring's cached index), a
+global, what a reference, a pointer or a lambda's capture leads to, a
+constant stored only when a flag is set. A variable whose address goes
+nowhere is told apart by its members; any other place by the global, the
+record and field, or the type. A function that calls itself, directly or
+through others, is read as a loop whose exits are the conditions around
+those calls and around its returns.
 
 A loop whose exits depend on what other threads write is then read path by
 path (`mlir/include/WTC/Transforms/LoopPaths.h`). It is a retry, not a
@@ -261,10 +271,16 @@ lock, unless the function is compiled for a double-width compare-and-swap.
 
 Assumed, or approximated:
 
-- The program is free of data races. A plain load is no evidence of a
-  wait: no other thread writes, while the loop runs, what it reads without
-  synchronising. A spin on a plain flag is undefined behaviour, and is
-  read as a loop over the thread's own data.
+- The program is free of data races, so a plain load of what the loop does
+  not write is no evidence of a wait, even in a loop that synchronises.
+  Another thread's write would have to fall, in happens-before, between the
+  loop's read in one iteration and in the next, in every run; but a loop
+  whose exit depends on nothing atomic does not wait between the two, so
+  in some run it reads again before the write, which is a race. A spin on
+  a plain flag is undefined behaviour, and is read as a loop over the
+  thread's own data, but for the way it was written before the language
+  had atomics: with a compiler barrier or a fence in the loop, a plain
+  load of memory of others counts as an atomic one.
 - A call's result depends on everything its callee reads atomically,
   pops or compares-and-swaps; that is coarse, and only ever more
   pessimistic.

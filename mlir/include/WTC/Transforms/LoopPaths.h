@@ -1,6 +1,6 @@
 #pragma once
 
-// Why a loop goes round again.
+// Why a loop, or a recursion, goes round again.
 //
 // A retry and a spin look alike: both read an atomic, decide, and start
 // over. What tells them apart is why each way round is taken. A retry goes
@@ -115,6 +115,8 @@ class LoopPaths {
 public:
     // The ways round a cir.for, cir.while or cir.do.
     PathVerdict ofLoop(Operation *loop);
+    // The ways a function calls itself again, directly.
+    PathVerdict ofRecursion(cir::FuncOp f);
 
     // What a function writes, with all it calls: kept from one question to
     // the next.

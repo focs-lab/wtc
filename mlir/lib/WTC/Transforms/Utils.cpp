@@ -953,6 +953,16 @@ Count loopTrips(cir::ForOp loop) {
     }
     auto l = countedLoop(loop);
     if (!l) return Count::unbounded();
+    // A bound the loop itself writes is none: it may keep raising it. What
+    // the loop calls may write is for the caller to ask.
+    Value boundAt = l->bound.getAddr();
+    auto global = boundAt.getDefiningOp<cir::GetGlobalOp>();
+    const WalkResult written = loop.walk([&](cir::StoreOp st) {
+        auto other = st.getAddr().getDefiningOp<cir::GetGlobalOp>();
+        const bool same = st.getAddr() == boundAt || (global && other && global.getName() == other.getName());
+        return same ? WalkResult::interrupt() : WalkResult::advance();
+    });
+    if (written.wasInterrupted()) return Count::unbounded();
     // A bound read atomically or as volatile is one another thread may
     // change while the loop runs: no count.
     if (l->bound.getMemOrder() || l->bound.getIsVolatile()) return Count::unbounded();

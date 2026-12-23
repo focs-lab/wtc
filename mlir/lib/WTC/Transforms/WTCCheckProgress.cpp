@@ -184,12 +184,13 @@ public:
         // A loop is judged by what its exit depends on (ProgressPaths.h):
         // one that waits for another thread, or for an element of a queue,
         // blocks; a retry, a counted loop and one over the thread's own
-        // data do not.
+        // data do not. A call by which a function calls itself is a loop.
         LoopClassifier loops(module);
         auto loopSite = [&](Operation *op, bool) -> std::optional<BlockingSite> {
             std::optional<LoopClass> c;
             if (isa<cir::LoopOpInterface>(op)) c = loops.classify(op);
             else if (auto go = dyn_cast<cir::GotoOp>(op)) c = loops.classifyGoto(go);
+            else if (auto call = dyn_cast<cir::CallOp>(op)) c = loops.classifyRecursion(call);
             if (!c || (c->kind != LoopKind::Wait && c->kind != LoopKind::Dual && c->kind != LoopKind::Forever))
                 return std::nullopt;
             return BlockingSite{op, BlockingKind::Refused, c->why, cir::FuncOp(), false, {}, {}};
