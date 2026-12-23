@@ -64,7 +64,9 @@
 #                      symbol of this one (open-world), and object files,
 #                      archives and shared objects linked here the symbols
 #                      nm lists for them (named-elsewhere); a C struct's
-#                      queue then does not lift, other units seeing it
+#                      queue then does not lift, other units seeing it.
+#                      -S, -r and -shared are open-world too: what they
+#                      make is linked later, or loaded, with other code
 #   --wtc-opt-arg ARG  pass ARG to wtc-opt (repeatable), e.g. --mlir-timing
 #   --inferred-progress-errors  fail the build, rather than warn, when a
 #                      signal handler or a real-time thread misses the
@@ -148,6 +150,9 @@ while [ $# -gt 0 ]; do
     --wtc-opt-arg) OPTARGS+=("$2"); shift 2 ;;
     --inferred-progress-errors) INFERRED_ERRORS=1; shift ;;
     -o) OUT=$2; shift 2 ;;
+    # What is built is not the whole program: a library, or code that is
+    # linked later with files the analysis never sees.
+    -shared|-r|-S) UNREAD+=("$1"); PASSTHRU+=("$1"); shift ;;
     *.cpp|*.cc|*.cxx|*.c) SRCS+=("$1"); shift ;;
     *.o|*.a|*.so|*.so.[0-9]*|-l?*|-L?*|-Wl,*) LINKARGS+=("$1"); shift ;;
     -l|-L) LINKARGS+=("$1$2"); shift 2 ;;
