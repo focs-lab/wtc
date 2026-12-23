@@ -53,9 +53,11 @@ def UnlockOp : WTC_ObjectOp<"unlock"> {
 }
 
 // A run of critical sections on one mutex held as one (shim/mutex.hpp):
-// lock_batch_begin takes the mutex, lock_batch_step ends one section and
-// every WTC_LOCK_BATCH_K sections lets the mutex go and takes it again,
-// lock_batch_end lets it go. `batch` is the holder's own count.
+// lock_batch_begin takes the mutex unless the batch holds it already, so it
+// stands at the first section and not before the loop, which may run none;
+// lock_batch_step ends one section and every WTC_LOCK_BATCH_K sections lets
+// the mutex go and takes it again; lock_batch_end lets it go if the batch
+// holds it. `batch` is the holder's own count.
 class WTC_MutexBatchOp<string mnemonic> : WTC_ObjectOp<mnemonic> {
     let arguments = (ins WTC_MutexType:$mutex, AnyType:$batch,
         OptionalAttr<FlatSymbolRefAttr>:$fallback_impl,

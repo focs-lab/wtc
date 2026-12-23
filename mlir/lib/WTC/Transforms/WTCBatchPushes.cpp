@@ -839,7 +839,15 @@ private:
         }
 
         auto ref = [&](cir::FuncOp f) { return FlatSymbolRefAttr::get(ctx, f.getSymName()); };
-        LockBatchBeginOp::create(before, loop.getLoc(), outer, slot.getResult(), ref(begin), sourceType,
+        // The mutex is taken where the program first takes it, not before
+        // the loop: a loop that runs no section takes nothing, as written.
+        // batch_begin takes it unless the batch holds it already, which the
+        // zero below says it does not.
+        Type batchTy = batchPtr.getPointee();
+        Value zero = cir::ConstantOp::create(before, loop.getLoc(), batchTy, cir::ZeroAttr::get(batchTy));
+        cir::StoreOp::create(before, loop.getLoc(), zero, slot.getResult());
+        OpBuilder atLock(lock);
+        LockBatchBeginOp::create(atLock, lock.getLoc(), lock.getMutex(), slot.getResult(), ref(begin), sourceType,
                                  ArrayAttr());
         OpBuilder at(unlock);
         LockBatchStepOp::create(at, unlock.getLoc(), unlock.getMutex(), slot.getResult(), ref(step),
