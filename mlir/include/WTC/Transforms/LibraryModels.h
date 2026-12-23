@@ -60,6 +60,12 @@ struct LibModel {
 // when it is not on the list. The caller checks that no linked file
 // defines a function of that name.
 LibModel libraryModel(cir::FuncOp g);
+// Whether a function only declared here is the library's whatever the other
+// files of the program define: a system header declares it, or its name is
+// one no program may define (the implementation's, the C library's of the
+// language standards). An `lseek` or `rte_free` the program declares itself
+// may be its own.
+bool certainlyLibrary(cir::FuncOp g);
 
 // Whether an operation comes from the system's headers (the C library's,
 // libstdc++'s, the compiler's own).

@@ -133,6 +133,25 @@ LibModel libraryModel(cir::FuncOp g) {
     return m;
 }
 
+bool certainlyLibrary(cir::FuncOp g) {
+    static const llvm::StringSet<> standard = {
+        "abort", "abs", "aligned_alloc", "at_quick_exit", "atexit", "atof", "atoi", "atol", "atoll", "calloc", "ceil",
+        "clock", "cos", "exit", "exp", "fabs", "fclose", "feof", "ferror", "fflush", "fgets", "floor", "fmod",
+        "fopen", "fprintf", "fputc", "fputs", "fread", "free", "fscanf", "fwrite", "getenv", "isalnum", "isalpha",
+        "isdigit", "islower", "isprint", "isspace", "isupper", "isxdigit", "labs", "llabs", "log", "log10", "log2",
+        "malloc", "memchr", "memcmp", "memcpy", "memmove", "memset", "perror", "pow", "printf", "putc", "putchar",
+        "puts", "quick_exit", "rand", "realloc", "scanf", "sin", "snprintf", "sprintf", "sqrt", "sqrtf", "srand",
+        "sscanf", "strcat", "strchr", "strcmp", "strcpy", "strcspn", "strerror", "strlen", "strncat", "strncmp",
+        "strncpy", "strpbrk", "strrchr", "strspn", "strstr", "strtod", "strtof", "strtol", "strtold", "strtoll",
+        "strtoul", "strtoull", "time", "tmpfile", "tolower", "toupper", "vfprintf", "vprintf", "vsnprintf", "vsprintf"};
+    const StringRef n = g.getSymName();
+    // Names in C++ begin with an underscore too: operator new and delete are
+    // the implementation's, any other is judged by where it is declared, a
+    // std:: template the program specialises included.
+    const bool reserved = n.starts_with("_") && (!n.starts_with("_Z") || n.starts_with("_Zn") || n.starts_with("_Zd"));
+    return reserved || standard.contains(n) || systemCode(g.getLoc());
+}
+
 // Whether an operation comes from the system's headers (the C library's,
 // libstdc++'s, the compiler's own).
 bool systemCode(Location loc) {

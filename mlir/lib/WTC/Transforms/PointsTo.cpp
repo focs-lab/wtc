@@ -358,6 +358,14 @@ private:
     Node runtime();
     Node threads();
     bool definedElsewhere(StringRef sym) const { return world && world->defines(sym); }
+    // Whether a function with no body here may be another file's of the
+    // program: one a linked file defines, or, when nobody knows the files
+    // (wtc-cc -c), one that is not certainly the library's, nor declared by
+    // the runtime, which declares syscall itself.
+    bool programs(cir::FuncOp g) {
+        return definedElsewhere(g.getSymName()) ||
+               (topologyQuery && world && world->openWorld() && !certainlyLibrary(g) && !runtimeFiles.contains(g));
+    }
     bool isRuntime(cir::FuncOp g) {
         return !topologyQuery && !definedElsewhere(g.getSymName()) && runtimeFiles.contains(g);
     }
@@ -1594,7 +1602,7 @@ void PointsTo::Builder::callFunction(cir::FuncOp g, llvm::ArrayRef<Node> args, l
             return;
         }
     }
-    if (topologyQuery && g.getBody().empty() && !definedElsewhere(g.getSymName())) {
+    if (topologyQuery && g.getBody().empty() && !programs(g)) {
         // The runtime's calls of the system with addresses of its own: a
         // futex word, on which it sleeps and wakes, and the calling thread's
         // hazard record, which it alone reads back and its own function
@@ -1716,7 +1724,7 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
     const StringRef sym = g.getSymName();
     const std::string name = pretty(sym);
     if (site) visiting = site;
-    if (definedElsewhere(sym)) return unknown(args, results, where(f), name + ", which has no body here");
+    if (programs(g)) return unknown(args, results, where(f), name + ", which has no body here");
     // The Itanium ABI's __dynamic_cast(src, src_type, dst_type, hint): a
     // pointer to a subobject of the object src is in, or null; it keeps
     // nothing.
