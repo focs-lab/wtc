@@ -197,6 +197,33 @@ measured wait.
 | Implicit-signal monitors: the programmer writes the condition (`waituntil`), and the runtime decides which waiter to signal by tagging predicates | AutoSynch: An Automatic-Signal Monitor Based on Predicate Tagging (PLDI 2013) | whom to wake, at run time, from the predicates' tags | the program keeps its explicit condition variable; WTC recognises the wait and replaces it, and the waiter no longer takes the mutex |
 | Signals placed statically in an implicit-signal monitor by symbolic reasoning, equivalent to the monitor as written | Expresso, Symbolic Reasoning for Automatic Signal Placement (PLDI 2018) | where to signal or broadcast, at compile time, from verification conditions over the monitor's predicates | the same direction, a wait made explicit and cheap by the compiler, from the opposite end: the input is a hand-built C++ object with its own mutex and condition variable, and what is proved is that the eventcount's wait is faithful to it for the program's clients, not that signals are placed minimally |
 
+## 10. Reclamation
+
+WTC does nothing here: the queues it substitutes bring their own scheme,
+hazard pointers in the runtime, and no operation of the dialect names a
+retirement or a protection. What a pass would have to improve on:
+
+| Technique | Where | What it leaves to a compiler |
+|---|---|---|
+| The reader's fence of hazard pointers moved to the thread that reclaims | Fast Non-Intrusive Memory Reclamation for Highly-Concurrent Data Structures (ISMM 2016, abstract), by memory protection among other ways; Publish on Ping (PPoPP 2025), by signals, beside a version on Linux's `membarrier` like Folly's | protecting each node of a traversal no longer means a fence per node, so hoisting the protection out of the loop saves less than that |
+| Objects freed a few at a time rather than in one batch | Are Your Epochs Too Epic? Batch Free Can Be Harmful (PPoPP 2024) | nothing: it is a change to the library |
+| Reclamation inserted by a compiler | StackTrack (EuroSys 2014, abstract), over hardware transactions; Every Data Structure Deserves Lock-Free Memory Reclamation (OOPSLA 2018), an LLVM pass over the operations the programmer marks | the scheme is fixed, and which threads retire or read is not asked |
+| Protection left out where the programmer says no other thread writes | `crossbeam_epoch::unprotected`; Linux's `rcu_dereference_protected`, its condition checked at run time by lockdep | the claim is made by hand |
+
+## 11. Composing operations
+
+WTC treats each operation on its own. Its contract promises nothing across
+objects (`decisions/0003`), and two operations in a row are neither checked
+nor joined, but for a run of pushes, or of critical sections, in a function
+marked `WTC_BATCH`. Where more was
+done:
+
+| Technique | Where | How it relates |
+|---|---|---|
+| Several operations of a library made atomic by calls or locks that a compiler inserts, without rollback | Concurrent Libraries with Foresight (PLDI 2013); Automatic Scalable Atomicity via Semantic Locking (PPoPP 2015, abstract) | the programmer marks the sections; how many threads use the object is not used |
+| Composed operations that are not atomic found, or repaired | Testing Atomicity of Composed Concurrent Operations (OOPSLA 2011); CHECK-THEN-ACT Misuse of Java Concurrent Collections (ICST 2013), which has the emptiness test before a pop among its idioms; Flint (OOPSLA 2014, abstract), for maps | the second reports cases its developers called safe because only one thread writes, which is the fact WTC's analysis computes |
+| Operations of nonblocking structures composed into transactions at run time | Transactional Composition of Nonblocking Data Structures (SPAA 2023) | about 2.2× the cost of the operations done one after the other |
+
 ## What is open
 
 Claims for which the searches of 23 Oct and 23 Dec found no prior work:
@@ -357,3 +384,16 @@ read.
 - Embedding Semantics of the Single-Producer/Single-Consumer Lock-Free Queue into a Race Detection Tool. PMAM 2016. Abstract. <https://doi.org/10.1145/2883404.2883406>
 - Enabling Semantics to Improve Detection of Data Races and Misuses of Lock-Free Data Structures. Concurrency and Computation: Practice and Experience, 2017. Abstract. <https://doi.org/10.1002/cpe.4114>
 - Binary Compatible Critical Section Delegation. PPoPP 2026. Abstract. <https://ppopp26.sigplan.org/details/PPoPP-2026-papers/29/Binary-Compatible-Critical-Section-Delegation>
+- Fast Non-Intrusive Memory Reclamation for Highly-Concurrent Data Structures. ISMM 2016. Abstract. <https://doi.org/10.1145/2926697.2926699>
+- Publish on Ping: A Better Way to Publish Reservations in Memory Reclamation for Concurrent Data Structures. PPoPP 2025. <https://arxiv.org/abs/2501.04250>
+- Are Your Epochs Too Epic? Batch Free Can Be Harmful. PPoPP 2024. <https://doi.org/10.1145/3627535.3638491>
+- StackTrack: An Automated Transactional Approach to Concurrent Memory Reclamation. EuroSys 2014. Abstract. <https://doi.org/10.1145/2592798.2592808>
+- Every Data Structure Deserves Lock-Free Memory Reclamation. OOPSLA 2018. <https://arxiv.org/abs/1808.06348>
+- crossbeam-epoch, `unprotected`. <https://docs.rs/crossbeam-epoch/latest/crossbeam_epoch/fn.unprotected.html>
+- RCU and lockdep checking. <https://docs.kernel.org/RCU/lockdep.html>
+- Concurrent Libraries with Foresight. PLDI 2013. <https://csaws.cs.technion.ac.il/~yahave/papers/pldi13.pdf>
+- Automatic Scalable Atomicity via Semantic Locking. PPoPP 2015. Abstract. <https://doi.org/10.1145/2688500.2688511>
+- Testing Atomicity of Composed Concurrent Operations. OOPSLA 2011. <https://csaws.cs.technion.ac.il/~yahave/papers/oopsla11-atomicity.pdf>
+- CHECK-THEN-ACT Misuse of Java Concurrent Collections. ICST 2013. <http://dig.cs.illinois.edu/papers/checkThenAct.pdf>
+- Flint: Fixing Linearizability Violations. OOPSLA 2014. Abstract. <https://doi.org/10.1145/2660193.2660217>
+- Transactional Composition of Nonblocking Data Structures. SPAA 2023. <https://arxiv.org/abs/2301.00996>
