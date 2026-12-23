@@ -125,7 +125,8 @@ __attribute__((noinline)) unsigned bucket(const void *p) noexcept { return (rein
 // CHECK-DAG: delegated section hashes_pointer #1 on m delegated
 SECTION(hashes_pointer, (context *c), total += bucket(c))
 
-// ---- Arithmetic, and intrinsics that only compute.
+// ---- Floating point, in a program that leaves its environment alone, and
+// intrinsics that only compute.
 // CHECK-DAG: delegated section averages #1 on m delegated
 SECTION(averages, (double x), mean += (x - mean) / static_cast<double>(++total))
 // CHECK-DAG: delegated section checksum #1 on m delegated

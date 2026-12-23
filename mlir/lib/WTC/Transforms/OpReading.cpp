@@ -233,6 +233,24 @@ std::optional<std::string> mayBlock(Operation *op) {
     return std::nullopt;
 }
 
+bool isFloatArithmetic(Operation *op) {
+    const OpReading r = readingOf(op->getName().getStringRef()).reading;
+    if (r == OpReading::Float) return true;
+    auto c = dyn_cast<cir::CastOp>(op);
+    if (!c) return false;
+    switch (c.getKind()) {
+    case cir::CastKind::int_to_float:
+    case cir::CastKind::float_to_int:
+    case cir::CastKind::floating:
+    case cir::CastKind::float_complex:
+    case cir::CastKind::float_complex_to_int_complex:
+    case cir::CastKind::int_complex_to_float_complex:
+        return true;
+    default:
+        return false;
+    }
+}
+
 std::optional<std::string> tellsThread(Operation *op) {
     const OpFacts f = readingOf(op->getName().getStringRef());
     if (f.reading == OpReading::Thread) return f.why.str();

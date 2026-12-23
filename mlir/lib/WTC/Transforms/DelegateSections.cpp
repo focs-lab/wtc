@@ -31,12 +31,12 @@
 //   (a) it cannot tell which thread runs it: no thread-local storage, no
 //       errno, no thread id, signal state, affinity, thread name,
 //       cancellation state, thread CPU clock, stack frame address or
-//       measure of the stack's depth, segment register or exception being
-//       handled, no thread started (unless assume-uniform-threads says the
-//       program does not depend on such a thread's attributes), no
-//       allocation by the C library's malloc, which reports failure
-//       through errno, and, in the section itself, no stack memory of
-//       run-time size;
+//       measure of the stack's depth, segment register, exception being
+//       handled, or rounding mode that a thread has to itself, no thread
+//       started (unless assume-uniform-threads says the program does not
+//       depend on such a thread's attributes), no allocation by the C
+//       library's malloc, which reports failure through errno, and, in the
+//       section itself, no stack memory of run-time size;
 //   (b) it is a section: one entry, the lock; every path from it reaches
 //       an unlock of the mutex without leaving the function, taking the
 //       mutex again or unwinding; no exception can leave it, and it does
@@ -562,10 +562,12 @@ std::optional<std::string> identityExternal(cir::FuncOp f) {
 
 class CodeCheck {
 public:
-    CodeCheck(ModuleOp module, LockSummaries &locks, bool uniformThreads, bool resolveVirtual)
+    CodeCheck(ModuleOp module, LockSummaries &locks, bool uniformThreads, bool resolveVirtual,
+              const ClosedWorld &world)
         : module(module), locks(locks), uniformThreads(uniformThreads), resolveVirtual(resolveVirtual),
           virtuals(module) {
         allocatorHook = allocatorCallbackRegistration(module);
+        floatEnvironment = touchesFloatEnvironment(module, world);
     }
 
     // The first reason an operation of a section, or anything it calls,
@@ -622,6 +624,9 @@ private:
     bool uniformThreads, resolveVirtual;
     VirtualCallees virtuals;
     std::optional<std::string> allocatorHook;
+    // What the program sets or reads the floating-point environment with;
+    // empty when nothing does.
+    std::string floatEnvironment;
     llvm::DenseMap<std::pair<Operation *, unsigned>, bool> numbered;
     llvm::DenseMap<Operation *, std::optional<std::string>> memo;
     llvm::DenseSet<Operation *> inProgress;
@@ -787,10 +792,41 @@ private:
         return std::nullopt;
     }
 
+    // The first thing by which the program, or the files linked with it,
+    // sets or reads the floating-point environment: the server's is that of
+    // the client that started it, so the rounding mode one client sets
+    // would not hold in its sections, nor an exception they raise reach its
+    // flags. A program that does neither runs all its threads in one.
+    static std::string touchesFloatEnvironment(ModuleOp module, const ClosedWorld &world) {
+        static const char *const names[] = {"fesetround",     "fegetround",    "fesetenv",       "fegetenv",
+                                            "feholdexcept",   "feupdateenv",   "feclearexcept",  "feraiseexcept",
+                                            "fetestexcept",   "fegetexceptflag", "fesetexceptflag", "feenableexcept",
+                                            "fedisableexcept", "fegetexcept",  "fesetmode",      "fegetmode"};
+        for (const char *n : names)
+            if (world.names(n)) return n;
+        std::string found;
+        module.walk([&](Operation *op) {
+            if (auto c = dyn_cast<cir::CallOp>(op)) {
+                if (auto s = c.getCalleeAttr())
+                    if (llvm::is_contained(names, s.getValue())) found = s.getValue().str();
+            } else if (auto in = dyn_cast<cir::LLVMIntrinsicCallOp>(op)) {
+                if (in.getIntrinsicName().ends_with("mxcsr")) found = in.getIntrinsicName().str();
+            } else if (auto a = dyn_cast<cir::InlineAsmOp>(op)) {
+                for (StringRef i : {"mxcsr", "fldcw", "fldenv", "fnstcw", "fpcr", "fpsr"})
+                    if (a.getAsmString().contains_insensitive(i)) found = "inline assembly, " + i.str();
+            }
+            return found.empty() ? WalkResult::advance() : WalkResult::interrupt();
+        });
+        return found;
+    }
+
     std::optional<std::string> local(Operation *o) {
         // What the operation does itself, by the one list of the operations
         // read (OpReading.h): deny by default.
         if (auto why = tellsThread(o)) return "(a) depends on the thread that runs it: " + *why;
+        if (!floatEnvironment.empty() && isFloatArithmetic(o))
+            return "(a) depends on the thread that runs it: it computes in floating point, and the program sets or "
+                   "reads the floating-point environment of a thread (" + floatEnvironment + ")";
         if (auto asmOp = dyn_cast<cir::InlineAsmOp>(o)) {
             StringRef text = asmOp.getAsmString();  // rdtscp waits for nothing, and reads the CPU
             if (onlyNonBlockingInstructions(text) && !text.contains("rdtscp")) return std::nullopt;
@@ -1177,7 +1213,7 @@ void DelegateSectionsPass::runOnOperation() {
     const bool wholeProgram = world.hasMain() && !world.openWorld() && !world.linked();
 
     LockSummaries locks;
-    CodeCheck check(module, locks, uniformThreads, wholeProgram);
+    CodeCheck check(module, locks, uniformThreads, wholeProgram, world);
     requirements = std::make_unique<RequirementRoots>(module);
     recursiveWhy = recursionRisk(wholeProgram);
     llvm::SmallVector<StringRef, 2> names;

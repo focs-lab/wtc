@@ -66,4 +66,7 @@ std::optional<std::string> mayBlock(Operation *op);
 // attribute: -frounding-math, FENV_ACCESS) all do.
 std::optional<std::string> tellsThread(Operation *op);
 
+// Whether an operation rounds, or raises a floating-point exception.
+bool isFloatArithmetic(Operation *op);
+
 } // namespace mlir::wtc

@@ -418,13 +418,13 @@ remark: wtc: delegated section <function> #<n> on <mutex> not delegated: (<c>) <
   else, by itself or in a function it is handed to (a guard against deep
   recursion measures from the client's stack; `std::less` on pointers,
   which asks whether two ranges overlap, is let through); no floating
-  point compiled to respect the thread's rounding mode (`-frounding-math`,
-  strict exceptions, `FENV_ACCESS`); no thread started, unless
-  `assume-uniform-threads` (below); in the section's own code, no stack
-  memory of run-time size (a variable-length array, `alloca`, a stack save
-  or restore), which would be on the server's stack and gone before the
-  code after the unlock reads it. The global `operator new` and `operator
-  delete` are allowed: a failure throws, which (b) covers.
+  point under the thread's rounding mode ("Floating point", below); no
+  thread started, unless `assume-uniform-threads` (below); in the
+  section's own code, no stack memory of run-time size (a variable-length
+  array, `alloca`, a stack save or restore), which would be on the
+  server's stack and gone before the code after the unlock reads it. The
+  global `operator new` and `operator delete` are allowed: a failure
+  throws, which (b) covers.
 - **(b) It is one section.** One entry, its lock; every path from the lock
   reaches an unlock of the same mutex, of the same object, without
   returning from the function, without taking the mutex again, and without
@@ -491,6 +491,23 @@ with no body here refuses, by what `Blocking.h` reads of its name ((d) for
 a wait, input or output, (a) for the threading library) or as code the
 pass does not see ((e)).
 
+**Floating point.** The rounding mode and the exception flags are a
+thread's, and the server has those of the client that started it (a new
+thread inherits its creator's). Carrying them with each request would cost
+every delegated section two reads of the control word, and a write of it,
+which serialises, where they differ, and would have to bring the flags
+back; refusing all arithmetic would lose every section that keeps an
+average. Neither is needed: C gives a program that sets or reads the
+environment a meaning only in code compiled to respect it (C11 7.6.1), and
+ClangIR marks every operation of such code (`fenv`: `-frounding-math`,
+strict exceptions, `#pragma STDC FENV_ACCESS ON`). An operation so marked
+is refused. Because programs do set a mode without the pragma (flushing
+denormals to zero in some threads), so is any floating-point arithmetic in
+a section when the module, or a file linked with it, names a function,
+intrinsic or instruction that sets or reads the environment. A program
+with neither has one environment for all its threads, the server's among
+them.
+
 A virtual call is resolved only when the module is the whole program (it
 has `main`, is not compiled with `-c`, and no file the pass does not see is
 linked): its targets are the functions in the call's slot of every vtable
@@ -518,13 +535,13 @@ of a global, through C11, in a default member initialiser, or in files the
 pass does not see) and `virtual_lock.cpp` (a lock taken through a virtual
 call); what tells a thread by an operation rather than a call, each beside
 a section that uses the same operation and cannot tell
-(`tells-thread.cpp`); and, through `wtc-cc`, built as written, delegated,
-and delegated under ThreadSanitizer,
-`test/Integration/Delegate/leveldb_get.cpp` (a reduced model of LevelDB's
-DB mutex: `Get`'s two sections, a compaction scheduled through a virtual
-`Env` whose first call starts the background thread, a write that waits on
-a condition variable and stays inline, the background thread's section
-delegated) and `counter.c`.
+(`tells-thread.cpp`) and floating point (`float_environment.c`); and,
+through `wtc-cc`, built as written, delegated, and delegated under
+ThreadSanitizer, `test/Integration/Delegate/leveldb_get.cpp` (a reduced
+model of LevelDB's DB mutex: `Get`'s two sections, a compaction scheduled
+through a virtual `Env` whose first call starts the background thread, a
+write that waits on a condition variable and stays inline, the background
+thread's section delegated) and `counter.c`.
 
 ## Assumptions
 
@@ -562,6 +579,10 @@ marked sound only refuses more.
 - **A callee's stack is measured where the pass looks:** by the address of
   a local variable, in the function that has it or in one it is handed to.
   An address first kept in memory and measured from there is not seen.
+- **No thread's floating-point environment is changed by code the pass is
+  told nothing of:** an object linked with the module that sets it by an
+  instruction, whose name no symbol list holds, or a file compiled apart
+  (`-c`), of which there is no list.
 - **The server is scheduled.** A client waits for it (above).
 
 ### Known limitations
