@@ -178,23 +178,10 @@ since the threads of each are among the threads of all, but a per-thread
 queue made in a loop is many producers' queue to it, and a declared spsc
 there cannot be verified (`one-per-thread.cpp`).
 
-**Defects outside the queue analysis (23 Dec).** The same review found, each
-with a program that shows it:
-
-- *delegation* lets through a section with an operation of ClangIR the pass
-  does not know, among them a rethrow of the exception its client is
-  handling and a load through a segment register, and its server blocks the
-  signals a SIGSEGV handler of the program needs;
-- *the progress check* passes a spin on a ring's cached index, which waits
-  for the other side, as wait-free;
-- *lifting* loses a pointer kept in storage built with placement new, and an
-  element whose destructor pops from another queue corrupts memory;
-- *the runtime* frees a segment too early in two cases, and is left stuck or
-  with cells no pop reaches by two exceptions (`docs/correctness.md`,
-  section 6 and "Not covered by a lemma").
-
-A batched push whose element's copy constructor waits or throws is not
-checked for either.
+**Defects of the lifting (23 Dec).** The same review found, each with a
+program that shows it, that lifting loses a pointer kept in storage built
+with placement new, and that an element whose destructor pops from another
+queue corrupts memory. Both are open; lifting is off by default.
 
 **The dialect carries no memory ordering.** The operations carry the
 contract of `decisions/0003` (a push happens before its pop, each queue is

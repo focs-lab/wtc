@@ -52,7 +52,11 @@ rather than as spread.
 
 **Statistics.** Medians with bootstrap 95% confidence intervals of the
 median, never means; ratios across programs as geometric means; rows whose
-coefficient of variation exceeds 3% are marked. These follow the rules of
+coefficient of variation exceeds 3% are marked. The legs of 26 to 28
+October have five repetitions, not ten, and divide within a repetition;
+those of November divide medians. The intervals are in the summaries: this
+page and the README give the range over configurations instead. These
+follow the rules of
 "Scientific Benchmarking of Parallel Computing Systems" (SC'15).
 
 **Latency** is measured open-loop from each element's scheduled send
@@ -80,11 +84,15 @@ builds per source, medians: each `wtc-cc` step and each `wtc-opt` pass
 against the same clang compiling the same source without ClangIR.
 
 **Provenance.** A leg's `meta.json` records the commit it ran at, and the
-NOTEs and this page name commits too. For the results recorded so far,
-those commits belong to the history the legs ran on, before the branch
-that carries them was squashed into one commit per change; the tags
-`eval-as-measured` and, for the reach table, `reach-r6-as-measured` keep
-that history, so every commit a result names can still be checked out.
+NOTEs and this page name commits too. For the 21 October results those
+commits belong to the history the legs ran on, before the branch that
+carries them was squashed into one commit per change; the tags
+`eval-as-measured` and, for that day's reach table, `reach-r6-as-measured`
+keep it. No tag keeps the later ones. The 26 to 28 October legs name commits
+of main; those of 30 October and November name branches rewritten before
+they were merged, some still on the server by hash (eb2e7e8, the reach
+table; 7c74233, the lifted wait) and some gone (9bee652, the lifted ferret
+and dedup; 14eb6f4, the lifted wait again), as are those of September.
 
 ## Results so far
 
@@ -178,7 +186,7 @@ for many consumers moved only reasons.
 
 **RQ2** (`eval-w1`, `eval-w1smt`, `eval-w2`, `eval-w3`, `eval-w3grain`,
 `eval-w9`, `eval-ferret`, `eval-dedup`). With one producer and one consumer
-on two cores the compiler's inline queue is 17 to 60 times the program as
+on two cores the compiler's inline queue is 18 to 58 times the program as
 written (8, 64 and 256-byte elements) and level with the best expert queue
 at 256 bytes; used by pointer, its ring is level with the expert queues.
 Under load it keeps up to 10 M elements a second, the end of the sweep,
@@ -434,7 +442,7 @@ push instead (`2026-10-28-two-uses`, "spdlog's CIR").
 
 ## Threats to validity
 
-- **One socket per leg.** The timed host has one socket; the 26 and 27
+- **One socket per leg.** The timed host has one socket; the 26 to 28
   October legs ran on a two-socket AMD host, but each within one socket
   (socket 1). Cross-socket placements are still unmeasured, and depend on
   synchronised timestamp counters across the sockets, to be checked
@@ -466,13 +474,14 @@ push instead (`2026-10-28-two-uses`, "spdlog's CIR").
   by checksum; dedup has no simlarge there and runs on its native input, a
   public disc image checked against the archive's signed checksum.
 - **Many on both sides keeps the general queue.** A queue with one
-  producer or one consumer has a substitute (the ring, the list for many
-  producers, or the queue whose consumers claim cells); one with several of
-  each keeps the general-purpose queue
-  whatever the analysis proves, so a pipeline whose middle stages each
-  have several threads gains only at its ends. In the legs recorded
-  here the list for many producers is itself behind the best libraries;
-  it has since been replaced (see RQ2 above).
+  producer or one consumer has a substitute (the ring, the single-consumer
+  form of the segmented queue, or the queue whose consumers claim cells);
+  one with several of each keeps the general-purpose queue whatever the
+  analysis proves, so a pipeline whose middle stages each have several
+  threads gains only at its ends.
+- **The libraries as run.** moodycamel's ConcurrentQueue is used without its
+  tokens or bulk operations, folly's queues are not measured, and oneTBB only
+  in the 21 October legs, so "the best library" is the best of these.
 - **The saturation mark compares rates.** A run is marked when the
   producer or the consumer sustained less than 95% of the offered rate; a
   backlog that does not grow over the measured part, or clears before its
