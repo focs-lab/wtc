@@ -211,15 +211,19 @@ absolute speeds, carry over; the 27 and 28 October legs on the runtime as
 it is now). The paragraph above measured against the two-lock list;
 these supersede its ratios.
 
-- The queue alone (`2026-10-28-eval-w1`, on the current runtime): the
-  compiler's queue is 11× the program as written (geometric mean over
-  sizes and five allocators, 5.1–27×), the topology alone 6.6× (4.5–8.7)
-  and the borrow proof 1.7× on top (0.70–5.0; 3.9× at 8 B, 0.86× at
-  256 B), and 10.7× moodycamel's ConcurrentQueue, the best
+- The queue alone (`2026-10-28-eval-w1`, on the current runtime; here and
+  in W2 and W9 "the compiler's queue" has its tag set by hand in
+  `benchmarks/queues/adapters.hpp`, and W3 and the applications show the
+  compiler setting it): the compiler's queue is 11× the program as written
+  (geometric mean over sizes and five allocators, 5.1–27×), the topology
+  alone 6.6× (4.5–8.7) and the borrow proof 1.7× on top (0.70–5.0; 3.9× at
+  8 B, 0.86× at 256 B), and 10.7× moodycamel's ConcurrentQueue, the best
   general-purpose library of those measured, against which the program as
   written is 0.94× only because the two allocate on different sides (the
   ablation, below); against the expert rings it is within 16%, 0.84×
-  rigtorp's (0.49–1.30; behind at 8 B, 0.87–1.30 at 64 and 256 B).
+  rigtorp's (0.49–1.30; behind at 8 B, 0.87–1.30 at 64 and 256 B); the bare
+  ring, borrowed from the same way, is 1.45× rigtorp's (1.08–2.54), and the
+  shim keeps 0.59× of it.
   On 26 October (`2026-10-26-eval-w1`) it was 10×, 5.9× and 1.7×; the
   program as written at 8 B under glibc runs at 50 or at 16–21 M/s
   depending on the run (four of five repetitions at 50 then, one now),

@@ -25,7 +25,7 @@ Whatever it cannot prove keeps the general implementation.
 
 | | |
 |:--|:--|
-| **11×** | the compiler's queue against the program as written, one producer and one consumer, geometric mean over sizes and allocators (5–27×); within 16% of the expert rings ([W1](#the-queue-alone)) |
+| **11×** | the queue the compiler picks for one producer and one consumer, its tag set by hand in this benchmark, against the program as written, geometric mean over sizes and allocators (5–27×); within 16% of the expert rings ([W1](#the-queue-alone)) |
 | **6.6× · 1.7×** | what each fact buys through the shim: the topology 6.6× (one producer and one consumer instead of the general queue), and on top of it the proof that the consumer only borrows 1.7× in code written against the `shared_ptr` API (a loss at 256 bytes); 6.6 × 1.7 ≈ the 11× above ([W1](#the-queue-alone), [ablation](#what-each-fact-buys)) |
 | **= by hand** | on a pipeline the compiler's build is byte for byte the hand-tagged one, 1.8–1.9× the program as written ([W3](#a-pipeline)) |
 | **0 of 48 wrong** | verdicts in the table of 30 Oct 2026, over 18 distinct queues of the examples, the workloads and two PARSEC programs in several builds; from before files were linked as CIR modules (`wtc-link`, 23 Nov) and before the points-to closed world (30 Nov), and not rerun. It does not show the analysis sound: a review on 23 Dec found valid programs it gets wrong ([reach](#reach)) |
@@ -222,17 +222,23 @@ table, with the analysis's own account of each verdict, is
 
 <p align="center"><img src="docs/figures/w1.svg" alt="W1 throughput by element size" width="100%"></p>
 
-One producer and one consumer, on two cores, on the current runtime.
-Against the program as written the compiler's queue is 11× (geometric
-mean over three sizes and five allocators, 5.1–27×; 25× at 8 bytes, 10×
-at 64, 5.6× at 256), and 10.7× moodycamel's ConcurrentQueue, the best
-general-purpose library of those measured. The program as written runs at
-0.94× that library here, but its consumer allocates each element where the
-library's producer does; on equal terms it is further behind
-([ablation](#what-each-fact-buys)). Against the expert rings it is within
-16%: 0.84× rigtorp's in the geometric mean, behind at 8 bytes (0.49–0.78)
-and 0.87–1.30× at 64 and 256 (ahead under glibc only), and 2.3×
-moodycamel's ReaderWriterQueue. Moving the element out instead of lending
+One producer and one consumer, on two cores, on the current runtime. The
+queues of W1, W2 and W9 sit behind an adapter that sets their tags by hand:
+"the compiler's queue" is the one whose tag the compiler would write, and
+that it writes it is shown by the builds of the [pipeline](#a-pipeline) and
+the [applications](#applications), not here. Against the program as written
+the compiler's queue is 11× (geometric mean over three sizes and five
+allocators, 5.1–27×; 25× at 8 bytes, 10× at 64, 5.6× at 256), and 10.7×
+moodycamel's ConcurrentQueue, the best general-purpose library of those
+measured. The program as written runs at 0.94× that library here, but its
+consumer allocates each element where the library's producer does; on equal
+terms it is further behind ([ablation](#what-each-fact-buys)). Against the
+expert rings it is within 16%: 0.84× rigtorp's in the geometric mean,
+behind at 8 bytes (0.49–0.78) and 0.87–1.30× at 64 and 256 (ahead under
+glibc only), and 2.3× moodycamel's ReaderWriterQueue. What holds it back is
+the shim: the bare ring, lending its elements the same way, is 1.45×
+rigtorp's, and keeps 0.59× of that through the shim. Moving the element out
+instead of lending
 it runs about as fast (0.96×) and needs no proof
 ([`2026-10-28-eval-w1`](benchmarks/results/2026-10-28-eval-w1/NOTE.md)).
 On 26 October, before the ring's gated wait, it was 10× and 0.87×; most of
