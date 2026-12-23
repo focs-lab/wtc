@@ -143,6 +143,19 @@ private:
 
     void global(cir::GlobalOp g);
     void visit(Operation *op, cir::FuncOp f);
+    // A scalar moved to or from memory. One wider than a pointer (a 128-bit
+    // integer, a vector) may be several pointers at once: an atomic pair, a
+    // structure copied by the word.
+    void loadScalar(Node ptr, Value v, bool abi = false) {
+        const uint64_t size = sizeOf(v.getType());
+        if (size > kCell) s.loadRange(ptr, node(v), size, abi);
+        else s.load(ptr, node(v), abi);
+    }
+    void storeScalar(Node ptr, Value v) {
+        const uint64_t size = sizeOf(v.getType());
+        if (size > kCell) s.storeRange(ptr, node(v), size);
+        else s.store(ptr, node(v));
+    }
     // Whether a byte pointer was made, in this function, from a pointer to
     // another type than a byte or void: by a cast, through the steps and
     // the local slots it went through since.
@@ -2467,12 +2480,13 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
     if (auto ld = dyn_cast<cir::LoadOp>(op)) {
         if (isRecord(ld.getType()))
             return s.copyBytes(temporary(op, ld.getType()), N(ld.getAddr()), sizeOf(ld.getType()));
-        return s.load(N(ld.getAddr()), result(), abiRead(ld));
+        loadScalar(N(ld.getAddr()), ld.getResult(), abiRead(ld));
+        return;
     }
     if (auto st = dyn_cast<cir::StoreOp>(op)) {
         if (isRecord(st.getValue().getType()))
             return s.copyBytes(N(st.getAddr()), N(st.getValue()), sizeOf(st.getValue().getType()));
-        return s.store(N(st.getAddr()), N(st.getValue()));
+        return storeScalar(N(st.getAddr()), st.getValue());
     }
     if (auto cp = dyn_cast<cir::CopyOp>(op))
         return s.copyBytes(N(cp.getDst()), N(cp.getSrc()), sizeOf(cp.getDst().getType().getPointee()));
@@ -2542,8 +2556,8 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
     }
     if (isa<cir::AtomicFetchOp, cir::AtomicXchgOp, cir::AtomicCmpXchgOp>(op) && op->getNumOperands() > 0) {
         const Node p = N(op->getOperand(0));
-        for (Value v : op->getOperands().drop_front()) s.store(p, N(v));
-        for (Value v : op->getResults()) s.load(p, N(v));
+        for (Value v : op->getOperands().drop_front()) storeScalar(p, v);
+        for (Value v : op->getResults()) loadScalar(p, v);
         // An arithmetic or bitwise update of a pointer in memory (a bump
         // pointer's fetch_add) moves it as a byte pointer's stride does.
         if (isa<cir::AtomicFetchOp>(op)) {

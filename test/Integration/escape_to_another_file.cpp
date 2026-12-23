@@ -11,7 +11,8 @@
 // (DISTANCE), assembly at file scope that names the queue (ASSEMBLY), text
 // printed to a file (PRINTED) or to a standard output that is one
 // (REOPENED), or spelled by what its bits pick: digits out of a table
-// (DIGITS), a bit set or not (BITS). Each was found specialised to a ring with
+// (DIGITS), a bit set or not (BITS), or as the second of two pointers
+// copied in one 128-bit register (REGISTER). Each was found specialised to a ring with
 // one producer, which lost elements. The analysis asks the points-to sets
 // instead, in which what is not modelled is the outside's. With nothing
 // handed over (NONE), the same two files keep the specialisation, with the
@@ -64,6 +65,9 @@
 // RUN: %clangxx -std=c++17 -I%shim -O1 -DBITS -c %S/Inputs/escape_to_another_file.cpp -o %t.bits.o
 // RUN: %wtc_cc -O1 -DBITS %s %t.bits.o -o %t.bits.exe 2>&1 | FileCheck %s --check-prefixes=ESCAPES,TO-BITS
 // RUN: %t.bits.exe
+// RUN: %clangxx -std=c++17 -I%shim -O1 -DREGISTER -c %S/Inputs/escape_to_another_file.cpp -o %t.register.o
+// RUN: %wtc_cc -O1 -DREGISTER %s %t.register.o -o %t.register.exe 2>&1 | FileCheck %s --check-prefix=ESCAPES
+// RUN: %t.register.exe
 // RUN: %clangxx -std=c++17 -I%shim -O1 -DWEAK -c %S/Inputs/escape_to_another_file.cpp -o %t.weak.o
 // RUN: %wtc_cc -O1 -DWEAK -c %s -o %t.weak.main.o 2>&1 | FileCheck %s --check-prefix=ESCAPES
 // RUN: %clangxx %t.weak.main.o %t.weak.o -pthread -o %t.weak.exe && %t.weak.exe
@@ -86,6 +90,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <emmintrin.h>
 #include <functional>
 #include <pthread.h>
 #include <vector>
@@ -188,6 +193,14 @@ static void hand_over() {
     for (int i = 0; i < 64; ++i)
         if (bits >> i & 1) set[i] = true;
     start(set);
+}
+#elif defined(REGISTER)
+void start(void *);
+struct two { void *a, *b; };
+static void hand_over() {
+    two from{nullptr, &q}, to;
+    _mm_storeu_si128(reinterpret_cast<__m128i *>(&to), _mm_loadu_si128(reinterpret_cast<__m128i *>(&from)));
+    start(to.b);
 }
 #elif defined(WEAK)
 __attribute__((weak)) void start(void *) {}
