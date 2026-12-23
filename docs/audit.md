@@ -30,6 +30,15 @@ Read "Still open" and the October section before building anything on top of a v
 | A test used unordered matching that would accept swapped verdicts | ordered matching | `multi-queue.mlir` |
 | The single-consumer queue's pop answered empty at a reserved, unfilled cell while a later push had finished: not linearisable, so substituting it for the general queue could add a behaviour (26 Oct) | the pop takes the first filled cell after it, out of order, and answers empty only when none is filled | `runtime/test/segment_queue_empty_test.cpp`, `lemma_segment_test.cpp` |
 | The queue for one producer was a ring whose consumers took turns under one spin lock, moving the element inside the turn: a thread pool lost to the general queue (0.51× at eight workers, 1 µs tasks), and an element whose move takes a lock another consumer holds could deadlock (26 Oct) | replaced by `runtime/spmc_queue.hpp`: a consumer claims its cell with a compare-and-swap and moves the element out after the claim, holding nothing the others wait on | `runtime/test/lemma_spmc_liveness.cpp`, `spmc_queue_stress.cpp` |
+| A queue operation inside an element's copy constructor, which a push runs, was nobody's (23 Dec) | an operation reached from inside a queue operation, or in a function no thread instance reaches and that is not dead, makes its type unknown | `test/Integration/element_copy_pushes.cpp` |
+| A push through a pointer to member (`std::mem_fn`, `std::thread(&Q::push, ...)`) was not counted, and a declared topology it breaks was reported verified (23 Dec) | any use of an operation's symbol other than a call makes its type unknown | `test/Integration/push_through_member_pointer.cpp` |
+| A queue handed to another file from inside `std::make_unique` or by a static's initialiser did not escape (23 Dec) | a call is judged by the function called, not by the name of the one it is in | `test/Integration/escape_in_library_template.cpp` |
+| A queue handed out as a `void *`, or kept in a `std::atomic<void *>` another file names, did not escape under `-c` (23 Dec) | returns, stores through a parameter and globals are judged by whether they carry the address, not by type | `test/Integration/opaque_handle.cpp` |
+| An element was lent although the queue is destroyed while it is in use (23 Dec) | the queue's destructor, and freeing the memory it is in, end the borrow | `test/Integration/queue_destroyed_while_borrowed.cpp` |
+| A tag was chosen at run time from a loop bound another file writes after the construction (23 Dec) | a bound another unit may name chooses nothing | `test/Integration/run_time_count_elsewhere.cpp` |
+| A function marked `__attribute__((destructor))` was not a thread root (23 Dec) | the module's destructors are roots, one thread each | `test/Integration/destructor_function.cpp` |
+| A pointer copied with `memcpy` into memory from `malloc` was not a store of the field it becomes (23 Dec) | every field of the copied pointer's type may hold it | `test/Integration/pointer_copied_raw.cpp` |
+| A batched loop took its mutex before the loop, so one that runs no section could deadlock (23 Dec) | the mutex is taken at the first section | `test/Integration/lock_batch_no_section.cpp` |
 
 Two infrastructure defects were fixed before the move into this repository:
 the build hard-coded one developer's home directory, and `shim/queue.hpp` did
@@ -69,9 +78,10 @@ assumes of the others, and what it now enforces
   `WTC_CHECK` at the second producer
   (`test/Integration/wtc_cc_spawn_elsewhere.cpp`). The shim's and the
   standard library's own functions, allocation, `free`, `memcpy` and the
-  like, and `__cxa_atexit` are not counted as escapes, and neither are
-  calls inside the shim, the standard library and functions named with a
-  leading `__`.
+  like, `__cxa_atexit` and the functions that print are not counted as
+  escapes. Until 23 Dec neither were calls made inside the shim, the
+  standard library and functions named with a leading `__`, whoever they
+  called; now only the function called decides.
 - *Enforced where other units share this one's symbols.* That is a unit
   compiled with `wtc-cc -c` (`open-world`); a unit without `main`, unless
   the rest of the program is listed; and, for the symbols they name, the
@@ -92,6 +102,18 @@ assumes of the others, and what it now enforces
   library built from the program's own sources, is not seen. A call
   through a pointer is taken to reach this unit's functions or a library
   unless other units share its symbols.
+- *Known to be missed (23 Dec).* A dynamic check of the verdicts, which runs
+  programs on the general-purpose queue and compares the threads seen on
+  each side with the threads proved, still finds escapes the analysis does
+  not see, each specialised to a single-producer ring while another file
+  pushes: an address in a derived object handed over as its base; returned
+  from a function here and handed on; kept in a `std::vector<void *>` or a
+  `std::function`'s closure; copied into a byte buffer with `memcpy`; thrown;
+  handed to a specialisation of a `std::` template that another file
+  defines. So are a thread whose entry is a function pointer another file
+  defines, and a loop bound written through a symbol's alias. They have one
+  cause: the analysis follows the operations it lists and takes any other
+  for harmless.
 - *Not covered.* The other passes that run the same walk for questions of
   their own -- push batching, the layout passes -- do not add these roots
   or escapes yet; the borrow analysis acts only on a queue this analysis
