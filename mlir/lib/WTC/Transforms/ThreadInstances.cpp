@@ -1430,6 +1430,7 @@ void ThreadInstanceWalk::computeFieldStores() const {
     fieldStoresComputed_ = true;
     ModuleOp module = module_;
     llvm::DenseSet<Type> whole;   // records written as a whole somewhere
+    llvm::DenseSet<Type> rawPointers;   // pointer types copied as bytes into memory of no known type
     auto recordIn = [](Type t) -> Type {
         while (auto arr = dyn_cast_or_null<cir::ArrayType>(t)) t = arr.getElementType();
         return isa_and_nonnull<cir::RecordType>(t) ? t : Type();
@@ -1576,6 +1577,28 @@ void ThreadInstanceWalk::computeFieldStores() const {
         if (auto cp = dyn_cast<cir::CopyOp>(op)) { dst = cp.getDst(); src = cp.getSrc(); }
         else if (auto mc = dyn_cast<cir::MemCpyOp>(op)) { dst = mc.getDst(); src = mc.getSrc(); }
         else if (auto mm = dyn_cast<cir::MemMoveOp>(op)) { dst = mm.getDst(); src = mm.getSrc(); }
+        // Bytes copied into memory of no type the module shows -- a pointer
+        // or a record into what malloc returned -- become the fields of
+        // whatever object the program takes that memory for: every field of
+        // the copied pointer's type may hold it, and the copied record any
+        // value.
+        {
+            Value to = dst, from = src;
+            if (auto call = dyn_cast<cir::CallOp>(op); call && !call.isIndirect() && call.getNumOperands() == 3)
+                if (cir::FuncOp f = lookupCallee(call);
+                    f && f.getBody().empty() && (f.getSymName() == "memcpy" || f.getSymName() == "memmove")) {
+                    to = call.getOperand(0);
+                    from = call.getOperand(1);
+                }
+            auto toTy = to ? dyn_cast<cir::PointerType>(traceToLocalRoot(to).getType()) : cir::PointerType();
+            auto fromTy = from ? dyn_cast<cir::PointerType>(traceToLocalRoot(from).getType()) : cir::PointerType();
+            if (toTy && fromTy && isa<cir::VoidType, cir::IntType>(toTy.getPointee())) {
+                Type copied = fromTy.getPointee();
+                while (auto a = dyn_cast<cir::ArrayType>(copied)) copied = a.getElementType();
+                if (isa<cir::PointerType>(copied)) rawPointers.insert(copied);
+                else if (isa<cir::RecordType>(copied)) whole.insert(copied);
+            }
+        }
         if (dst) {
             if (copiesNoObject(src)) return;
             // `pair p{&a, &b}`: the front end copies the record out of a
@@ -1626,6 +1649,12 @@ void ThreadInstanceWalk::computeFieldStores() const {
     }
     for (auto &kv : fieldStores_)
         if (whole.count(kv.first.first)) kv.second.poisoned = true;
+    if (!rawPointers.empty())
+        for (auto &kv : fieldStores_)
+            if (auto rec = dyn_cast<cir::RecordType>(kv.first.first);
+                rec && !rec.isIncomplete() && kv.first.second < rec.getMembers().size() &&
+                rawPointers.contains(rec.getMembers()[kv.first.second]))
+                kv.second.poisoned = true;
 }
 
 bool ThreadInstanceWalk::resolveSources(llvm::ArrayRef<cir::StoreOp> stores, Instance *ctx, bool perInstance,
