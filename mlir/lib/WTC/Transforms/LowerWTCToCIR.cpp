@@ -1,4 +1,5 @@
 #include "WTC/Transforms/Passes.h"
+#include "WTC/Transforms/Utils.h"
 #include "WTC/WTCOps.h"
 
 using namespace mlir;
@@ -9,7 +10,9 @@ using namespace mlir::wtc;
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/DialectConversion.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/StringMap.h"
 
 #include <type_traits>
 
@@ -18,6 +21,13 @@ using namespace mlir::wtc;
 // type, and the original argument attributes, which restore the hidden
 // return-slot marker where there was one. An operation that carries none of
 // that cannot be lowered and says so; it used to segfault.
+//
+// A push or a try_pop whose `impl` names one implementation, and not the
+// general-purpose one, calls that implementation's own entry point instead,
+// where the shim has one for the queue's type (EntryPoints below). The
+// shim's push and try_pop are a switch over every implementation, too big
+// to inline, so even a queue proved spsc paid a call for an operation of a
+// few instructions.
 //
 // The casts this leaves behind are reconciled by --reconcile-unrealized-casts,
 // which must follow this pass before cir-translate sees the module.
@@ -30,6 +40,66 @@ struct WTCToCirConversionTarget : public ConversionTarget {
         addLegalOp<mlir::UnrealizedConversionCastOp>();
         addIllegalDialect<WTCDialect>();
     }
+};
+
+// The shim's entry points for one implementation: functions annotated
+// wtc_impl_<implementation>_<operation> (shim/queue.hpp), each what the
+// function the operation was lifted from does, on every queue, with that
+// implementation's code first. Which one to call is therefore a guess that
+// costs time when it is wrong and nothing else. It has to be: the call may
+// be in an inline function or a template instance, of which the linker may
+// give this file's copy to another file, whose queues are its own.
+//
+// `impl` is the guess. An operation that may act on several queues, or on
+// one built with a tag chosen at run time, carries the general-purpose
+// implementation (WTCSpecialize.cpp, recordImplementations) and keeps its
+// call.
+class EntryPoints {
+public:
+    explicit EntryPoints(ModuleOp module) {
+        // Collected before the conversion runs, which rewrites the module.
+        module.walk([&](cir::FuncOp f) {
+            functions.try_emplace(f.getSymName(), f);
+            auto annotations = f.getAnnotationsAttr();
+            if (!annotations || f.getNumArguments() == 0) return;
+            for (Attribute a : annotations)
+                if (auto ann = dyn_cast<cir::AnnotationAttr>(a);
+                    ann && ann.getName().getValue().starts_with("wtc_impl_"))
+                    entries[ann.getName().getValue()].push_back(f);
+        });
+    }
+
+    // What to call for `op`: the entry point of its implementation, or the
+    // function it was lifted from.
+    template <class Op>
+    FlatSymbolRefAttr calleeFor(Op op) const {
+        FlatSymbolRefAttr fallback = op.getFallbackImplAttr();
+        const std::optional<Impl> impl = op.getImpl();
+        if (!impl || *impl == Impl::generic || op.getBounded() || op.getWait() || op.getBatch()) return fallback;
+        StringRef operation;
+        if constexpr (std::is_same_v<Op, QueuePushOp>) {
+            if (op.getOverrun() || op.getPushed()) return fallback;
+            operation = "push";
+        } else {
+            operation = op.getTransfer() ? "try_pop_into" : "try_pop";
+        }
+        auto it = entries.find(("wtc_impl_" + stringifyImpl(*impl) + "_" + operation).str());
+        cir::FuncOp original = functions.lookup(fallback.getValue());
+        if (it == entries.end() || !original) return fallback;
+        // The same function type is the same queue type, the same element
+        // and the same calling convention, so the operands and the argument
+        // attributes recorded for the original fit. It does not tell the
+        // copying push from the moving one.
+        for (cir::FuncOp f : it->second)
+            if (f.getFunctionType() == original.getFunctionType() &&
+                (operation != "push" || takesRvalue(f) == takesRvalue(original)))
+                return FlatSymbolRefAttr::get(f.getSymNameAttr());
+        return fallback;
+    }
+
+private:
+    llvm::StringMap<llvm::SmallVector<cir::FuncOp, 2>> entries;
+    llvm::DenseMap<StringRef, cir::FuncOp> functions;
 };
 
 template <class Op>
@@ -80,17 +150,20 @@ struct LowerMutexUnlockPattern : public OpConversionPattern<UnlockOp> {
 };
 
 struct LowerQueuePushPattern : public OpConversionPattern<QueuePushOp> {
-    using OpConversionPattern::OpConversionPattern;
+    const EntryPoints &entryPoints;
+    LowerQueuePushPattern(MLIRContext *ctx, const EntryPoints &entryPoints)
+        : OpConversionPattern(ctx), entryPoints(entryPoints) {}
     LogicalResult matchAndRewrite(QueuePushOp op, OpAdaptor adaptor,
                                   ConversionPatternRewriter &rewriter) const override {
         if (failed(requireFallback(op, op.getFallbackImplAttr(), op.getSourceQueueTypeAttr())))
             return failure();
+        const FlatSymbolRefAttr callee = entryPoints.calleeFor(op);
         Value queue = mlir::UnrealizedConversionCastOp::create(
             rewriter, op.getLoc(), op.getSourceQueueTypeAttr().getValue(), adaptor.getQueue()).getResult(0);
         // A try_push and a batch answer; the other pushes return nothing.
         llvm::SmallVector<Value, 6> operands{queue, adaptor.getValue()};
         operands.append(adaptor.getMore().begin(), adaptor.getMore().end());
-        auto call = rebuildCall(rewriter, op.getLoc(), op.getFallbackImplAttr(),
+        auto call = rebuildCall(rewriter, op.getLoc(), callee,
                                 op.getPushed() ? op.getPushed().getType() : Type{}, operands,
                                 op.getSourceArgAttrsAttr());
         if (op.getPushed()) rewriter.replaceOp(op, call->getResults());
@@ -100,11 +173,14 @@ struct LowerQueuePushPattern : public OpConversionPattern<QueuePushOp> {
 };
 
 struct LowerQueuePopPattern : public OpConversionPattern<QueuePopOp> {
-    using OpConversionPattern::OpConversionPattern;
+    const EntryPoints &entryPoints;
+    LowerQueuePopPattern(MLIRContext *ctx, const EntryPoints &entryPoints)
+        : OpConversionPattern(ctx), entryPoints(entryPoints) {}
     LogicalResult matchAndRewrite(QueuePopOp op, OpAdaptor adaptor,
                                   ConversionPatternRewriter &rewriter) const override {
         if (failed(requireFallback(op, op.getFallbackImplAttr(), op.getSourceQueueTypeAttr())))
             return failure();
+        const FlatSymbolRefAttr callee = entryPoints.calleeFor(op);
         Value queue = mlir::UnrealizedConversionCastOp::create(
             rewriter, op.getLoc(), op.getSourceQueueTypeAttr().getValue(), adaptor.getQueue()).getResult(0);
         ValueRange args = adaptor.getArgs();
@@ -115,19 +191,19 @@ struct LowerQueuePopPattern : public OpConversionPattern<QueuePopOp> {
             if (op.getTransfer()) {
                 SmallVector<Value, 3> operands{queue};
                 operands.append(args.begin(), args.end());
-                auto call = rebuildCall(rewriter, op.getLoc(), op.getFallbackImplAttr(),
+                auto call = rebuildCall(rewriter, op.getLoc(), callee,
                                         op.getNumResults() ? op.getResult(0).getType() : Type{},
                                         operands, op.getSourceArgAttrsAttr());
                 if (op.getNumResults()) rewriter.replaceOp(op, call->getResults());
                 else rewriter.eraseOp(op);
                 return success();
             }
-            rebuildCall(rewriter, op.getLoc(), op.getFallbackImplAttr(), Type{},
+            rebuildCall(rewriter, op.getLoc(), callee, Type{},
                         ValueRange{args.front(), queue}, op.getSourceArgAttrsAttr());
             rewriter.eraseOp(op);
             return success();
         }
-        auto call = rebuildCall(rewriter, op.getLoc(), op.getFallbackImplAttr(),
+        auto call = rebuildCall(rewriter, op.getLoc(), callee,
                                 op.getValue().getType(), ValueRange{queue}, op.getSourceArgAttrsAttr());
         rewriter.replaceOp(op, call->getResults());
         return success();
@@ -209,7 +285,7 @@ void releaseShim(ModuleOp module) {
     // Not the marks a program puts on functions of its own (wtc_batch,
     // wtc_progress_*), which it may keep for reasons of its own.
     auto shims = [](StringRef name) {
-        return name.starts_with("wtc_queue_") || name.starts_with("wtc_mutex_");
+        return name.starts_with("wtc_queue_") || name.starts_with("wtc_mutex_") || name.starts_with("wtc_impl_");
     };
     llvm::DenseSet<StringRef> released;
     module.walk([&](cir::FuncOp f) {
@@ -276,8 +352,9 @@ struct LowerWTCToCIRPass : public PassWrapper<LowerWTCToCIRPass, OperationPass<M
         }
         WTCToCirConversionTarget target(*context);
         RewritePatternSet patterns(context);
+        const EntryPoints entryPoints(module);
+        patterns.add<LowerQueuePushPattern, LowerQueuePopPattern>(context, entryPoints);
         patterns.add<LowerMutexLockPattern, LowerMutexUnlockPattern,
-                     LowerQueuePushPattern, LowerQueuePopPattern,
                      LowerQueueBatchPattern<QueueBatchBeginOp>,
                      LowerQueueBatchPattern<QueuePushDeferredOp>,
                      LowerQueueBatchPattern<QueueBatchEndOp>,

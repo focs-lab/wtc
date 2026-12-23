@@ -473,6 +473,16 @@ A reviewer should see each soundness obligation and the lemma it serves.
   what it returns, and it is the same before and after a substitution:
   the tag and the policy are separate arguments of the constructor, and
   only the tag is rewritten.
+- **The entry points.** Where the lowering calls `push_ring` or
+  `try_pop_ring` in place of `push` or `try_pop` (`LowerWTCToCIR.cpp`), the
+  queue is still asked: each tests the tag, runs the ring's code on a queue
+  that runs the ring and hands any other to `push` or `try_pop`. The
+  compiler only says which test comes first, so C1 to C5 hold whatever it
+  knew. Without the test they would not: the object carries its tag, but a
+  choice made at a call belongs to one copy of the function around it. An
+  inline function or a template instance has a copy in every file that uses
+  it and the linker keeps one, so this file's call would act on another
+  file's queues (`test/Integration/shared_inline_function.cpp`).
 - **Timing.** The slip in the ring and in the single-consumer segmented
   queue delays pops by a bounded number of pauses, gated on a streaming
   producer; the contract has no timing clause.

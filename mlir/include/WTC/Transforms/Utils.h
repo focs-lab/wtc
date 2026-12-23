@@ -71,6 +71,14 @@ bool isEntryPoint(cir::FuncOp f);
 
 bool hasAnnotation(cir::FuncOp funcOp, StringRef annotation);
 
+// Whether a function's last parameter is an rvalue reference: push and
+// push_deferred each come in a copying and a moving overload, which CIR
+// types alike (both are pointers), so the mangled name is what tells them
+// apart. A push by rvalue must stay one whatever function it becomes: the
+// copying overload would copy from an object the program has given up,
+// and the moving one would empty an object the program still uses.
+bool takesRvalue(cir::FuncOp f);
+
 // Whether a value of type `t` holds an object of type `of` by value: is
 // one, or has one as a member, a base or an element, at any depth. Holding
 // by value is acyclic and an incomplete record ends the walk, so no depth

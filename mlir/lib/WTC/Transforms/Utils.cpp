@@ -90,6 +90,17 @@ bool hasAnnotation(cir::FuncOp funcOp, StringRef annotation) {
     return false;
 }
 
+bool takesRvalue(cir::FuncOp f) {
+    llvm::ItaniumPartialDemangler d;
+    std::string mangled = f.getSymName().str();
+    if (d.partialDemangle(mangled.c_str())) return false;
+    char *params = d.getFunctionParameters(nullptr, nullptr);
+    if (!params) return false;
+    std::string p(params);
+    std::free(params);
+    return p.size() >= 3 && p.compare(p.size() - 3, 3, "&&)") == 0;
+}
+
 // Standard entry points that mean what the shim's annotations mean. Only
 // names with a settled meaning belong here: pthread_create starts a thread
 // in every C program that has one, and a program that defines its own

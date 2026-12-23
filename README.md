@@ -88,7 +88,10 @@ The rewrite itself is one constant: the tag passed to `q1`'s constructor,
 from `generic` to `spsc_inline`. The shim's queue holds a union of its
 implementations and switches on the tag, so nothing is generated, and the
 result can be compared with what an expert would write. On the pipeline
-benchmark it is the same binary.
+benchmark it is the same binary. Where an operation acts on one queue known
+to run the ring, the lowering calls an entry point of the shim that tests
+the tag once and then holds the ring's own push or pop, small enough to
+inline.
 
 | Tag | Chosen when the analysis proves | Implementation |
 |:--|:--|:--|

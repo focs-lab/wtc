@@ -226,22 +226,6 @@ private:
     }
 };
 
-// Whether a function's last parameter is an rvalue reference: push and
-// push_deferred each come in a copying and a moving overload, which CIR
-// types alike (both are pointers), so the mangled name is what tells them
-// apart. A push by rvalue must be batched by the moving overload, or the
-// deferred push would copy from an object the program has given up.
-bool takesRvalue(cir::FuncOp f) {
-    llvm::ItaniumPartialDemangler d;
-    std::string mangled = f.getSymName().str();
-    if (d.partialDemangle(mangled.c_str())) return false;
-    char *params = d.getFunctionParameters(nullptr, nullptr);
-    if (!params) return false;
-    std::string p(params);
-    std::free(params);
-    return p.size() >= 3 && p.compare(p.size() - 3, 3, "&&)") == 0;
-}
-
 // The shim's function for one batch operation on a queue of this type; for
 // push_deferred, the overload whose value parameter matches the push's.
 cir::FuncOp shimFunction(ModuleOp module, StringRef annotation, Type queuePtr,
