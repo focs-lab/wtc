@@ -721,11 +721,12 @@ class segment_queue {
     // yet taken: at most the cells reserved by pushes in flight, one per
     // single push and up to its length for a batch, so a poll behind a
     // batch still being filled costs O(batch). Past kHolesReserved holes
-    // the list allocates. A push that never fills its cell keeps the
-    // earliest hole where it is for ever, and the segments after it on the
-    // list; their bodies are freed as their cells are all taken (fold).
-    // Only this thread retires segments, so the segments it reads ahead
-    // need no hazard pointer.
+    // the list allocates; a pop whose allocation fails throws bad_alloc,
+    // takes nothing, and leaves the queue as it was for the next. A push
+    // that never fills its cell keeps the earliest hole where it is for
+    // ever, and the segments after it on the list; their bodies are freed
+    // as their cells are all taken (fold). Only this thread retires
+    // segments, so the segments it reads ahead need no hazard pointer.
     template <class F>
     bool pop_one(hazard::record& hp, F& f) {
         retire_one(hp);
@@ -904,6 +905,10 @@ class segment_queue {
             }
             std::uint64_t end = taken < kSegment ? taken : kSegment;
             for (; j < end; ++j) {
+                // The list is about to allocate, which may throw out of the
+                // pop: the cells passed so far are on it, so the next walk
+                // starts after them. Walked again they would be on it twice.
+                if (one_.holes.size() == one_.holes.capacity()) one_.walk = {s, j};
                 one_.holes.push_back({s, j});
                 if (full({s, j})) {
                     one_.walk = {s, j + 1};

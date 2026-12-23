@@ -131,6 +131,10 @@ if(NOT WTC_RT_SANITIZE)
   target_compile_definitions(throw_test PRIVATE WTC_TEST_FAIL_NEW=1)
   add_test(NAME throw_alloc COMMAND throw_test alloc)
   add_test(NAME throw_alloc_jiffy COMMAND throw_test alloc_jiffy)
+  foreach(mode holes_alloc holes_alloc_jiffy)
+    add_test(NAME throw_${mode} COMMAND throw_test ${mode})
+    set_tests_properties(throw_${mode} PROPERTIES TIMEOUT 60)  # a queue left wrong spins in a pop
+  endforeach()
 endif()
 
 add_executable(segment_queue_test segment_queue_test.cpp)

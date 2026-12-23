@@ -25,6 +25,12 @@
 //                       head passes them and retires segments (built
 //                       without sanitizers, which replace operator new)
 //   throw_test alloc_jiffy  the same with the one-counter push
+//   throw_test holes_alloc  the single-consumer queue, the allocation of a
+//                       pop's list of holes failing (a batch of 64 held at
+//                       its first element, and a full cell after it): the
+//                       pop lets bad_alloc out and takes nothing, and the
+//                       later pops take every element once
+//   throw_test holes_alloc_jiffy  the same with the one-counter push
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -52,6 +58,8 @@ std::atomic<int> g_throw_at{-1};
 // The element whose move waits for g_release and then throws.
 std::atomic<int> g_hold_at{-1};
 std::atomic<bool> g_holding{false}, g_release{false};
+// Whether the held move throws when it is let go.
+std::atomic<bool> g_held_throws{true};
 struct elem {
   int v = 0;
   elem() = default;
@@ -60,7 +68,7 @@ struct elem {
     if (v == g_hold_at.load()) {
       g_holding = true;
       while (!g_release.load()) std::this_thread::yield();
-      throw std::runtime_error("held move");
+      if (g_held_throws.load()) throw std::runtime_error("held move");
     }
     if (v == g_throw_at.load()) throw std::runtime_error("move");
   }
@@ -248,6 +256,40 @@ void alloc(const char* name) {
   // fails.
   EXPECT(got == 2 + (kOne ? 6 : 2) + 390);
 }
+
+template <bool kOne>
+void holes_alloc(const char* name) {
+  // As many cells as the list of holes has room for, all in one segment,
+  // and one more, which makes it allocate.
+  wtc::rt::segment_queue<elem, false, 1024, 64, count_hooks, kOne> q;
+  std::vector<elem> run;
+  for (int i = 0; i < 64; ++i) run.emplace_back(i);
+  g_held_throws = false;
+  g_hold_at = 0;
+  std::thread p([&] { q.push_run(run.data(), run.size()); });
+  while (!g_holding.load()) std::this_thread::yield();
+  g_hold_at = -1;
+  q.push(elem(64));
+  elem out;
+  bool threw = false, got_one = false;
+  g_fail_new = true;
+  try {
+    got_one = q.try_pop(out);
+  } catch (const std::bad_alloc&) {
+    threw = true;
+  }
+  g_fail_new = false;
+  EXPECT(threw);
+  EXPECT(!got_one);
+  g_release = true;
+  p.join();
+  // Bounded, as a queue left wrong answers for ever.
+  int count[65] = {}, got = 0;
+  for (int k = 0; k < 1000 && q.try_pop(out); ++k, ++got) ++count[out.v];
+  std::printf("%s: the pop %s; %d of 65 popped after it\n", name, threw ? "threw bad_alloc" : "did not throw", got);
+  EXPECT(got == 65);
+  for (int c : count) EXPECT(c == 1);
+}
 #endif
 }  // namespace
 
@@ -262,6 +304,8 @@ int main(int argc, char** argv) {
 #ifdef WTC_TEST_FAIL_NEW
   else if (!std::strcmp(mode, "alloc")) alloc<false>("alloc");
   else if (!std::strcmp(mode, "alloc_jiffy")) alloc<true>("alloc_jiffy");
+  else if (!std::strcmp(mode, "holes_alloc")) holes_alloc<false>("holes_alloc");
+  else if (!std::strcmp(mode, "holes_alloc_jiffy")) holes_alloc<true>("holes_alloc_jiffy");
 #endif
   else {
     std::fprintf(stderr, "throw_test: unknown mode %s\n", mode);
