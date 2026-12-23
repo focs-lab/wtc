@@ -88,7 +88,7 @@ LibModel libraryModel(cir::FuncOp g) {
     // libstdc++'s strings and node-based containers link and copy the
     // memory of their arguments; its streams format what they are handed.
     if (n.starts_with("_ZNSt7__cxx1112basic_string") || n.starts_with("_ZNKSt7__cxx1112basic_string") ||
-        n.starts_with("_ZSt28_Rb_tree_insert_and_rebalance") || n.starts_with("_ZSt29_Rb_tree_rebalance_for_erase") ||
+        n.starts_with("_ZSt29_Rb_tree_insert_and_rebalance") || n.starts_with("_ZSt28_Rb_tree_rebalance_for_erase") ||
         n.starts_with("_ZSt18_Rb_tree_increment") || n.starts_with("_ZSt18_Rb_tree_decrement") ||
         n.starts_with("_ZNSt8__detail15_List_node_base"))
         return kind(Lib::Structure);
@@ -126,7 +126,8 @@ LibModel libraryModel(cir::FuncOp g) {
             "_ZNSt8ios_base4InitC1Ev", "_ZNSt8ios_base4InitD1Ev", "_ZdlPv", "_ZdlPvm", "_ZdaPv", "_ZdaPvm",
             "_ZdlPvSt11align_val_t", "_ZdlPvmSt11align_val_t", "_ZdaPvSt11align_val_t", "_ZdaPvmSt11align_val_t",
             "_ZSt21__glibcxx_assert_failPKciS0_S0_", "_ZNSt9exceptionD2Ev", "_ZNSt9exceptionD1Ev"}) ||
-        n.starts_with("_ZNSt11this_thread11__sleep_for") ||
+        n.starts_with("_ZNSt11this_thread11__sleep_for") || n == "_ZSt11_Hash_bytesPKvmm" ||
+        n.starts_with("_ZNKSt8__detail20_Prime_rehash_policy") ||
         (n.starts_with("_ZSt") && n.contains("__throw_") && !n.contains("system_error")))
         return kind(Lib::Inert);
     return m;
