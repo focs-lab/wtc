@@ -105,7 +105,8 @@ learn by a flag that it is done with the queue, and delete the queue, or
 return from main when the queue has static storage. That thread may still
 be reading the element it popped last. The element is the
 program's own by then; lent, it is gone. So it is in a constructor that
-throws after it has started such a thread.
+throws after it has started such a thread. The verdict sweep keeps a
+program for it (`tools/verdict-sweep`, `ordinary/answered-unjoined`).
 
 **One module is seen; the rest of the program is assumed, and partly
 checked (29 Oct; several files in main since 23 Nov).** The analysis sees one

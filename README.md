@@ -759,7 +759,8 @@ test/         lit tests, including .cpp tests that start from source
 decisions/    why the project is built the way it is
 docs/         motivation, glossary, audit, related work; figures/ for this page
 docker/       the toolchain image CI and contributors build against
-tools/        wtc-cc (the whole pipeline), publishing, branch policy
+tools/        wtc-cc (the whole pipeline), the verdict sweep, publishing,
+              branch policy
 .github/      the workflow and the review rules
 ```
 
