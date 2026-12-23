@@ -306,11 +306,18 @@ class segment_queue {
                                                                 std::memory_order_relaxed))
                             continue;
                         // A pop skipped the cell before this push reserved it:
-                        // take the element back, give up the cells after it,
-                        // and push the rest again.
-                        first[k] = std::move(*c.slot());
-                        c.slot()->~Slot();
+                        // give up the cells after it, take the element back,
+                        // and push the rest again. In that order, since the
+                        // assignment may throw: the exception then goes out
+                        // with no cell left for a pop to wait for, and the
+                        // element, which is in neither place whole, is
+                        // dropped, as one whose move into its cell threw is.
                         give_up(t, j + 1, stop);
+                        const struct dropped {
+                            cell& c;
+                            ~dropped() { c.slot()->~Slot(); }
+                        } taken_back{c};
+                        first[k] = std::move(*c.slot());
                         break;
                     } else {
                         B(t).state[j].store(kFull, std::memory_order_release);

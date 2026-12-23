@@ -123,7 +123,7 @@ endif()
 # cells it took are given up, and no pop waits on them.
 add_executable(throw_test throw_test.cpp)
 target_link_libraries(throw_test PRIVATE wtc_rt_flags)
-foreach(mode generic batch mpsc jiffy hole hole_jiffy)
+foreach(mode generic batch take_back mpsc jiffy hole hole_jiffy)
   add_test(NAME throw_${mode} COMMAND throw_test ${mode})
   set_tests_properties(throw_${mode} PROPERTIES TIMEOUT 60)  # a pop that waits on a given-up cell hangs
 endforeach()

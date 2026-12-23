@@ -8,6 +8,11 @@
 //   throw_test batch    the same with a batch, the third of five elements
 //                       throwing: the first two arrive, the cells after are
 //                       given up
+//   throw_test take_back  a batch that finds its first cell skipped by an
+//                       earlier pop takes that element back, and the
+//                       assignment throws: the cells after it are given up,
+//                       no element is destroyed twice or never, and pops go
+//                       on
 //   throw_test mpsc     the single-consumer queue, segments of four: the
 //                       consumer passes the cell, and its head moves on, so
 //                       the segments behind it are retired rather than kept
@@ -60,10 +65,14 @@ std::atomic<int> g_hold_at{-1};
 std::atomic<bool> g_holding{false}, g_release{false};
 // Whether the held move throws when it is let go.
 std::atomic<bool> g_held_throws{true};
+// The element whose move assignment throws.
+std::atomic<int> g_throw_assign{-1};
+std::atomic<long> g_live{0};
 struct elem {
   int v = 0;
-  elem() = default;
-  explicit elem(int x) : v(x) {}
+  elem() { ++g_live; }
+  explicit elem(int x) : v(x) { ++g_live; }
+  ~elem() { --g_live; }
   elem(elem&& o) : v(o.v) {
     if (v == g_hold_at.load()) {
       g_holding = true;
@@ -71,8 +80,10 @@ struct elem {
       if (g_held_throws.load()) throw std::runtime_error("held move");
     }
     if (v == g_throw_at.load()) throw std::runtime_error("move");
+    ++g_live;
   }
   elem& operator=(elem&& o) {
+    if (o.v == g_throw_assign.load()) throw std::runtime_error("move assignment");
     v = o.v;
     return *this;
   }
@@ -137,6 +148,69 @@ void batch() {
   const std::vector<int> got = drain(q, 27);
   std::printf("batch: the push threw at its third; %zu of 27 popped\n", got.size());
   EXPECT(got.size() == 27);  // 0, 1, 2 and 6..29
+}
+
+// The pop whose thread sets t_late stops between finding the queue not
+// empty and taking a cell.
+thread_local bool t_late = false;
+std::atomic<int> g_late{0};
+struct late_hooks : wtc::rt::no_hooks {
+  static void pop_stage(unsigned stage) {
+    if (stage != 0 || !t_late) return;
+    t_late = false;
+    g_late = 1;
+    while (g_late.load() != 2) std::this_thread::yield();
+  }
+};
+
+void take_back() {
+  {
+    wtc::rt::segment_queue<elem, true, 8, 64, late_hooks> q;
+    q.push(elem(0));
+    std::atomic<bool> late_got{true};
+    std::thread late([&] {
+      t_late = true;
+      elem e;
+      late_got = q.try_pop(e);
+    });
+    while (g_late.load() != 1) std::this_thread::yield();
+    elem out;
+    EXPECT(q.try_pop(out) && out.v == 0);
+    // The late pop now takes cell 1, which no push has reserved: skipped.
+    g_late = 2;
+    late.join();
+    EXPECT(!late_got.load());
+    elem run[5] = {elem(1), elem(2), elem(3), elem(4), elem(5)};
+    g_throw_assign = 1;
+    bool threw = false;
+    try {
+      q.push_run(run, 5);
+    } catch (const std::runtime_error&) {
+      threw = true;
+    }
+    g_throw_assign = -1;
+    EXPECT(threw);
+    for (int i = 6; i < 30; ++i) q.push(elem(i));
+    // A pop that waited for one of the batch's cells would never return.
+    std::atomic<bool> done{false};
+    std::vector<int> got;
+    std::thread([&] {
+      {
+        elem e;
+        while (q.try_pop(e)) got.push_back(e.v);
+      }
+      done = true;
+    }).detach();
+    for (int k = 0; k < 500 && !done.load(); ++k) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (!done.load()) {
+      std::fprintf(stderr, "take_back: a pop waits for a cell the batch left reserved\n");
+      std::fflush(stderr);
+      std::_Exit(1);
+    }
+    std::printf("take_back: the batch threw taking its first element back; %zu of 24 popped\n", got.size());
+    EXPECT(got.size() == 24);  // 6..29
+  }
+  EXPECT(g_live.load() == 0);
 }
 
 template <bool kOne>
@@ -301,6 +375,7 @@ int main(int argc, char** argv) {
   else if (!std::strcmp(mode, "hole")) hole<false>("hole");
   else if (!std::strcmp(mode, "hole_jiffy")) hole<true>("hole_jiffy");
   else if (!std::strcmp(mode, "batch")) batch();
+  else if (!std::strcmp(mode, "take_back")) take_back();
 #ifdef WTC_TEST_FAIL_NEW
   else if (!std::strcmp(mode, "alloc")) alloc<false>("alloc");
   else if (!std::strcmp(mode, "alloc_jiffy")) alloc<true>("alloc_jiffy");
