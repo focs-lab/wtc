@@ -9,6 +9,7 @@
 #include "mlir/Pass/Pass.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/Demangle/Demangle.h"
 
@@ -46,7 +47,9 @@ using namespace mlir::wtc;
 //   (c) while the slot lives, nothing in its scope pops the same queue: no
 //       other pop that may act on it -- its own, one of several queues it
 //       is among, or one of its type the analysis could not place -- and no
-//       call that may reach one.
+//       call that may reach one. The queue's destructor, and freeing the
+//       memory it is in, end the borrow as a pop does: the element is in
+//       the queue's own ring.
 //
 // The slot is a local of the scope that holds it, so the scope ends, and
 // with it the borrow, before any later pop of the same queue that is not
@@ -137,6 +140,8 @@ private:
     bool paramOnlyBorrows(cir::FuncOp f, unsigned idx, unsigned depth);
     bool popsSameQueue(QueuePopOp other) const;
     bool mayPop(cir::FuncOp f);
+    bool holdsQueue(Type t, bool throughPointers) const;
+    bool destroysQueue(cir::CallOp call);
     std::optional<Refusal> checkScope(Region *scope, QueuePopOp pop);
 };
 
@@ -150,6 +155,48 @@ bool BorrowChecker::popsSameQueue(QueuePopOp other) const {
     return !qt || qt.getElementType() == curType;
 }
 
+// Whether an object of this type holds a queue of the checked type, by
+// value, or also behind pointers.
+bool BorrowChecker::holdsQueue(Type t, bool throughPointers) const {
+    llvm::DenseSet<Type> seen;
+    llvm::SmallVector<Type, 8> work{t};
+    while (!work.empty()) {
+        Type ty = work.pop_back_val();
+        if (!ty || !seen.insert(ty).second) continue;
+        if (ty == curType) return true;
+        if (auto a = dyn_cast<cir::ArrayType>(ty)) work.push_back(a.getElementType());
+        else if (auto p = dyn_cast<cir::PointerType>(ty)) { if (throughPointers) work.push_back(p.getPointee()); }
+        else if (auto r = dyn_cast<cir::RecordType>(ty); r && !r.isIncomplete()) llvm::append_range(work, r.getMembers());
+    }
+    return false;
+}
+
+// Whether the call destroys a queue that may be the checked one, or an
+// object holding it, or frees the memory it is in: its destructor, a
+// destructor with no body here, or free and operator delete on such a
+// pointer. A destructor with a body is entered by mayPop.
+bool BorrowChecker::destroysQueue(cir::CallOp call) {
+    cir::FuncOp f = lookupCallee(call);
+    if (!f || call.getNumOperands() == 0) return false;
+    const llvm::StringRef n = f.getSymName();
+    const bool frees = n == "free" || n.starts_with("_ZdlPv") || n.starts_with("_ZdaPv");
+    if (!frees && !f.isCxxDestructor()) return false;
+    Value v = traceToRoot(call.getOperand(0));
+    while (auto c = v.getDefiningOp<cir::CastOp>()) v = traceToRoot(c.getSrc());
+    // Another queue, by name: a global's or a slot's own number.
+    if (Operation *def = v.getDefiningOp()) {
+        Operation *root = def;
+        if (auto gg = dyn_cast<cir::GetGlobalOp>(def)) root = module.lookupSymbol(gg.getName());
+        if (auto id = root ? root->getAttrOfType<IntegerAttr>(kQueueIdAttrName) : IntegerAttr();
+            id && isa<cir::GlobalOp, cir::AllocaOp>(root) && id.getInt() != curId)
+            return false;
+    }
+    auto p = dyn_cast<cir::PointerType>(v.getType());
+    if (!p) return false;
+    if (frees) return holdsQueue(p.getPointee(), false);
+    return p.getPointee() == curType || (f.getBody().empty() && holdsQueue(p.getPointee(), false));
+}
+
 bool BorrowChecker::mayPop(cir::FuncOp f) {
     if (!f || f.getBody().empty()) return false;  // the module is the program
     if (auto it = popMemo.find(f); it != popMemo.end()) return it->second;
@@ -160,7 +207,9 @@ bool BorrowChecker::mayPop(cir::FuncOp f) {
         if (auto pop = dyn_cast<QueuePopOp>(op)) {
             if (popsSameQueue(pop)) result = true;
         } else if (auto call = dyn_cast<cir::CallOp>(op)) {
-            if (cir::FuncOp callee = lookupCallee(call)) {
+            if (destroysQueue(call)) {
+                result = true;
+            } else if (cir::FuncOp callee = lookupCallee(call)) {
                 if (mayPop(callee)) result = true;
             } else {
                 auto targets = indirectCallees(call);
@@ -183,9 +232,24 @@ std::optional<Refusal> BorrowChecker::checkScope(Region *scope, QueuePopOp pop) 
             if (other != pop && popsSameQueue(other))
                 out = Refusal{op, "the same queue is popped again while the element is borrowed"};
         } else if (auto call = dyn_cast<cir::CallOp>(op)) {
+            // The cleanup of a scope the pop is in runs after the slot's
+            // own, which is nested inside it: the borrow is over.
+            for (Operation *p = op->getParentOp(); p; p = p->getParentOp())
+                if (auto c = dyn_cast<cir::CleanupScopeOp>(p);
+                    c && c.getBodyRegion().isAncestor(pop->getParentRegion()) &&
+                    c.getCleanupRegion().isAncestor(op->getParentRegion()))
+                    return WalkResult::advance();
             cir::FuncOp callee = lookupCallee(call);
-            if (callee && classifySharedPtrCall(callee) != SharedPtrMember::None)
+            // A shared_ptr's destructor runs its object's: harmless unless
+            // the object is, or leads to, the queue.
+            const SharedPtrMember member = callee ? classifySharedPtrCall(callee) : SharedPtrMember::None;
+            if (member != SharedPtrMember::None &&
+                !(member == SharedPtrMember::Dtor && holdsQueue(call.getOperand(0).getType(), true)))
                 return WalkResult::advance();
+            if (destroysQueue(call)) {
+                out = Refusal{op, "the queue may be destroyed while the element is borrowed"};
+                return WalkResult::interrupt();
+            }
             bool may = false;
             if (callee) {
                 may = mayPop(callee);
