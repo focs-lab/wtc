@@ -2126,6 +2126,44 @@ void QueueOwnershipAnalysisPass::poisonEscapes() {
                 why = "it is handed out by " + llvm::demangle(f.getSymName().str()) + ", and " + elsewhere;
                 return WalkResult::interrupt();
             });
+        // The same three ways out for an address whose type is erased -- a
+        // void * handle, an integer, std::atomic<void *> -- judged by what
+        // the value carries, not by the type it leaves as: returned by a
+        // function another unit may call, written through a parameter of
+        // one, or kept in a global another unit may name.
+        if (!at) {
+            auto calledElsewhere = [&](cir::FuncOp f, std::string &elsewhere) {
+                return f && !f.getBody().empty() && f.getSymName() != "main" &&
+                       f.getLinkage() == cir::GlobalLinkageKind::ExternalLinkage && visibleElsewhere(f, &elsewhere);
+            };
+            auto handedOut = [&](cir::FuncOp f, Operation *op, llvm::StringRef how) {
+                std::string elsewhere;
+                if (at || !calledElsewhere(f, elsewhere)) return;
+                at = op;
+                why = "it is " + how.str() + " " + llvm::demangle(f.getSymName().str()) + ", and " + elsewhere;
+            };
+            module.walk([&](cir::ReturnOp r) {
+                if (!at && llvm::any_of(r->getOperands(), reaches))
+                    handedOut(r->getParentOfType<cir::FuncOp>(), r, "returned by");
+            });
+            module.walk([&](cir::StoreOp st) {
+                if (at || !carries(st.getValue(), 0)) return;
+                // The parameter, read back from the slot it is spilled to.
+                Value a = rootOf(traceToRoot(rootOf(st.getAddr())));
+                if (auto arg = dyn_cast<BlockArgument>(a))
+                    if (auto f = dyn_cast<cir::FuncOp>(arg.getOwner()->getParentOp());
+                        f && arg.getOwner() == &f.getBody().front())
+                        handedOut(f, st, "written through a parameter of");
+            });
+            for (Operation *o : taintedRoots) {
+                auto g = dyn_cast<cir::GlobalOp>(o);
+                std::string elsewhere;
+                if (at || !g || !visibleElsewhere(g, &elsewhere)) continue;
+                at = g;
+                why = "its address is kept in the global " + llvm::demangle(g.getSymName().str()) + ", and " +
+                      elsewhere;
+            }
+        }
         if (!at) continue;
         poisonedTypes.insert(t);
         poisonWhy[t] = "it escapes this translation unit: " + why;
