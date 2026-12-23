@@ -465,10 +465,11 @@ add_test(NAME delegate_churn COMMAND delegate_test churn ${delegate_churn})
 list(APPEND delegate_always delegate_park delegate_churn)
 # The servers' lives and how they are started: they end with the last
 # client (and a main that ends with pthread_exit ends the process), at most
-# four run, they block every signal, have their starting client's stack,
+# four run, they block every asynchronous signal and run the handler of a
+# fault their section makes, have their starting client's stack,
 # start afresh in a fork's child, and a section from a thread-local
 # destructor after the thread stopped being a client runs on it.
-foreach(mode results nested ends cap signals stack fork tls_exit errno)
+foreach(mode results nested ends cap signals fault stack fork tls_exit errno)
   add_test(NAME delegate_${mode} COMMAND delegate_test ${mode})
   list(APPEND delegate_always delegate_${mode})
 endforeach()

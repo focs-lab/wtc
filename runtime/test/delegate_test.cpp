@@ -67,6 +67,7 @@
 
 #include <pthread.h>
 #include <signal.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -375,6 +376,7 @@ struct where_env {
     bool on_server;
     bool sigterm_blocked;
     long depth;
+    bool faults_open = false;
 };
 
 int where_section(void* p) {
@@ -384,6 +386,8 @@ int where_section(void* p) {
     sigset_t now;
     pthread_sigmask(SIG_BLOCK, nullptr, &now);
     e->sigterm_blocked = sigismember(&now, SIGTERM) == 1;
+    e->faults_open = true;
+    for (int s : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGTRAP, SIGSYS}) e->faults_open &= sigismember(&now, s) == 0;
     e->g->count++;
     pthread_mutex_unlock(&e->g->m);
     return 0;
@@ -404,13 +408,59 @@ void cap() {
     check(wtc::rt::delegation::running() == max, "cap: more servers than allowed");
 }
 
-// The section runs with every signal blocked, whatever the client's mask
-// when it started the server.
+// The section runs with every asynchronous signal blocked and the
+// synchronous ones open, whatever the mask of the client that started the
+// server.
 void signals() {
     guarded g;
+    sigset_t segv, old;
+    sigemptyset(&segv);
+    sigaddset(&segv, SIGSEGV);
+    pthread_sigmask(SIG_BLOCK, &segv, &old);
     where_env e{&g, false, false, 0};
     wtc_delegate_run(&g.m, where_section, &e);
+    pthread_sigmask(SIG_SETMASK, &old, nullptr);
     check(e.on_server && e.sigterm_blocked, "signals: the server takes signals");
+    check(e.faults_open, "signals: the server blocks a synchronous signal");
+}
+
+// A write barrier by page protection: the section's first write to a page
+// faults, the handler opens the page, and the write is made. The handler
+// runs where the fault is, on the server.
+char* barrier_page;
+std::atomic<int> faults{0};
+std::atomic<bool> fault_on_server{false};
+
+void on_fault(int, siginfo_t* i, void*) {
+    if (static_cast<char*>(i->si_addr) != barrier_page) _exit(9);
+    faults.fetch_add(1);
+    fault_on_server.store(wtc::rt::delegation::on_server());
+    mprotect(barrier_page, 4096, PROT_READ | PROT_WRITE);
+}
+
+int write_section(void* p) {
+    guarded* g = static_cast<guarded*>(p);
+    pthread_mutex_lock(&g->m);
+    *static_cast<volatile char*>(barrier_page) = 5;
+    g->count++;
+    pthread_mutex_unlock(&g->m);
+    return 0;
+}
+
+void fault() {
+    guarded g;
+    barrier_page = static_cast<char*>(mmap(nullptr, 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    struct sigaction sa = {}, old;
+    sa.sa_sigaction = on_fault;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, &old);
+    wtc_delegate_run(&g.m, write_section, &g);
+    wtc_delegate_run(&g.m, write_section, &g);
+    sigaction(SIGSEGV, &old, nullptr);
+    check(barrier_page[0] == 5 && g.count == 2, "fault: a section's write was lost");
+    check(faults.load() == 1, "fault: the handler did not run once");
+    check(fault_on_server.load(), "fault: the section did not run on a server");
+    munmap(barrier_page, 4096);
 }
 
 // Uses about `depth` kilobytes of stack.
@@ -1006,7 +1056,7 @@ void idle_hot() {
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: delegate_test exclusion|results|order|nested|servers|park|churn|ends|main_exit|cap|"
-                             "signals|stack|fork|tls_exit|errno|fork_statics|free|contended|trylock|mix|fork_cold|average|"
+                             "signals|fault|stack|fork|tls_exit|errno|fork_statics|free|contended|trylock|mix|fork_cold|average|"
                              "small_hot|slots|gates|rare|rare_alt|idle_hot [N]\n");
         return 2;
     }
@@ -1023,6 +1073,7 @@ int main(int argc, char** argv) {
     else if (mode == "main_exit") main_exit();
     else if (mode == "cap") cap();
     else if (mode == "signals") signals();
+    else if (mode == "fault") fault();
     else if (mode == "stack") stack();
     else if (mode == "fork") fork_child();
     else if (mode == "tls_exit") tls_exit();

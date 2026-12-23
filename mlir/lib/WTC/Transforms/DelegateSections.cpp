@@ -986,6 +986,9 @@ private:
     // cannot.
     std::string inheritanceWhy;
     std::string priorityInheritance(const MutexSpec &spec);
+    // Why a fault in a section may leave it by a jump; empty when none can.
+    std::string faultJumpWhy;
+    std::string faultJump(const ClosedWorld &world);
 
     struct LockSite {
         Operation *op;
@@ -1216,6 +1219,7 @@ void DelegateSectionsPass::runOnOperation() {
     CodeCheck check(module, locks, uniformThreads, wholeProgram, world);
     requirements = std::make_unique<RequirementRoots>(module);
     recursiveWhy = recursionRisk(wholeProgram);
+    faultJumpWhy = faultJump(world);
     llvm::SmallVector<StringRef, 2> names;
     StringRef(mutexOpt).split(names, ',', -1, false);
     for (StringRef n : names) {
@@ -1243,6 +1247,99 @@ void DelegateSectionsPass::runOnOperation() {
         inheritanceWhy = priorityInheritance(*spec);
         for (cir::FuncOp f : fs) handle(f, *spec, locks, check);
     }
+}
+
+// The functions of the C library that jump out of one.
+constexpr const char *kJumps[] = {"longjmp",        "_longjmp",          "siglongjmp", "__longjmp_chk",
+                                  "__libc_longjmp", "__libc_siglongjmp", "setcontext", "swapcontext"};
+
+// Whether a function of the module may leave itself by a jump, in what it
+// calls included.
+bool mayJump(cir::FuncOp f, llvm::DenseSet<Operation *> &seen) {
+    if (llvm::is_contained(kJumps, f.getSymName())) return true;
+    if (f.getBody().empty() || !seen.insert(f).second) return false;
+    return f
+        .walk([&](Operation *op) {
+            auto c = dyn_cast<cir::CallOp>(op);
+            cir::FuncOp t = c ? lookupCallee(c) : cir::FuncOp();
+            return isa<cir::EhLongjmpOp>(op) || (t && mayJump(t, seen)) ? WalkResult::interrupt()
+                                                                        : WalkResult::advance();
+        })
+        .wasInterrupted();
+}
+
+// A program that catches a fault and leaves its handler by a jump (a
+// memory probe: sigsetjmp, the access, siglongjmp from the SIGSEGV
+// handler) jumps to a frame of the thread that faulted. In a delegated
+// section that is the server, and the frame its client's. Which handler
+// jumps is not asked: a module that installs one for a signal a section
+// can raise itself, and that jumps anywhere, or whose linked files do, has
+// none of its sections delegated. A handler is installed by a function of
+// the C library (handlerInstall), called or named; by the system call; or,
+// for all that is known, by any function with no body here that is handed
+// a function that jumps.
+std::string DelegateSectionsPass::faultJump(const ClosedWorld &world) {
+    std::string installs, jumpsBy;
+    for (const char *n : kJumps)
+        if (world.names(n)) jumpsBy = n;
+    for (const char *n : {"signal", "__sysv_signal", "sysv_signal", "bsd_signal", "ssignal", "sigset", "sigaction",
+                          "__sigaction", "__libc_sigaction", "sigvec"})
+        if (world.names(n)) installs = std::string(n) + " in a file linked with it";
+    // Functions that run what they are handed, and install nothing.
+    static const llvm::StringSet<> runs = {
+        "pthread_create", "thrd_create", "pthread_once",       "call_once",    "pthread_key_create",
+        "tss_create",     "atexit",      "at_quick_exit",      "on_exit",      "pthread_atfork",
+        "qsort",          "qsort_r",     "bsearch",            "__cxa_atexit", "__cxa_thread_atexit",
+        "makecontext"};
+    auto constant = [](Value v) -> std::optional<int64_t> {
+        auto k = traceToRoot(v).getDefiningOp<cir::ConstantOp>();
+        auto i = k ? dyn_cast<cir::IntAttr>(k.getValue()) : cir::IntAttr();
+        return i ? std::optional<int64_t>(i.getSInt()) : std::nullopt;
+    };
+    // Named, to be called through a pointer: in code, or in a table.
+    auto named = [&](StringRef n) {
+        if (llvm::is_contained(kJumps, n)) jumpsBy = n.str();
+        if (handlerInstall(n) != HandlerInstall::none) installs = n.str();
+    };
+    module.walk([&](Operation *op) {
+        if (isa<cir::EhLongjmpOp>(op)) jumpsBy = "__builtin_longjmp";
+        if (auto gg = dyn_cast<cir::GetGlobalOp>(op)) return named(gg.getName());
+        if (auto g = dyn_cast<cir::GlobalOp>(op)) {
+            if (auto init = g.getInitialValue())
+                init->walk([&](FlatSymbolRefAttr s) { named(s.getValue()); });
+            return;
+        }
+        auto c = dyn_cast<cir::CallOp>(op);
+        cir::FuncOp callee = c ? lookupCallee(c) : cir::FuncOp();
+        if (!callee) return;
+        const StringRef n = callee.getSymName();
+        if (llvm::is_contained(kJumps, n)) jumpsBy = n.str();
+        if (c.getNumOperands() < 1) return;
+        if (handlerInstall(n) != HandlerInstall::none) {
+            // SIGILL, SIGTRAP, SIGBUS, SIGFPE, SIGSEGV, SIGSYS, as Linux
+            // numbers them; one read at run time may be any.
+            auto s = constant(c.getOperand(0));
+            if (!s || llvm::is_contained({4, 5, 7, 8, 11, 31}, *s)) installs = n.str();
+            return;
+        }
+        // rt_sigaction, on x86-64 and on AArch64.
+        if (n == "syscall") {
+            auto s = constant(c.getOperand(0));
+            if (!s || *s == 13 || *s == 134) installs = "syscall";
+            return;
+        }
+        if (!callee.getBody().empty() || runs.contains(n)) return;
+        for (Value v : c.getOperands())
+            if (isa<cir::PointerType>(v.getType()))
+                if (cir::FuncOp h = resolveFunctionOperand(traceToRoot(v))) {
+                    llvm::DenseSet<Operation *> seen;
+                    if (mayJump(h, seen)) installs = n.str();
+                }
+    });
+    if (installs.empty() || jumpsBy.empty()) return "";
+    return "the program handles a signal a section may raise by a fault (" + installs +
+           ") and jumps out of functions (" + jumpsBy +
+           "): on the server a jump out of the handler would go to a frame of another thread's";
 }
 
 // A mutex initialised with priority inheritance (or protection) promises
@@ -1339,6 +1436,7 @@ void DelegateSectionsPass::handle(cir::FuncOp f, const MutexSpec &spec, LockSumm
                          "at the priority of the client that started it");
             }
             if (!inheritanceWhy.empty()) v.refuse(inheritanceWhy);
+            if (!faultJumpWhy.empty()) v.refuse(faultJumpWhy);
         }
 
         // A lock reached with the mutex already held, inside an earlier

@@ -166,19 +166,27 @@
 // (512) mutexes, never freed; the sections of any further one run as
 // written, without the registry's lock.
 //
-// What a server is started with. Every signal blocked: an asynchronous
-// signal must go to a thread of the program's, never to the server, whose
-// mask would otherwise be that of the client that happened to start it. A
-// stack as large as that client's (at least the default, at most 1 GiB):
-// a section never has less stack on the server than it had on that
-// client, and a client whose own stack is larger than its server's runs
-// its sections itself. The affinity and scheduling of the client that
-// starts it, unless WTC_DELEGATE_CPU pins it. A process that forks gets no
-// server in the child: the child's runtime starts empty (pthread_atfork,
-// registered while the program starts), every mutex cold, and its first
-// delegated section starts a server of its own. No state of the runtime's
-// is a function-local static with a dynamic initialiser, whose guard a
-// fork could leave taken.
+// What a server is started with. Every signal blocked but the synchronous
+// ones: an asynchronous signal must go to a thread of the program's, never
+// to the server, whose mask would otherwise be that of the client that
+// happened to start it. A fault is another matter (SIGSEGV, SIGBUS,
+// SIGFPE, SIGILL, SIGTRAP, SIGSYS): the section raises it itself, by the
+// access or the instruction that fails, and a program may live by its
+// handler (a write barrier by page protection, a sparse mapping filled on
+// demand). Blocked, it would kill the process where the original ran the
+// handler and went on. The six are open whatever the client that starts
+// the server blocks, since its sections are not the only ones the server
+// runs. The handler then runs on the server, which is what differs still
+// (docs/delegation.md, "Known differences"). A stack as large as that
+// client's (at least the default, at most 1 GiB): a section never has less
+// stack on the server than it had on that client, and a client whose own
+// stack is larger than its server's runs its sections itself. The affinity
+// and scheduling of the client that starts it, unless WTC_DELEGATE_CPU
+// pins it. A process that forks gets no server in the child: the child's
+// runtime starts empty (pthread_atfork, registered while the program
+// starts), every mutex cold, and its first delegated section starts a
+// server of its own. No state of the runtime's is a function-local static
+// with a dynamic initialiser, whose guard a fork could leave taken.
 //
 // errno. The section does not touch it (the compiler proves so), and the
 // runtime keeps it: the client's errno after a section is what it was
@@ -209,7 +217,7 @@
 //                                 theirs ran, and each gate's average
 //
 // A thread started inside a delegated section inherits the server's
-// signal mask (every signal blocked), affinity and scheduling: what its
+// signal mask (every signal blocked but the synchronous ones), affinity and scheduling: what its
 // starting client had when it started the server (docs/delegation.md,
 // "Assumptions", assume-uniform-threads).
 
@@ -888,12 +896,14 @@ private:
         if (pthread_attr_setstacksize(&a, size) == 0) s->stack = size;
         else pthread_attr_getstacksize(&a, &s->stack);
         pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
-        // Every signal blocked from its first instruction: inherited from
-        // this thread's mask, set for the call. The server is published
+        // Every signal but the synchronous ones blocked from its first
+        // instruction: inherited from this thread's mask, set for the call.
+        // The server is published
         // (e.srv) once it runs, still under the lock, which it needs
         // before it can end and take itself out again.
         sigset_t all, old;
         sigfillset(&all);
+        for (int fault : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGTRAP, SIGSYS}) sigdelset(&all, fault);
         pthread_sigmask(SIG_SETMASK, &all, &old);
         const int err = pthread_create(&s->thread, &a, serve, s);
         pthread_sigmask(SIG_SETMASK, &old, nullptr);

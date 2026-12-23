@@ -161,9 +161,14 @@ The servers' lives, and what each is started with:
 - **Gates for at most 512 mutexes,** in a table twice that size, never
   freed; a mutex past them has its sections run as written, at the cost
   of a lookup and no lock.
-- **Every signal blocked,** from its first instruction: an asynchronous
-  signal goes to a thread of the program's, never to a server, whatever the
-  mask of the client that happened to start it.
+- **Every signal blocked but the synchronous ones,** from its first
+  instruction: an asynchronous signal goes to a thread of the program's,
+  never to a server, whatever the mask of the client that happened to
+  start it. SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGTRAP and SIGSYS are open:
+  a section raises them itself, by the access or the instruction that
+  fails, and with them blocked the kernel ends the process where the
+  original ran its handler and went on (a write barrier by page
+  protection, a mapping filled on demand).
 - **A stack as large as its starting client's** (at least the default, at
   most 1 GiB). A section never has less stack on the server than on that
   client, and a client whose stack is larger than its server's runs its
@@ -383,10 +388,29 @@ Known differences, outside the contract:
   before (the server's end, above).
 - **Memory placement.** Pages a section touches first are placed on the
   server's node.
+- **Where a fault's handler runs.** Leaving the six open is a trade: a
+  handler that opens the page and returns works, where it killed the
+  process, and three things are worse than on the client. The handler runs
+  on the server's stack, with the server's thread id, `errno` and
+  thread-local variables, which it, unlike the section, is not proved not
+  to read: nothing refuses a program whose handler does. The alternate
+  signal stack is a thread's own (`sigaltstack`), and the server has none,
+  so a handler installed with `SA_ONSTACK` to survive a stack overflow
+  does not survive one there. A signal of the six sent to the process
+  rather than raised by a fault (`kill`) may be delivered to a server. And
+  a client that blocks one of the six and faults ends the process as
+  written, but has the handler run when the server faults for it. A
+  handler that leaves by a jump is refused (below).
+- **What an asynchronous handler sees.** It interrupts a client that is
+  waiting for its section, not one inside it. A handler that reads what a
+  section of its own thread writes, and relies on never seeing it half
+  done but when a flag of that section says so, may find the server in the
+  middle of it.
 - **Thread-level attributes of what a section starts.** A thread started
   inside a delegated section (only under `assume-uniform-threads`) starts
-  with every signal blocked, the server's mask, and the server's affinity
-  and scheduling.
+  with every asynchronous signal blocked, the server's mask, and the
+  server's affinity and scheduling.
+
 
 ## The legality proof, and what each refusal says
 
@@ -508,6 +532,20 @@ intrinsic or instruction that sets or reads the environment. A program
 with neither has one environment for all its threads, the server's among
 them.
 
+**Faults and jumps.** A handler of a synchronous signal that leaves by
+`siglongjmp` (a memory probe) would jump from the server to a frame of its
+client's. When the module, or a file linked with it, both installs a
+handler for one of the six signals (or for one the pass cannot read) and
+calls a function of the `longjmp` family, no section is delegated; which
+handler jumps is not asked. A handler is installed by `signal` or
+`sigaction`, under any of the names the headers give them (`__sysv_signal`
+with `-std=c11`), called or named; by the system call; or by any function
+with no body here that is handed a function that jumps, but for those
+known to run what they are handed and install nothing (`pthread_create`,
+`qsort`, `atexit`, ...). One that a library installs from a structure or a
+table it is handed is not seen, nor is a handler that ends its thread
+(`pthread_exit`) or throws.
+
 A virtual call is resolved only when the module is the whole program (it
 has `main`, is not compiled with `-c`, and no file the pass does not see is
 linked): its targets are the functions in the call's slot of every vtable
@@ -535,13 +573,15 @@ of a global, through C11, in a default member initialiser, or in files the
 pass does not see) and `virtual_lock.cpp` (a lock taken through a virtual
 call); what tells a thread by an operation rather than a call, each beside
 a section that uses the same operation and cannot tell
-(`tells-thread.cpp`) and floating point (`float_environment.c`); and,
-through `wtc-cc`, built as written, delegated, and delegated under
-ThreadSanitizer, `test/Integration/Delegate/leveldb_get.cpp` (a reduced
-model of LevelDB's DB mutex: `Get`'s two sections, a compaction scheduled
-through a virtual `Env` whose first call starts the background thread, a
-write that waits on a condition variable and stays inline, the background
-thread's section delegated) and `counter.c`.
+(`tells-thread.cpp`), floating point (`float_environment.c`) and a fault's
+handler that jumps (`fault_jump.c`); and, through `wtc-cc`, built as
+written, delegated, and delegated under ThreadSanitizer,
+`test/Integration/Delegate/leveldb_get.cpp` (a reduced model of LevelDB's
+DB mutex: `Get`'s two sections, a compaction scheduled through a virtual
+`Env` whose first call starts the background thread, a write that waits on
+a condition variable and stays inline, the background thread's section
+delegated), `counter.c`, and `fault.c` (a write barrier whose faults the
+server takes).
 
 ## Assumptions
 
@@ -568,14 +608,14 @@ marked sound only refuses more.
 - **`assume-uniform-threads`** (`wtc-cc --delegate-assume-uniform-threads`),
   when given: the program does not depend on the signal mask, affinity or
   scheduling attributes of a thread it starts inside a delegated section.
-  Such a thread starts with every signal blocked (the server's mask), and
-  with the affinity and scheduling the server took from the client that
-  started it, when it started it: a program whose clients change theirs
-  afterwards, or that pins the servers (`WTC_DELEGATE_CPU`, a measurement
-  setting), gives the thread other attributes than the original would
-  have. Off by default; LevelDB needs it, since its first compaction
-  starts the background thread from `Get`'s second section, and that
-  thread handles no signal.
+  Such a thread starts with every asynchronous signal blocked (the
+  server's mask), and with the affinity and scheduling the server took
+  from the client that started it, when it started it: a program whose
+  clients change theirs afterwards, or that pins the servers
+  (`WTC_DELEGATE_CPU`, a measurement setting), gives the thread other
+  attributes than the original would have. Off by default; LevelDB needs
+  it, since its first compaction starts the background thread from `Get`'s
+  second section, and that thread handles no signal.
 - **A callee's stack is measured where the pass looks:** by the address of
   a local variable, in the function that has it or in one it is handed to.
   An address first kept in memory and measured from there is not seen.
