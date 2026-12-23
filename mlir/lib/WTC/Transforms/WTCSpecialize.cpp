@@ -1,5 +1,6 @@
 #include "WTC/ProgressTable.h"
 #include "WTC/Transforms/Blocking.h"
+#include "WTC/Transforms/LibraryModels.h"
 #include "WTC/Transforms/Passes.h"
 #include "WTC/Transforms/ProgressRequirements.h"
 #include "WTC/Transforms/Utils.h"
@@ -21,6 +22,8 @@ using namespace mlir::wtc;
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/Pass/Pass.h"
 
+#include "llvm/ADT/MapVector.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Demangle/Demangle.h"
 #include "llvm/Support/Path.h"
@@ -124,6 +127,8 @@ public:
     void runOnOperation() override {
         ModuleOp module = getOperation();
         MLIRContext *ctx = &getContext();
+
+        if (rewrite) keepOwnCopies(module);
 
         // Every constructor call, keyed by the root object it constructs. A
         // queue that is a member of a struct or a heap object has the one
@@ -762,6 +767,56 @@ public:
             all.push_back(DictionaryAttr::get(call.getContext()));
             call.setArgAttrsAttr(ArrayAttr::get(call.getContext(), all));
         }
+    }
+
+    // A function that builds queues of other files' too may be the copy the
+    // linker keeps for them, and no tag is chosen in it (kSharedCopyAttrName).
+    // This file's own callers get a copy that is only theirs, where one is;
+    // what the analysis found of the queues built here moves to that copy.
+    static void keepOwnCopies(ModuleOp module) {
+        RuntimeFiles runtime;
+        llvm::MapVector<Operation *, cir::FuncOp> copies;
+        for (cir::FuncOp f : module.getOps<cir::FuncOp>())
+            if (f->hasAttr(kSharedCopyAttrName) && !f.getBody().empty() && !runtime.contains(f)) copies[f] = {};
+        // Only those a caller of this file reaches.
+        llvm::SmallVector<cir::CallOp> calls;
+        llvm::SetVector<Operation *> wanted;
+        module.walk([&](cir::CallOp c) {
+            cir::FuncOp callee = lookupCallee(c);
+            if (!callee || !copies.contains(callee)) return;
+            if (copies.contains(c->getParentOfType<cir::FuncOp>())) return;
+            calls.push_back(c);
+            wanted.insert(callee);
+        });
+        for (size_t i = 0; i < wanted.size(); ++i)
+            wanted[i]->walk([&](cir::CallOp c) {
+                if (cir::FuncOp callee = lookupCallee(c); callee && copies.contains(callee)) wanted.insert(callee);
+            });
+        SymbolTable symbols(module);
+        for (Operation *op : wanted) {
+            auto f = cast<cir::FuncOp>(op);
+            auto copy = cast<cir::FuncOp>(f->clone());
+            copy.setSymName((f.getSymName() + ".wtc_own").str());
+            symbols.insert(copy, std::next(Block::iterator(op)));   // renames on a clash
+            copy.setLinkage(cir::GlobalLinkageKind::InternalLinkage);
+            copy.setComdat(false);
+            for (llvm::StringRef a : {llvm::StringRef("func_info"), llvm::StringRef("sym_visibility"),
+                                      llvm::StringRef(kSharedCopyAttrName)})
+                copy->removeAttr(a);
+            f.walk([](Operation *in) {
+                for (llvm::StringRef a : {kTopologyAttrName, kQueueIdAttrName, kQueueNameAttrName, kBorrowedAttrName,
+                                          kProducersLoopAttrName, kConsumersLoopAttrName, kProducersViaAttrName,
+                                          kConsumersViaAttrName, kProducersCountAttrName, kConsumersCountAttrName,
+                                          kSpawnLoopAttrName, kSpawnViaAttrName})
+                    in->removeAttr(a);
+            });
+            copies[op] = copy;
+        }
+        for (Operation *op : wanted) copies[op].walk([&](cir::CallOp c) { calls.push_back(c); });
+        for (cir::CallOp c : calls)
+            if (cir::FuncOp callee = lookupCallee(c))
+                if (cir::FuncOp copy = copies.lookup(callee))
+                    c.setCalleeAttr(FlatSymbolRefAttr::get(copy.getSymNameAttr()));
     }
 
     // The tag chosen when the queue is built, for a queue with a side whose

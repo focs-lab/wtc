@@ -1835,31 +1835,91 @@ bool QueueOwnershipAnalysisPass::namedByAnotherName(Operation *symbol) {
 }
 
 void QueueOwnershipAnalysisPass::markSharedCopies() {
+    // Of an inline function or a template instance the linker keeps one copy
+    // for all files, and what it builds, a local variable included, may be
+    // filled by whatever its caller hands it. One only this file defines is
+    // called from elsewhere on threads that are counted, and what it builds
+    // and hands out escapes; but a queue it builds in an object it is handed
+    // is its caller's. So is one built by a function it calls: the marks
+    // are a fixed point over the calls.
+    struct Builder {
+        bool builds = false;   // builds a queue, or calls one that does for its caller
+        bool handed = false;   // in an object that is not its own
+        bool counts = false;   // starts threads a run-time choice counts
+        bool visible = false, weak = false, taken = false;
+        bool shared = false;
+    };
+    llvm::MapVector<Operation *, Builder> all;
     for (cir::FuncOp f : module.getOps<cir::FuncOp>()) {
-        if (f.getBody().empty() || !visibleElsewhere(f)) continue;
-        // Of an inline function or a template instance the linker keeps one
-        // copy for all files, and what it builds, a local variable
-        // included, may be filled by whatever its caller hands it. One only
-        // this file defines is called from elsewhere on threads that are
-        // counted, and what it builds and hands out escapes; but a queue it
-        // builds in an object it is handed is its caller's.
-        const bool shared = cir::isWeakForLinker(f.getLinkage());
-        const bool marks = f.walk([&](Operation *op) {
-                                if (op->hasAttr(kSpawnLoopAttrName) || op->hasAttr(kSpawnViaAttrName))
-                                    return shared ? WalkResult::interrupt() : WalkResult::advance();
-                                auto call = dyn_cast<cir::CallOp>(op);
-                                if (!call || getSemanticKind(lookupCallee(call)) != SemanticOpKind::QueueConstruction)
-                                    return WalkResult::advance();
-                                auto keys = ctorKeys.find(op);
-                                const bool own = keys != ctorKeys.end() && !ctorUnplaced.contains(op) &&
-                                                 llvm::all_of(keys->second, [&](const Key &k) {
-                                                     return k.first != op &&
-                                                            k.first->getParentOfType<cir::FuncOp>() == f;
-                                                 });
-                                return shared || !own ? WalkResult::interrupt() : WalkResult::advance();
-                            }).wasInterrupted();
-        if (marks) f->setAttr(kSharedCopyAttrName, UnitAttr::get(&getContext()));
+        if (f.getBody().empty()) continue;
+        Builder &b = all[f.getOperation()];
+        b.visible = visibleElsewhere(f);
+        b.weak = cir::isWeakForLinker(f.getLinkage());
     }
+    if (auto uses = SymbolTable::getSymbolUses(&module.getBodyRegion()))
+        for (const SymbolTable::SymbolUse &u : *uses) {
+            if (isa<cir::CallOp, cir::FuncOp>(u.getUser())) continue;
+            auto f = module.lookupSymbol<cir::FuncOp>(u.getSymbolRef().getRootReference());
+            if (f) f = throughAliases(module, f);
+            if (f && all.contains(f.getOperation())) all[f.getOperation()].taken = true;
+        }
+    // Whether each object a call is handed is one its function made and
+    // does not return.
+    auto ownObjects = [&](cir::CallOp call) {
+        return llvm::all_of(call.getArgOperands(), [&](Value v) {
+            if (!isa<cir::PointerType>(v.getType())) return true;
+            Operation *root = traceToRoot(v).getDefiningOp();
+            if (auto a = dyn_cast_or_null<cir::AllocaOp>(root)) return a.getName() != "__retval";
+            if (isa_and_nonnull<cir::GetGlobalOp, cir::ConstantOp>(root)) return true;
+            auto made = dyn_cast_or_null<cir::CallOp>(root);
+            cir::FuncOp by = made ? lookupCallee(made) : cir::FuncOp();
+            return by && (by.getSymName().starts_with("_Znw") || by.getSymName().starts_with("_Zna"));
+        });
+    };
+    struct Edge {
+        Operation *from, *to;
+        bool own;
+    };
+    llvm::SmallVector<Edge> edges;
+    for (auto &[op, b] : all) {
+        auto f = cast<cir::FuncOp>(op);
+        f.walk([&, &b = b](Operation *in) {
+            if (in->hasAttr(kSpawnLoopAttrName) || in->hasAttr(kSpawnViaAttrName)) b.counts = true;
+            auto call = dyn_cast<cir::CallOp>(in);
+            cir::FuncOp callee = call ? lookupCallee(call) : cir::FuncOp();
+            if (!callee) return;
+            if (getSemanticKind(callee) == SemanticOpKind::QueueConstruction) {
+                auto keys = ctorKeys.find(in);
+                const bool own = keys != ctorKeys.end() && !ctorUnplaced.contains(in) &&
+                                 llvm::all_of(keys->second, [&](const Key &k) {
+                                     return k.first != in && k.first->getParentOfType<cir::FuncOp>() == f;
+                                 });
+                b.builds = true;
+                b.handed |= !own;
+            } else if (all.contains(callee.getOperation())) {
+                edges.push_back({f.getOperation(), callee.getOperation(), ownObjects(call)});
+            }
+        });
+    }
+    for (bool changed = true; changed;) {
+        changed = false;
+        auto set = [&](bool &flag, bool to) {
+            if (to && !flag) flag = changed = true;
+        };
+        for (const Edge &e : edges) {
+            Builder &from = all[e.from], &to = all[e.to];
+            if (to.builds && (to.shared || to.handed)) {
+                set(from.builds, true);
+                set(from.handed, to.handed && !e.own);
+            }
+            set(to.shared, from.shared && to.handed && !e.own);
+        }
+        for (auto &[op, b] : all)
+            set(b.shared, b.visible ? (b.weak && (b.builds || b.counts)) || (b.builds && b.handed)
+                                    : b.handed && b.taken);
+    }
+    for (auto &[op, b] : all)
+        if (b.shared) op->setAttr(kSharedCopyAttrName, UnitAttr::get(&getContext()));
 }
 
 bool QueueOwnershipAnalysisPass::visibleElsewhere(Operation *symbol, std::string *why) {
