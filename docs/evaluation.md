@@ -232,8 +232,13 @@ these supersede its ratios.
 - The pipeline (`2026-10-27-eval-w3`, after the ring's gate of PR #37):
   1.90× (glibc) and 1.81× (jemalloc), equal to the hand-tagged build, and a
   p99 of 0.27–0.29 µs at every offered rate from 0.5 to 4 M records a
-  second, level with the expert rings (0.30–0.32) and 0.12–0.89× the
-  program as written's. The leg before the gate
+  second, 0.12–0.89× the program as written's. The library queues run in
+  another program (`w3_pipeline`, through adapters, built by another
+  compiler, its sink copying each record), so they compare only with the
+  shim's own rows there: under glibc its inline ring is 12.4 M records a
+  second against 14.05 for rigtorp's (0.88×) and 5.5 for moodycamel's
+  ConcurrentQueue (2.3×), with a p99 level with the expert rings' (0.29–0.31
+  µs against 0.30–0.32). The leg before the gate
   (`2026-10-26-eval-w3`) had 1.06–1.96 µs from 1 M/s.
 - The grain (`2026-10-27-eval-w3grain`): the constant is about 0.04 µs a
   record, so the gain is above 10% only for stages under about 0.5 µs

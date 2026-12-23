@@ -278,12 +278,15 @@ Three stages, two queues, 64-byte records. From the unmodified source the
 compiler builds exactly what the best hand-written tags give: 1.90× the
 program as written under glibc and 1.81× under jemalloc, with no
 allocation per record where the program as written makes two (830 cycles a
-record against 2,476); 3.1× over the pipeline with moodycamel's
-ConcurrentQueue between the stages, and ahead of the expert inline rings
-(16.9 against 14.1 M records a second for rigtorp's). Its tail latency is
-level with theirs: a p99 of 0.27-0.29 µs at every offered rate from 0.5 to
-4 M records a second, against 0.30-0.32 for the expert rings and 0.33-2.8
-for the program as written
+record against 2,476). Its p99 is 0.27-0.29 µs at every offered rate from
+0.5 to 4 M records a second, against 0.33-2.8 for the program as written.
+The libraries' queues run in a second program, the same three stages behind
+an adapter, built by another compiler and with a sink that copies each
+record, so the two groups of the figure do not compare: in that program the
+shim's inline ring moves 12.4 M records a second, behind rigtorp's ring at
+14.05 (0.88×), ahead of moodycamel's ReaderWriterQueue at 11.3 and 2.3× its
+ConcurrentQueue, and its p99 is level with the expert rings' (0.29-0.31 µs
+against 0.30-0.32)
 ([`2026-10-27-eval-w3`](benchmarks/results/2026-10-27-eval-w3/NOTE.md)).
 Before the ring's gate it was 1.06-1.96 µs from 1 M/s
 ([`2026-10-26-eval-w3`](benchmarks/results/2026-10-26-eval-w3/NOTE.md)).
