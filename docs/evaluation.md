@@ -260,8 +260,10 @@ these supersede its ratios.
   record, so the gain is above 10% only for stages under about 0.5 µs
   (1.90–2.06× at no work, 1.04× at 1.1 µs, 1.00× from about 5 µs); the
   same as before the gate (`2026-10-26-eval-w3grain`).
-- spdlog (`2026-10-28-eval-spdlog`, on the current runtime, every
-  build made again; a quiet leg, no run above the busy gate): 2.46× over
+- spdlog 1.14.1 (`2026-10-28-eval-spdlog`, on the current runtime, every
+  build made again; a quiet leg, no run above the busy gate; every message
+  of that release, and of the port, carries a `std::promise` that
+  allocates, removed in 1.15.0, and no later version is measured): 2.46× over
   spdlog as released (1.16–6.55), faster in all 36 configurations, of
   which the topology's share is 1.02× (0.91–1.12); the rest is the
   general-purpose queue the program gets without proof, 2.53× the

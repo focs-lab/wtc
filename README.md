@@ -486,6 +486,9 @@ spdlog as released (geometric mean over 1 to 8 logging threads, three
 message sizes and three allocators; 1.16–6.55×, faster in all 36
 configurations) and makes the p99 of a call 3.7× shorter and its p99.9 2.1×
 ([`2026-10-28-eval-spdlog`](benchmarks/results/2026-10-28-eval-spdlog/NOTE.md)).
+That release is not a current one: in 1.14 every message, the port's too,
+carries a `std::promise`, which allocates, and 1.15.0 (November 2024) took
+it out. No later version is measured, so 2.46× says nothing of them.
 Nearly all of it is the general-purpose queue the port gets without any
 proof, 2.53× a control that keeps spdlog's queue and only waits the way
 the port does. The topology adds 1.02×: 1.03–1.04× from four logging
