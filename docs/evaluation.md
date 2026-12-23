@@ -208,9 +208,10 @@ these supersede its ratios.
   compiler's queue is 11× the program as written (geometric mean over
   sizes and five allocators, 5.1–27×), the topology alone 6.6× (4.5–8.7)
   and the borrow proof 1.7× on top (0.70–5.0; 3.9× at 8 B, 0.86× at
-  256 B), and as much over moodycamel's ConcurrentQueue, the best
-  general-purpose library of those measured, which the program as written
-  about matches (0.94×); against the expert rings it is within 16%, 0.84×
+  256 B), and 10.7× moodycamel's ConcurrentQueue, the best
+  general-purpose library of those measured, against which the program as
+  written is 0.94× only because the two allocate on different sides (the
+  ablation, below); against the expert rings it is within 16%, 0.84×
   rigtorp's (0.49–1.30; behind at 8 B, 0.87–1.30 at 64 and 256 B).
   On 26 October (`2026-10-26-eval-w1`) it was 10×, 5.9× and 1.7×; the
   program as written at 8 B under glibc runs at 50 or at 16–21 M/s
@@ -224,8 +225,11 @@ these supersede its ratios.
   out needs no proof); the borrow proof's own step, lending instead of
   popping a shared_ptr, is 1.7× in W1 (0.70–5.0, a loss at 256 B);
   against moodycamel holding the element by value the topology alone
-  buys 9.0× (3.1–30); against a heap-allocating queue the diagonal is
-  24×; the element in the cell alone is 7.7× on the ring and 1.3× on the
+  buys 9.0× (3.1–30); the general queue itself is behind moodycamel's on
+  equal terms, 0.69× (0.36–1.14) with the producer allocating the element
+  in both and 0.48× (0.44–0.54) by value, where the consumer's allocation
+  alone is worth 1.37× to it; against a heap-allocating queue the diagonal
+  is 24×; the element in the cell alone is 7.7× on the ring and 1.3× on the
   segmented queue. On 26 October (`2026-10-26-eval-ablation`) these were
   17×, 8.3×, 2.0×, 8.8× and 24×; the leg was not quiet either day, and
   the ratios are paired.
@@ -292,8 +296,9 @@ these supersede its ratios.
   consumers split (geometric means over shapes and three allocators; least
   at 8:8), and 0.82–0.89× LCRQ, LPRQ and the fetch-and-add array queue in
   the pairwise workload (LSCQ is behind it, 1.18×); every row allocates
-  once per element, the shim on the consumer's side, which likely favours
-  it (inferred, not measured). The substitutes for a single side gain 1.3×
+  once per element, the shim on the consumer's side, which favours it (by
+  1.37× with one producer and one consumer, in the ablation; not measured
+  at other shapes). The substitutes for a single side gain 1.3×
   (mpsc, unchanged by the new pop) and 4.6× (spmc, 2.1× with one consumer
   to 14× with eight) over it, 2.3× and 4.5× over moodycamel. The leg
   before (`2026-10-26-eval-w9`) had the turn-taking ring at 2.2×.

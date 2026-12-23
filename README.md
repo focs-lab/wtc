@@ -213,9 +213,11 @@ table, with the analysis's own account of each verdict, is
 One producer and one consumer, on two cores, on the current runtime.
 Against the program as written the compiler's queue is 11× (geometric
 mean over three sizes and five allocators, 5.1–27×; 25× at 8 bytes, 10×
-at 64, 5.6× at 256), and as much over moodycamel's ConcurrentQueue, the
-best general-purpose library of those measured, which the program as
-written about matches (0.94×). Against the expert rings it is within
+at 64, 5.6× at 256), and 10.7× moodycamel's ConcurrentQueue, the best
+general-purpose library of those measured. The program as written runs at
+0.94× that library here, but its consumer allocates each element where the
+library's producer does; on equal terms it is further behind
+([ablation](#what-each-fact-buys)). Against the expert rings it is within
 16%: 0.84× rigtorp's in the geometric mean, behind at 8 bytes (0.49–0.78)
 and 0.87–1.30× at 64 and 256 (ahead under glibc only), and 2.3×
 moodycamel's ReaderWriterQueue. Moving the element out instead of lending
@@ -240,7 +242,11 @@ needs no proof (`try_pop(T&)`); the proof that the consumer only borrows
 buys the same step for code written against the `shared_ptr` API, 1.7×
 in W1 (3.9× at 8 bytes, 1.5× at 64, 0.86× at 256). Against moodycamel
 holding the element by value, so that nothing is allocated on either
-side, the topology still buys 9.0× (25× at 8 bytes, 3.3× at 256). Against
+side, the topology still buys 9.0× (25× at 8 bytes, 3.3× at 256). On equal
+terms the general queue is behind moodycamel's: 0.69× (0.36–1.14) with the
+producer allocating in both, 0.48× by value, behind in all 15
+configurations. Where the producer has to allocate, the topology alone buys
+3.2×. Against
 a queue that allocates every element on the heap the diagonal is 24×, and
 no allocator closes it
 ([`2026-10-28-eval-ablation`](benchmarks/results/2026-10-28-eval-ablation/NOTE.md);
@@ -372,8 +378,9 @@ every thread pushes and then pops, it trails LCRQ, LPRQ and the
 fetch-and-add array queue from four threads on (0.69–0.84× by thread
 count). Every row
 here allocates once per element, the shim on the consumer's side, the
-libraries on the producer's, which likely favours the shim against them
-(inferred, not measured).
+libraries on the producer's, which favours the shim: by 1.37× with one
+producer and one consumer ([ablation](#what-each-fact-buys)); other shapes
+were not measured on equal terms.
 
 Where one side is single the compiler substitutes the segmented queue's
 single-consumer form for many producers or the lock-free queue for one
