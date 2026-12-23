@@ -601,7 +601,10 @@ public:
         }
         auto storesSettled = [&](Value addr) -> const char * {
             for (Operation *u : addr.getUsers()) {
-                if (auto ld = dyn_cast<cir::LoadOp>(u); ld && ld.getAddr() == addr) continue;
+                if (auto ld = dyn_cast<cir::LoadOp>(u); ld && ld.getAddr() == addr) {
+                    if (ld.getIsVolatile()) return "the loop's bound is volatile";
+                    continue;
+                }
                 if (isa<cir::LifetimeStartOp, cir::LifetimeEndOp>(u)) continue;
                 auto st = dyn_cast<cir::StoreOp>(u);
                 if (!st || st.getAddr() != addr) return "the loop's bound has its address taken";
@@ -621,19 +624,19 @@ public:
         }
         auto gg = addr.getDefiningOp<cir::GetGlobalOp>();
         if (!gg) return "the loop's bound is neither a variable nor a global";
-        // A global's address also travels as a global_view attribute: in a
-        // pointer's initialiser, in a constant record. A store through such a
-        // pointer is a store the walk over get_global never sees, so any
-        // global_view that names the bound makes it unsettled.
-        bool viewed = false;
-        module.walk([&](Operation *op) {
-            if (viewed) return;
-            for (NamedAttribute a : op->getAttrs())
-                a.getValue().walk([&](cir::GlobalViewAttr gv) {
-                    if (gv.getSymbol().getValue() == gg.getName()) viewed = true;
-                });
-        });
-        if (viewed) return "the loop's bound has its address taken";
+        // Whatever else names the global may write it where the walk over
+        // cir.get_global does not look: an initialiser or a constant record
+        // holding its address, an alias of it, an attribute of an operation
+        // this pass does not know. Assembly names it in its text.
+        if (auto uses = SymbolTable::getSymbolUses(&module.getBodyRegion())) {
+            for (const SymbolTable::SymbolUse &u : *uses)
+                if (u.getSymbolRef().getRootReference().getValue() == gg.getName() &&
+                    !isa<cir::GetGlobalOp>(u.getUser()))
+                    return "the loop's bound has its address taken";
+        } else {
+            return "the loop's bound may be named by an operation the pass does not know";
+        }
+        if (namedByAssembly(module, gg.getName())) return "assembly may write the loop's bound";
         const char *why = nullptr;
         module.walk([&](cir::GetGlobalOp use) {
             if (!why && use.getName() == gg.getName()) why = storesSettled(use.getResult());

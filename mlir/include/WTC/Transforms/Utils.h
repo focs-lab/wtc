@@ -212,6 +212,11 @@ bool isAllocator(cir::FuncOp f);
 // the program holds).
 bool touchesOnlyItsArguments(cir::FuncOp f);
 
+// Whether some assembly, in a function or at file scope, names a symbol: it
+// may then read, write or hand out what the symbol names, and no operation
+// shows it.
+bool namedByAssembly(ModuleOp module, StringRef symbol);
+
 // A function of the runtime of lifted C queues (shim/c_queue.h), or one of
 // the typed functions through which a lifted struct calls it, by its name
 // (wtc_c_queue_*): it acts on the queue object and the rings it is handed

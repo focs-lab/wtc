@@ -25,6 +25,7 @@
 //     destructors (cir.global_ctors, cir.global_dtors) are concatenated in
 //     the order of the units.
 
+#include "WTC/AssemblyNames.h"
 #include "WTC/WTCDialect.h"
 
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
@@ -361,18 +362,10 @@ int main(int argc, char **argv) {
         if (auto ma = m->getAttrOfType<ArrayAttr>("cir.module_asm"))
             for (Attribute x : ma)
                 if (auto str = dyn_cast<StringAttr>(x)) asmText += str.getValue().str() + "\n";
-        auto inAsm = [&](StringRef name) {
-            auto word = [](char c) { return llvm::isAlnum(c) || c == '_' || c == '.' || c == '$'; };
-            for (size_t at = asmText.find(name.str()); at != std::string::npos; at = asmText.find(name.str(), at + 1))
-                if ((at == 0 || !word(asmText[at - 1])) &&
-                    (at + name.size() == asmText.size() || !word(asmText[at + name.size()])))
-                    return true;
-            return false;
-        };
         for (Operation *op : own) {
             StringRef name = SymbolTable::getSymbolName(op).getValue();
             if (!external.contains(name) && kept.insert(name).second) continue;
-            if (inAsm(name))
+            if (mlir::wtc::assemblyNames(asmText, name))
                 return fail(name + ", a static of " + files[i] + " that its assembly names, has the name of another "
                             "file's symbol; rename one of them");
             std::string fresh = (name + ".u" + llvm::Twine(i)).str();

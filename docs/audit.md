@@ -36,6 +36,7 @@ Read "Still open" and the October section before building anything on top of a v
 | A queue handed out as a `void *`, or kept in a `std::atomic<void *>` another file names, did not escape under `-c` (23 Dec) | returns, stores through a parameter and globals are judged by whether they carry the address, not by type | `test/Integration/opaque_handle.cpp` |
 | An element was lent although the queue is destroyed while it is in use (23 Dec) | the queue's destructor, and freeing the memory it is in, end the borrow | `test/Integration/queue_destroyed_while_borrowed.cpp` |
 | A tag was chosen at run time from a loop bound another file writes after the construction (23 Dec) | a bound another unit may name chooses nothing | `test/Integration/run_time_count_elsewhere.cpp` |
+| A tag was chosen at run time from a loop bound written, after the construction, through an alias of its symbol or by assembly (23 Dec) | a bound chooses only if nothing names its symbol but loads and stores in sight | `test/Integration/bound_through_an_alias.cpp` |
 | A function marked `__attribute__((destructor))` was not a thread root (23 Dec) | the module's destructors are roots, one thread each | `test/Integration/destructor_function.cpp` |
 | A pointer copied with `memcpy` into memory from `malloc` was not a store of the field it becomes (23 Dec) | every field of the copied pointer's type may hold it | `test/Integration/pointer_copied_raw.cpp` |
 | A batched loop took its mutex before the loop, so one that runs no section could deadlock (23 Dec) | the mutex is taken at the first section | `test/Integration/lock_batch_no_section.cpp` |
@@ -110,10 +111,9 @@ assumes of the others, and what it now enforces
   from a function here and handed on; kept in a `std::vector<void *>` or a
   `std::function`'s closure; copied into a byte buffer with `memcpy`; thrown;
   handed to a specialisation of a `std::` template that another file
-  defines. So are a thread whose entry is a function pointer another file
-  defines, and a loop bound written through a symbol's alias. They have one
-  cause: the analysis follows the operations it lists and takes any other
-  for harmless.
+  defines. So is a thread whose entry is a function pointer another file
+  defines. They have one cause: the analysis follows the operations it lists
+  and takes any other for harmless.
 - *Not covered.* The other passes that run the same walk for questions of
   their own -- push batching, the layout passes -- do not add these roots
   or escapes yet; the borrow analysis acts only on a queue this analysis

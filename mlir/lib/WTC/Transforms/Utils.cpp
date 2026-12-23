@@ -1,4 +1,5 @@
 #include "WTC/Transforms/Utils.h"
+#include "WTC/AssemblyNames.h"
 #include "WTC/WTCAttrs.h"
 
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
@@ -665,6 +666,14 @@ unsigned spawnEntryOperand(cir::CallOp op) {
 
 unsigned spawnFirstArgOperand(cir::CallOp op) {
     return spawnEntryOperand(op) + 1;
+}
+
+bool namedByAssembly(ModuleOp module, StringRef symbol) {
+    bool named = false;
+    auto look = [&](Attribute a) { a.walk([&](StringAttr text) { named |= assemblyNames(text.getValue(), symbol); }); };
+    if (Attribute file = module->getAttr(cir::CIRDialect::getModuleLevelAsmAttrName())) look(file);
+    module.walk([&](cir::InlineAsmOp op) { look(op.getAsmStringAttr()); });
+    return named;
 }
 
 bool isCQueueRuntime(cir::FuncOp f) { return f && f.getSymName().starts_with("wtc_c_queue_"); }
