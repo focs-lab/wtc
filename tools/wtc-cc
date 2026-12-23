@@ -451,25 +451,25 @@ sed -e '/^target datalayout/d' -e 's/ dereferenceable(0)//g' "$WORK/$base.raw.ll
 BACKFLAGS=(-Qunused-arguments)  # -I and -include mean nothing here, and -Werror would stop
 for a in "${PASSTHRU[@]}"; do case "$a" in -std=*) ;; *) BACKFLAGS+=("$a") ;; esac; done
 # A lifted C queue's runtime (shim/c_queue.cpp), built with the program's
-# optimisation, debug and WTC_* flags. Never with -c: there other units
+# optimisation, debug, target, position and WTC_* flags. Never with -c: there other units
 # may touch the struct, and nothing lifts.
-RTOBJ=""
+RTOBJ=()
 if grep -q '@wtc_c_queue_' "$WORK/$base.wtc.cir"; then
   RTFLAGS=()
-  for a in "${PASSTHRU[@]}"; do case "$a" in -O*|-g*|-DWTC_*) RTFLAGS+=("$a") ;; esac; done
+  for a in "${PASSTHRU[@]}"; do case "$a" in -mllvm) ;; -O*|-g*|-DWTC_*|-fPIC|-fpic|-fPIE|-fpie|-m?*) RTFLAGS+=("$a") ;; esac; done
   (( TSAN )) && RTFLAGS+=(-fsanitize=thread)
-  RTOBJ="$WORK/c_queue.o"
-  step runtime "$CLANGXX" -std=c++17 "${RTFLAGS[@]}" -c "$ROOT/shim/c_queue.cpp" -o "$RTOBJ"
+  RTOBJ+=("$WORK/c_queue.o")
+  step runtime "$CLANGXX" -std=c++17 "${RTFLAGS[@]}" -c "$ROOT/shim/c_queue.cpp" -o "$WORK/c_queue.o"
 fi
 
 # The delegation runtime (shim/delegate.cpp, runtime/delegate.hpp), the
 # same way, when a section was delegated.
 if grep -q '@wtc_delegate_run' "$WORK/$base.wtc.cir"; then
   RTFLAGS=()
-  for a in "${PASSTHRU[@]}"; do case "$a" in -O*|-g*|-DWTC_*) RTFLAGS+=("$a") ;; esac; done
+  for a in "${PASSTHRU[@]}"; do case "$a" in -mllvm) ;; -O*|-g*|-DWTC_*|-fPIC|-fpic|-fPIE|-fpie|-m?*) RTFLAGS+=("$a") ;; esac; done
   (( TSAN )) && RTFLAGS+=(-fsanitize=thread)
   step runtime "$CLANGXX" -std=c++17 "${RTFLAGS[@]}" -c "$ROOT/shim/delegate.cpp" -o "$WORK/delegate.o"
-  RTOBJ="${RTOBJ:+$RTOBJ }$WORK/delegate.o"
+  RTOBJ+=("$WORK/delegate.o")
   (( COMPILE_ONLY )) && echo "wtc-cc: -c: link the object of $ROOT/shim/delegate.cpp with the program" >&2
 fi
 
@@ -477,9 +477,9 @@ if (( TSAN )); then
   LINKXX=${WTC_TSAN_CXX:-$(command -v clang++-18 || command -v clang++ || echo clang++)}
   "$CLANGXX" "${BACKFLAGS[@]}" -fsanitize=thread -mllvm -force-attribute=sanitize_thread \
     -c "$WORK/$base.ll" -o "$( (( COMPILE_ONLY )) && echo "$OUT" || echo "$WORK/$base.o")"
-  (( COMPILE_ONLY )) || "$LINKXX" -fsanitize=thread "$WORK/$base.o" $RTOBJ "${LINKARGS[@]}" -o "$OUT" -pthread
+  (( COMPILE_ONLY )) || "$LINKXX" -fsanitize=thread "$WORK/$base.o" "${RTOBJ[@]}" "${LINKARGS[@]}" -o "$OUT" -pthread
 elif (( COMPILE_ONLY )); then
   step backend "$CLANGXX" "${BACKFLAGS[@]}" -c "$WORK/$base.ll" -o "$OUT"
 else
-  step backend "$CLANGXX" "${BACKFLAGS[@]}" "$WORK/$base.ll" $RTOBJ "${LINKARGS[@]}" -o "$OUT" -pthread
+  step backend "$CLANGXX" "${BACKFLAGS[@]}" "$WORK/$base.ll" "${RTOBJ[@]}" "${LINKARGS[@]}" -o "$OUT" -pthread
 fi
