@@ -134,11 +134,16 @@ int main(int argc, char** argv) {
       std::uint64_t due = 0;
       if (kConsumers == 1)
         for (auto& f : finished) due += f.load(std::memory_order_acquire);
+      // Read before the pop: only an empty answer from a pop that began
+      // after the last push finished says that nothing is left. A pop may
+      // answer empty while pushes are under way, and they, and every push
+      // after them, may finish before the next line.
+      const bool last = producers_done.load(std::memory_order_acquire);
       if (!q.try_pop(e)) {
         // The only consumer answered empty: everything whose push had
         // finished before it asked must already be popped.
         if (kConsumers == 1 && got.load(std::memory_order_relaxed) < due) empty_ok.store(false);
-        if (producers_done.load(std::memory_order_acquire)) break;
+        if (last) break;
         continue;
       }
       if (e->seq < next[e->from]) ok.store(false);
