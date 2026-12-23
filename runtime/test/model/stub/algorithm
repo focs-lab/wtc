@@ -1,0 +1,8 @@
+// GenMC runs only parts of the C++ library; the runtime needs this much.
+#pragma once
+namespace std {
+template <class T>
+constexpr const T& min(const T& a, const T& b) {
+    return b < a ? b : a;
+}
+}  // namespace std

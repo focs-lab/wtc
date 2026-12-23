@@ -1,0 +1,29 @@
+// GenMC runs only parts of the C++ library; the runtime needs this much,
+// for the single consumer's holes, at most twelve in these models.
+#pragma once
+#include <assert.h>
+#include <cstddef>
+namespace std {
+template <class T>
+struct vector {
+    T data_[12];
+    size_t n = 0;
+    void reserve(size_t) {}
+    size_t capacity() const { return 12; }
+    size_t size() const { return n; }
+    bool empty() const { return n == 0; }
+    void push_back(const T& v) {
+        assert(n < 12);
+        data_[n++] = v;
+    }
+    T* begin() { return data_; }
+    T* end() { return data_ + n; }
+    T& front() { return data_[0]; }
+    T& operator[](size_t i) { return data_[i]; }
+    T* erase(T* p) {
+        for (T* q = p; q + 1 < data_ + n; ++q) *q = q[1];
+        --n;
+        return p;
+    }
+};
+}  // namespace std

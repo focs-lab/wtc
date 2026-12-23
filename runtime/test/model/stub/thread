@@ -1,0 +1,5 @@
+// GenMC runs only parts of the C++ library; the runtime needs this much.
+#pragma once
+namespace std::this_thread {
+inline void yield() noexcept {}
+}  // namespace std::this_thread

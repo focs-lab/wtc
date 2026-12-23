@@ -343,16 +343,15 @@ class segment_queue {
                 segment* none = nullptr;
                 if (t->next.compare_exchange_strong(none, fresh, std::memory_order_release,
                                                     std::memory_order_acquire)) {
-                    tail_.compare_exchange_strong(t, fresh, std::memory_order_release,
-                                                  std::memory_order_relaxed);
+                    // Sequentially consistent, here and below: see advance_head.
+                    tail_.compare_exchange_strong(t, fresh, std::memory_order_seq_cst);
                     k += m;
                     continue;
                 }
                 take_back(fresh, first + k, m);
                 next = none;
             }
-            tail_.compare_exchange_strong(t, next, std::memory_order_release,
-                                          std::memory_order_relaxed);
+            tail_.compare_exchange_strong(t, next, std::memory_order_seq_cst);
         }
         hazard::clear(hp, tail_slot);
     }
@@ -575,6 +574,12 @@ class segment_queue {
     // readers' publish-and-reload is: a reader whose reload still saw the
     // segment is then ordered before them, and the scan that frees the
     // segment, later in this thread, finds the reader's slot.
+    // The exchange that moved the tail may instead have been a push's, and
+    // this one then fails and only reads that it has: so every exchange of
+    // tail_ is sequentially consistent, a push's too. With a release there,
+    // nothing before C++20 orders a push whose reload still saw the
+    // segment before this thread's scan, and the scan may miss its slot
+    // (runtime/test/model, segment_one_retire).
     // The multi-consumer form's; the single consumer retires through
     // retire_one.
     void advance_head(hazard::record& hp, segment* h, segment* next) {

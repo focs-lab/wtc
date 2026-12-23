@@ -264,7 +264,15 @@ thread protects the segment it reads with a sequentially consistent store
 and a reload, and a segment is retired only after the tail and the head
 have moved past it (the single consumer retires at most one a pop,
 moving the tail past it first, `retire_one`), so no thread frees a
-segment another may still read.
+segment another may still read. That needs every exchange that moves the
+tail to be sequentially consistent, a push's as well as the retiring
+thread's: when a push has moved it, the retiring thread's exchange fails
+and only reads that, and before C++20 (in C++17's wording and in RC11)
+only a sequentially consistent move is then ordered between a reader's
+reload and the scan. C++20 orders any move there, since its order on
+sequentially consistent operations follows what they read and overwrote
+through other operations too (model-checked under RC11,
+`runtime/test/model`, `segment_one_retire`).
 The elements themselves are moved into cells and out of them, so the
 element's memory never crosses threads except as the queue's own.
 
