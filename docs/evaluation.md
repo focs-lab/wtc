@@ -247,7 +247,8 @@ these supersede its ratios.
 - The pipeline (`2026-10-27-eval-w3`, after the ring's gate of PR #37):
   1.90× (glibc) and 1.81× (jemalloc), equal to the hand-tagged build, and a
   p99 of 0.27–0.29 µs at every offered rate from 0.5 to 4 M records a
-  second, 0.12–0.89× the program as written's. The library queues run in
+  second, 0.12–0.89× the program as written's, and a p99.9 of 2.0–6.2 µs
+  against 3.8–11.0 (glibc). The library queues run in
   another program (`w3_pipeline`, through adapters, built by another
   compiler, its sink copying each record), so they compare only with the
   shim's own rows there: under glibc its inline ring is 12.4 M records a
@@ -266,7 +267,8 @@ these supersede its ratios.
   general-purpose queue the program gets without proof, 2.53× the
   spinning control, while spinning instead of blocking is level with the
   original (0.96×). The p99 of a call is 3.7× shorter on the geometric
-  mean but longer in 3 of 36 configurations, all at 256 bytes. The
+  mean but longer in 3 of 36 configurations, all at 256 bytes; the p99.9 is
+  2.1× shorter, and longer in 5. The
   topology's share was 1.05× (1.01–1.13) on 26 October
   (`2026-10-26-eval-spdlog-rerun`, binaries from before the runtime
   changes of that day); it fell at one and two logging threads (0.98×
@@ -296,7 +298,12 @@ these supersede its ratios.
   median measured (the compiler's queue 0.81–0.83× as written, 0.72–0.74×
   rigtorp's ring) and a p99 below as written's (0.37× at 1.4–10 M/s, 0.84×
   at 1 M/s, 0.70× at 0.1–0.5 M/s) and level with rigtorp's (0.83–0.96×,
-  moving with the repetition; the leg was not quiet). Before the gate
+  moving with the repetition; the leg was not quiet). Its p99.9 is worse
+  than as written under glibc at 3.3 to 10 M/s, 62–171 µs against 5.8–15,
+  as is rigtorp's (61–154); under jemalloc and mimalloc it is 0.48–0.90× as
+  written at those rates; at 1.4 and 2 M/s it is 0.68–2.40× across the
+  three, and from 1 M/s down 0.75–1.33×.
+  Before the gate
   (`2026-10-26-eval-w2`) the ring waited from 1.4 M/s (a median 5.1× as
   written, a p99 2.8× rigtorp's) and had a p99 of 1.15 µs at 1 M/s; the
   gate's paired A/B is `2026-10-27-ring-gate-ab`.

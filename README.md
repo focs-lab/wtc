@@ -287,6 +287,11 @@ program as written's (0.37× at 1.4-10 M/s, 0.84× at 1
 M/s, 0.70× from 0.5 M/s down) and level with rigtorp's (0.83-0.96×; this
 leg was not quiet, and that ratio moves with the repetition)
 ([`2026-10-27-eval-w2`](benchmarks/results/2026-10-27-eval-w2/NOTE.md)).
+The p99.9 does not follow under glibc at 3.3 to 10 M/s: 62-171 µs, against
+5.8-15 as written and 61-154 for rigtorp's ring, which has the same tail.
+Under jemalloc and mimalloc it is 0.48-0.90× as written at those rates. At
+1.4 and 2 M/s it is 0.68-2.40× across the three, from 1 M/s down 0.75-1.33×;
+the cause is not isolated.
 The 26 October leg, before the ring's consumer gated its wait for a batch
 on a streaming producer, had the ring waiting from 1.4 M/s (median 600-850
 ns, p99 2.8 times rigtorp's) and a p99 of 1.15 µs at 1 M/s
@@ -303,7 +308,8 @@ compiler builds exactly what the best hand-written tags give: 1.90× the
 program as written under glibc and 1.81× under jemalloc, with no
 allocation per record where the program as written makes two (830 cycles a
 record against 2,476). Its p99 is 0.27-0.29 µs at every offered rate from
-0.5 to 4 M records a second, against 0.33-2.8 for the program as written.
+0.5 to 4 M records a second, against 0.33-2.8 for the program as written,
+and its p99.9 2.0-6.2 µs against 3.8-11.0.
 The libraries' queues run in a second program, the same three stages behind
 an adapter, built by another compiler and with a sink that copies each
 record, so the two groups of the figure do not compare: in that program the
@@ -478,7 +484,7 @@ the single-consumer queue when it is built with one worker. On the
 current runtime the compiler's build logs 2.46× the messages a second of
 spdlog as released (geometric mean over 1 to 8 logging threads, three
 message sizes and three allocators; 1.16–6.55×, faster in all 36
-configurations) and makes the p99 of a call 3.7× shorter
+configurations) and makes the p99 of a call 3.7× shorter and its p99.9 2.1×
 ([`2026-10-28-eval-spdlog`](benchmarks/results/2026-10-28-eval-spdlog/NOTE.md)).
 Nearly all of it is the general-purpose queue the port gets without any
 proof, 2.53× a control that keeps spdlog's queue and only waits the way
