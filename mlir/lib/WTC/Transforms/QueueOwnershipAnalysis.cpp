@@ -657,6 +657,9 @@ private:
     // type whose queues are all unknown may hide a declaration.
     bool hasSingleForm(Type objTy);
     llvm::DenseMap<Type, bool> singleForm;
+    // The same for the shim's own operations: a push or a pop whose symbol
+    // is used other than by a call the lift turned into an operation.
+    void poisonAddressTakenShimOps();
     // Queue operations in functions no thread instance reaches.
     void poisonUnreachedOps();
     // Calls of functions of DPDK's mempool and mbuf libraries that the
@@ -1646,6 +1649,56 @@ void QueueOwnershipAnalysisPass::poisonAddressTakenLibraryOps() {
         if (!queueTy) globalPoison = true;
         else if (poisonedTypes.insert(queueTy).second) poisonWhy[queueTy] = why;
         taken->emitRemark() << "wtc: " << why << "; every queue of its type is now unknown";
+        ++remarks;
+    });
+}
+
+// The kinds that act on a queue; an operation's body is the operation, so
+// what is inside one is counted where it is called.
+static bool isShimQueueOp(SemanticOpKind k) {
+    switch (k) {
+    case SemanticOpKind::QueuePush:
+    case SemanticOpKind::QueuePushWait:
+    case SemanticOpKind::QueueTryPush:
+    case SemanticOpKind::QueuePushOverrun:
+    case SemanticOpKind::QueuePushBatch:
+    case SemanticOpKind::QueuePopBatch:
+    case SemanticOpKind::QueueTryPop:
+    case SemanticOpKind::QueueTryPopInto:
+    case SemanticOpKind::QueuePopWait:
+    case SemanticOpKind::QueuePopWaitFor:
+    case SemanticOpKind::QueueBatchBegin:
+    case SemanticOpKind::QueuePushDeferred:
+    case SemanticOpKind::QueueBatchEnd: return true;
+    default: return false;
+    }
+}
+
+void QueueOwnershipAnalysisPass::poisonAddressTakenShimOps() {
+    // Every use of an operation's symbol that is neither a direct call nor
+    // the operation the lift made of one (its fallback_impl): a pointer to
+    // member kept, bound or handed to std::thread, std::mem_fn, std::bind.
+    // @llvm.compiler.used, which [[gnu::used]] fills, calls nothing.
+    llvm::DenseMap<llvm::StringRef, Operation *> taken;
+    if (auto uses = SymbolTable::getSymbolUses(&module.getBodyRegion()))
+        for (const SymbolTable::SymbolUse &u : *uses) {
+            Operation *user = u.getUser();
+            if (isa<WTCDialect>(user->getDialect())) continue;
+            if (auto call = dyn_cast<cir::CallOp>(user); call && call.getCalleeAttr() == u.getSymbolRef()) continue;
+            if (auto g = dyn_cast<cir::GlobalOp>(user); g && g.getSymName().starts_with("llvm.")) continue;
+            taken.try_emplace(u.getSymbolRef().getRootReference().getValue(), user);
+        }
+    module.walk([&](cir::FuncOp f) {
+        auto it = taken.find(f.getSymName());
+        if (it == taken.end() || !isShimQueueOp(getSemanticKind(f))) return;
+        const unsigned arg = firstArgIsSret(f) ? 1 : 0;
+        auto inputs = f.getFunctionType().getInputs();
+        auto pt = arg < inputs.size() ? dyn_cast<cir::PointerType>(inputs[arg]) : cir::PointerType();
+        const std::string why = "the address of " + llvm::demangle(f.getSymName().str()) +
+                                " is taken, and calls through it are not counted";
+        if (!pt) globalPoison = true;
+        else if (poisonedTypes.insert(pt.getPointee()).second) poisonWhy[pt.getPointee()] = why;
+        it->second->emitRemark() << "wtc: " << why << "; every queue of its type is now unknown";
         ++remarks;
     });
 }
@@ -2839,6 +2892,7 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
     poisonAddressTakenLibraryOps();
     poisonUnmodelledMempoolCalls();
     poisonUnreachedOps();
+    poisonAddressTakenShimOps();
     poisonEscapes();
     if (globalPoison) {
         module.emitRemark() << "wtc: an unresolvable queue access had no type to attribute it to; "
