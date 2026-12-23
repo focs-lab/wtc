@@ -2385,6 +2385,11 @@ void QueueOwnershipAnalysisPass::writeVerdicts(bool capExceeded) {
             else if (kt != t) { t = Topology::unknown; }
         }
         op->setAttr("topology", TopologyAttr::get(ctx, t));
+        // An operation that was also reached with a handle the analysis
+        // could not place may act on any queue of its type. It has neither
+        // number: the queues that were placed are not all there are. Nor
+        // has one of a walk that gave up, which may have met more.
+        if (poisonedOps.contains(op) || capExceeded) continue;
         // An operation that may act on several queues has no queue_id: a
         // later pass reading it would treat the others' operations as
         // unrelated to this one. It lists them all instead.
