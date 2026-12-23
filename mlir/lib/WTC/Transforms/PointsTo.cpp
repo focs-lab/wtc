@@ -540,6 +540,7 @@ private:
     // call could reach `fn` on; without it every destructor of one class
     // called through a base takes the objects of all of them.
     llvm::SmallVector<Node, 4> receivers(Operation *op, cir::FuncOp fn, llvm::ArrayRef<Node> args);
+    Node receiversOf(cir::FuncOp fn, Node objects);
     llvm::DenseMap<unsigned, llvm::DenseSet<Object>> receiverKinds;  // by filter kind, the vtables
     // A record of the shim's or the runtime's: one location, in the topology
     // analysis. What a queue holds is asked for, not where in it.
@@ -1849,13 +1850,23 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
             for (Node r : results) s.copy(args[0], r);
         return;
     case Lib::Structure: {
-        // Links its arguments' memory into each other, at this call only.
+        // Links its arguments' memory into each other, at this call only: of
+        // a tree's or a list's node the links alone, not the value after
+        // them.
         const Node linkedHere = s.addNode();
-        for (Node a : args) {
+        auto links = [&](unsigned i) -> uint64_t {
+            auto c = dyn_cast_or_null<cir::CIRCallOpInterface>(site);
+            auto p = topologyQuery && c && i < c.getNumArgOperands()
+                         ? dyn_cast<cir::PointerType>(c.getArgOperand(i).getType())
+                         : cir::PointerType();
+            auto r = p ? dyn_cast<cir::RecordType>(p.getPointee()) : cir::RecordType();
+            return r && !r.isIncomplete() && recordName(r).ends_with("_node_base") ? sizeOf(r) : 0;
+        };
+        for (auto [i, a] : llvm::enumerate(args)) {
             s.copy(a, linkedHere);
-            s.loadRange(a, linkedHere, 0);
+            s.loadRange(a, linkedHere, links(i));
         }
-        for (Node a : args) s.storeRange(a, linkedHere, 0);
+        for (auto [i, a] : llvm::enumerate(args)) s.storeRange(a, linkedHere, links(i));
         for (Node r : results) s.copy(linkedHere, r);
         return;
     }
@@ -1956,7 +1967,9 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
             if (run.getBody().empty() || run.getNumArguments() == 0) continue;
             Name n = nameOf(run.getSymName());
             if (n.base != "_M_run" || !StringRef(n.context).starts_with("std::thread::_State_impl<")) continue;
-            link(run, {state}, {});
+            // Its own states, by their vtable: every closure a thread is
+            // started with would be one with all the others.
+            link(run, {topologyQuery ? receiversOf(run, state) : state}, {});
             any = true;
         }
         if (any) return;
@@ -2726,6 +2739,16 @@ void PointsTo::Builder::standIns(cir::FuncOp g, llvm::SmallVectorImpl<Node> &arg
     args[i] = it->second;
 }
 
+Node PointsTo::Builder::receiversOf(cir::FuncOp fn, Node objects) {
+    auto it = vtablesOf.find(fn.getOperation());
+    if (it == vtablesOf.end()) return objects;
+    const unsigned kind = nextClass++;
+    for (StringRef v : it->second) receiverKinds[kind].insert(globalObject(v));
+    const Node on = s.addNode();
+    s.filter(objects, on, kind);
+    return on;
+}
+
 llvm::SmallVector<Node, 4> PointsTo::Builder::receivers(Operation *op, cir::FuncOp fn, llvm::ArrayRef<Node> args) {
     llvm::SmallVector<Node, 4> out(args.begin(), args.end());
     // The object is the argument the vptr was read from.
@@ -2733,16 +2756,11 @@ llvm::SmallVector<Node, 4> PointsTo::Builder::receivers(Operation *op, cir::Func
     auto slot = ld ? ld.getAddr().getDefiningOp<cir::VTableGetVirtualFnAddrOp>() : cir::VTableGetVirtualFnAddrOp();
     auto vptr = slot ? slot.getVptr().getDefiningOp<cir::LoadOp>() : cir::LoadOp();
     auto of = vptr ? vptr.getAddr().getDefiningOp<cir::VTableGetVPtrOp>() : cir::VTableGetVPtrOp();
-    auto it = vtablesOf.find(fn.getOperation());
-    if (!of || it == vtablesOf.end()) return out;
+    if (!of) return out;
     auto call = cast<cir::CIRCallOpInterface>(op);
     for (unsigned i = 0; i < call.getNumArgOperands() && i < out.size(); ++i) {
         if (call.getArgOperand(i) != of.getSrc()) continue;
-        const unsigned kind = nextClass++;
-        for (StringRef v : it->second) receiverKinds[kind].insert(globalObject(v));
-        const Node on = s.addNode();
-        s.filter(out[i], on, kind);
-        out[i] = on;
+        out[i] = receiversOf(fn, out[i]);
         break;
     }
     return out;
