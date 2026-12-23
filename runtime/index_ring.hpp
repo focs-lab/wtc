@@ -230,6 +230,9 @@ public:
     // none. took_over is set if the slot was taken from a thread that had
     // exited, which may have left a request pending (a fork's child).
     unsigned self(bool& took_over) {
+#ifdef WTC_CHECK
+        home_.check(this);
+#endif
         const hazard::record* r = hazard::tied_record();
         if (!r) return n_;  // see the top: no slot while untied or exiting
         const std::uint64_t me = hazard::token(*r);
@@ -295,6 +298,9 @@ private:
 
     const unsigned n_;
     owner* const owner_;
+#ifdef WTC_CHECK
+    const hazard::home home_;
+#endif
 };
 #else
 class thread_slots {

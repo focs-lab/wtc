@@ -266,6 +266,9 @@ class segment_queue {
 
     // Pushes n elements in their order, moving them out of first[0..n).
     void push_run(Slot* first, std::size_t n) {
+#ifdef WTC_CHECK
+        home_.check(this);
+#endif
         if constexpr (kOneCounter) {
             push_one(first, n);
             return;
@@ -396,6 +399,7 @@ class segment_queue {
                       "the taker runs with the element still in its cell, which is released after "
                       "it returns; it must not throw");
 #ifdef WTC_CHECK
+        home_.check(this);
         if constexpr (!kManyConsumers) claim_consumer();
 #endif
         if (hazard::record* own = hazard::own(); __builtin_expect(own != nullptr, 1)) return pop_with(*own, f);
@@ -974,6 +978,7 @@ class segment_queue {
         std::abort();
     }
     alignas(kLine) std::atomic<std::uintptr_t> consumer_{0};
+    const hazard::home home_;
 #endif
 
     alignas(kLine) std::atomic<segment*> head_;

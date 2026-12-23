@@ -663,6 +663,37 @@ add_test(NAME hazard_deep_is_caught
          COMMAND sh -c "o=$($<TARGET_FILE:hazard_test> deep 2>&1); echo \"$o\" | grep -q 'four nested pushes done' && echo \"$o\" | grep -q 'a push nested more than 4 deep'")
 add_test(NAME hazard_producers COMMAND hazard_test producers 4 100000)
 set_tests_properties(hazard_churn hazard_producers PROPERTIES TIMEOUT 600)
+# A queue shared with a shared object, both built with hidden visibility:
+# a pop the object makes is held inside its taker while the program retires
+# segments, which must see its slot. The object linked with the program,
+# and loaded with dlopen by one that exports its symbols. Loaded by one
+# that does not, it has a domain of its own (hazard.hpp says why), and the
+# contract check must say so.
+add_library(hazard_dso_lib SHARED hazard_dso_lib.cpp)
+add_library(hazard_dso_plugin MODULE hazard_dso_lib.cpp)
+add_executable(hazard_dso_test hazard_dso_test.cpp)
+target_link_libraries(hazard_dso_test PRIVATE hazard_dso_lib)
+add_executable(hazard_dso_dlopen_test hazard_dso_test.cpp)
+set_target_properties(hazard_dso_dlopen_test PROPERTIES ENABLE_EXPORTS ON)
+add_executable(hazard_dso_alone_test hazard_dso_test.cpp)
+foreach(t hazard_dso_lib hazard_dso_plugin hazard_dso_test hazard_dso_dlopen_test hazard_dso_alone_test)
+  target_link_libraries(${t} PRIVATE wtc_rt_flags)
+  target_compile_definitions(${t} PRIVATE WTC_HAZARD_SCAN_AT=1)
+  if(NOT WTC_RT_SANITIZE)
+    target_compile_definitions(${t} PRIVATE WTC_TEST_POISON_FREED=1)
+  endif()
+  set_target_properties(${t} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+endforeach()
+foreach(t hazard_dso_dlopen_test hazard_dso_alone_test)
+  target_link_libraries(${t} PRIVATE ${CMAKE_DL_LIBS})
+  target_compile_definitions(${t} PRIVATE WTC_TEST_DLOPEN=1)
+endforeach()
+add_test(NAME hazard_dso_linked COMMAND hazard_dso_test)
+add_test(NAME hazard_dso_dlopen COMMAND hazard_dso_dlopen_test $<TARGET_FILE:hazard_dso_plugin>)
+if(WTC_CHECK)
+  add_test(NAME hazard_dso_alone_is_caught
+           COMMAND sh -c "$<TARGET_FILE:hazard_dso_alone_test> $<TARGET_FILE:hazard_dso_plugin> 2>&1 | grep -q 'another copy of the hazard-pointer domain'")
+endif()
 # The same with a scan at every retire and freed memory overwritten, so
 # that a segment freed while a push can still reach it shows; that with
 # the one-counter push (jiffy); and that with no try at protecting the

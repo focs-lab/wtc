@@ -8,7 +8,27 @@
 // once no slot holds it. The cost to a reader is one sequentially consistent
 // store and a reload per protected pointer.
 //
-// One domain serves the whole process. Each thread that touches a queue
+// One domain serves the whole process, its shared objects included: they
+// share it because its symbols have default visibility whatever the build's
+// (the pragma below), so the dynamic linker gives every module the same
+// ones. With a domain in each module, a scan in one did not see the slots
+// of the other's threads, and a queue passed between them freed a segment
+// under a pop. The linker can bind only what a module exports, so two
+// copies remain where a shared object is loaded with dlopen by a program
+// that does not export its own (link it with -rdynamic, or with
+// -Wl,--export-dynamic-symbol='*wtc2rt6hazard*'), between two objects each
+// loaded without RTLD_GLOBAL (unless GCC built them, which marks these
+// symbols unique in the process), and in an object linked with -Bsymbolic
+// or loaded with RTLD_DEEPBIND. A queue must not be passed between such
+// modules; built with WTC_CHECK it aborts when it is (home). Nor may a
+// module be unloaded while a thread lives that used a queue in it: the
+// thread's exit, and the scans that free what it retired, run its code.
+// Sharing also assumes that every module of the process is built from the
+// same version of this header, with the same WTC_HAZARD_CHUNK and
+// WTC_HAZARD_SCAN_AT, even if they pass each other no queue: their symbols
+// have one name, and the modules would read one domain with two layouts.
+//
+// Each thread that touches a queue
 // holds one record while it lives. A thread that exits leaves the nodes it
 // retired and could not yet free in its record, and whichever thread takes
 // the record next frees them in its scans.
@@ -81,6 +101,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <type_traits>
+
+// Default visibility for everything here, the functions too: prepare()'s
+// static must be one with the variables it guards.
+#pragma GCC visibility push(default)
 
 namespace wtc::rt::hazard {
 
@@ -247,6 +271,25 @@ inline std::atomic<std::uint64_t> g_tokens{1};
 
 inline void release(void* r);
 inline void after_fork();
+
+#ifdef WTC_CHECK
+// A queue's record of the domain it was built in: an operation compiled
+// into a module with another copy of the domain (see the top) is caught.
+class home {
+public:
+    void check(const void* queue) const {
+        if (domain_ == &g_chunks) return;
+        std::fprintf(stderr,
+                     "wtc: queue %p was built in a module with another copy of the hazard-pointer domain "
+                     "than the one operating on it; export the program's symbols (hazard.hpp)\n",
+                     queue);
+        std::abort();
+    }
+
+private:
+    const void* const domain_ = &g_chunks;
+};
+#endif
 
 // The domain's one-time set-up: the first chunk and the key. Called by
 // every queue's constructor, so every operation finds it done (the
@@ -612,3 +655,5 @@ void retire(record& r, T* p, const void* domain = nullptr, std::uint64_t seq = 0
 }
 
 }  // namespace wtc::rt::hazard
+
+#pragma GCC visibility pop

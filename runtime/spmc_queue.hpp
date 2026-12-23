@@ -172,6 +172,9 @@ class spmc_queue {
         static_assert(std::is_nothrow_invocable_v<F, Slot&&>,
                       "the taker runs with the element still in its cell, which is released after "
                       "it returns; it must not throw");
+#ifdef WTC_CHECK
+        home_.check(this);
+#endif
         if (hazard::record* own = hazard::own(); __builtin_expect(own != nullptr, 1)) return pop(*own, f);
         const hazard::use rec;
         return pop(rec, f);
@@ -246,6 +249,7 @@ class spmc_queue {
         std::abort();
     }
     alignas(kLine) std::atomic<std::uintptr_t> producer_{0};
+    const hazard::home home_;
 #endif
 
     // The producer's own: the segment it fills and how many of its cells.
