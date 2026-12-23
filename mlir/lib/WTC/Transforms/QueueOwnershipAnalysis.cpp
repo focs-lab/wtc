@@ -657,6 +657,8 @@ private:
     // type whose queues are all unknown may hide a declaration.
     bool hasSingleForm(Type objTy);
     llvm::DenseMap<Type, bool> singleForm;
+    // Queue operations in functions no thread instance reaches.
+    void poisonUnreachedOps();
     // Calls of functions of DPDK's mempool and mbuf libraries that the
     // model does not read, handed a pool or an mbuf: every pool is unknown.
     void poisonUnmodelledMempoolCalls();
@@ -1646,6 +1648,81 @@ void QueueOwnershipAnalysisPass::poisonAddressTakenLibraryOps() {
         taken->emitRemark() << "wtc: " << why << "; every queue of its type is now unknown";
         ++remarks;
     });
+}
+
+void QueueOwnershipAnalysisPass::poisonUnreachedOps() {
+    if (walk->capExceeded()) return;   // every queue is unknown already
+    // The walk does not enter the body of an operation of the shim, which
+    // copies, moves and destroys elements: what the element's own code does
+    // to a queue there is on the thread of the operation, and counted
+    // nowhere, whether or not the walk met the same function elsewhere.
+    llvm::SetVector<Operation *> inside;
+    auto enter = [&](cir::FuncOp f) { if (f && !f.getBody().empty()) inside.insert(f.getOperation()); };
+    module.walk([&](Operation *op) {
+        if (isa<WTCDialect>(op->getDialect()))
+            if (auto impl = op->getAttrOfType<FlatSymbolRefAttr>("fallback_impl"))
+                enter(module.lookupSymbol<cir::FuncOp>(impl.getValue()));
+    });
+    for (size_t i = 0; i < inside.size(); ++i) {
+        auto f = cast<cir::FuncOp>(inside[i]);
+        f.walk([&](cir::CallOp call) { enter(lookupCallee(call)); });
+        if (getSemanticKind(f) != SemanticOpKind::Unknown) continue;
+        f.walk([&](Operation *op) {
+            if (isQueueOp(op) && !inLibraryBody(op))
+                poison(op, llvm::demangle(f.getSymName().str()) +
+                               " runs inside a queue operation, on threads that are not counted");
+        });
+    }
+    llvm::SmallVector<std::pair<Operation *, cir::FuncOp>, 8> unreached;
+    module.walk([&](cir::FuncOp f) {
+        if (f.getBody().empty() || !walk->instancesOf(f).empty()) return;
+        if (getSemanticKind(f) != SemanticOpKind::Unknown) return;   // counted where it is called
+        f.walk([&](Operation *op) {
+            if (isQueueOp(op) && !inLibraryBody(op)) unreached.push_back({op, f});
+        });
+    });
+    if (unreached.empty()) return;
+    // The walk is no proof that a function never runs: a call it does not
+    // follow -- an element's copy constructor inside the shim's push, a
+    // destructor the loader runs -- may reach it. It is dead only when no
+    // chain of symbol uses leads to it from what runs or is seen from
+    // outside: the functions the walk reached, main, everything another
+    // unit or the loader may run, and every global but the module's own.
+    llvm::DenseMap<llvm::StringRef, llvm::SmallVector<llvm::StringRef, 4>> names;
+    llvm::DenseSet<llvm::StringRef> live;
+    llvm::SmallVector<llvm::StringRef, 64> work;
+    auto mark = [&](llvm::StringRef n) { if (live.insert(n).second) work.push_back(n); };
+    for (Operation &top : module.getBody()->getOperations()) {
+        auto f = dyn_cast<cir::FuncOp>(top);
+        auto g = dyn_cast<cir::GlobalOp>(top);
+        if (g && g.getSymName().starts_with("llvm.")) continue;
+        const llvm::StringRef name = f ? f.getSymName() : g ? g.getSymName() : llvm::StringRef();
+        top.walk([&](Operation *op) {
+            for (NamedAttribute a : op->getAttrs())
+                a.getValue().walk([&](SymbolRefAttr s) {
+                    const llvm::StringRef to = s.getRootReference().getValue();
+                    if (name.empty()) mark(to);
+                    else names[name].push_back(to);
+                });
+        });
+        auto own = [](cir::GlobalLinkageKind l) {
+            return l == cir::GlobalLinkageKind::InternalLinkage || l == cir::GlobalLinkageKind::PrivateLinkage;
+        };
+        if (f && !f.getBody().empty() &&
+            (!own(f.getLinkage()) || f.getGlobalCtorPriority() || f.getGlobalDtorPriority() ||
+             !walk->instancesOf(f).empty()))
+            mark(name);
+        if (g && !own(g.getLinkage())) mark(name);
+    }
+    while (!work.empty()) {
+        auto it = names.find(work.pop_back_val());
+        if (it == names.end()) continue;
+        for (llvm::StringRef n : llvm::SmallVector<llvm::StringRef, 4>(it->second)) mark(n);
+    }
+    for (auto &[op, f] : unreached)
+        if (live.contains(cir::FuncOp(f).getSymName()))
+            poison(op, "no thread the analysis follows runs " + llvm::demangle(cir::FuncOp(f).getSymName().str()) +
+                           ", and something may");
 }
 
 bool QueueOwnershipAnalysisPass::visibleElsewhere(Operation *symbol, std::string *why) {
@@ -2761,6 +2838,7 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
     // Before the remarks below: it may leave an access with no type.
     poisonAddressTakenLibraryOps();
     poisonUnmodelledMempoolCalls();
+    poisonUnreachedOps();
     poisonEscapes();
     if (globalPoison) {
         module.emitRemark() << "wtc: an unresolvable queue access had no type to attribute it to; "
