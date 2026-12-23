@@ -42,6 +42,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/CommandLine.h"
@@ -397,6 +398,29 @@ int main(int argc, char **argv) {
             SymbolTable::setSymbolName(op, newName);
         }
     }
+
+    // A global of appending linkage (llvm.used, llvm.compiler.used: what
+    // [[gnu::used]] keeps) is one array for the program, the units' arrays
+    // one after another, as the linker appends them; each symbol once.
+    llvm::StringMap<cir::GlobalOp> appended;
+    for (auto &m : units)
+        for (cir::GlobalOp g : llvm::make_early_inc_range(m->getOps<cir::GlobalOp>())) {
+            if (g.getLinkage() != cir::GlobalLinkageKind::AppendingLinkage) continue;
+            auto [it, fresh] = appended.try_emplace(g.getSymName(), g);
+            if (fresh) continue;
+            cir::GlobalOp into = it->second;
+            auto a = dyn_cast_or_null<cir::ConstArrayAttr>(into.getInitialValueAttr());
+            auto b = dyn_cast_or_null<cir::ConstArrayAttr>(g.getInitialValueAttr());
+            auto as = a ? dyn_cast<ArrayAttr>(a.getElts()) : ArrayAttr();
+            auto bs = b ? dyn_cast<ArrayAttr>(b.getElts()) : ArrayAttr();
+            if (!as || !bs) return fail("cannot append " + g.getSymName());
+            llvm::SmallSetVector<Attribute, 8> all(as.begin(), as.end());
+            all.insert(bs.begin(), bs.end());
+            auto ty = cir::ArrayType::get(cast<cir::ArrayType>(into.getSymType()).getElementType(), all.size());
+            into.setSymType(ty);
+            into.setInitialValueAttr(cir::ConstArrayAttr::get(ty, ArrayAttr::get(&ctx, all.getArrayRef())));
+            g.erase();
+        }
 
     // One symbol for each external name: its strong definition, else its
     // first weak, common or inline one (the largest of common ones), else
