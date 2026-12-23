@@ -56,6 +56,13 @@ struct Requirement {
 // when it declares none.
 std::optional<Requirement> declaredRequirement(cir::FuncOp f);
 
+// How a function of the C library installs a signal handler: handed the
+// handler, as signal() is, or a structure that holds it, as sigaction() is.
+// The headers give both other names: with -std=c11 glibc's signal() is a
+// call of __sysv_signal.
+enum class HandlerInstall : uint8_t { none, function, structure };
+HandlerInstall handlerInstall(llvm::StringRef symbol);
+
 // A function a requirement holds for, and where the requirement comes
 // from. Besides the annotations, the program states two requirements
 // without saying so:

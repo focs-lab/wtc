@@ -1,5 +1,7 @@
 #include "WTC/Transforms/ProgressRequirements.h"
 
+#include "llvm/ADT/StringSwitch.h"
+
 #include "WTC/Transforms/Utils.h"
 
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
@@ -294,6 +296,13 @@ void RequirementRoots::addRealtime(cir::FuncOp entry, Operation *origin, llvm::S
     roots_.push_back(r);
 }
 
+HandlerInstall handlerInstall(llvm::StringRef symbol) {
+    return llvm::StringSwitch<HandlerInstall>(symbol)
+        .Cases({"signal", "__sysv_signal", "sysv_signal", "bsd_signal", "ssignal", "sigset"}, HandlerInstall::function)
+        .Cases({"sigaction", "__sigaction", "__libc_sigaction", "sigvec"}, HandlerInstall::structure)
+        .Default(HandlerInstall::none);
+}
+
 RequirementRoots::RequirementRoots(ModuleOp module) : module(module), virtuals(module) {
     for (cir::FuncOp f : module.getOps<cir::FuncOp>()) {
         if (f.getBody().empty()) continue;
@@ -319,14 +328,16 @@ RequirementRoots::RequirementRoots(ModuleOp module) : module(module), virtuals(m
         const unsigned base = firstRealOperand(call);
         auto arg = [&](unsigned i) -> Value { return base + i < call.getNumOperands() ? call.getOperand(base + i) : Value(); };
         auto caller = call->getParentOfType<cir::FuncOp>();
-        if (sym == "signal" || sym == "sysv_signal" || sym == "bsd_signal") {
+        const HandlerInstall install = handlerInstall(sym);
+        if (install == HandlerInstall::function) {
             Value h = arg(1);
             if (!h) return;
-            if (cir::FuncOp f = resolveFunctionOperand(traceToRoot(h))) addHandler(f, call, sym);
+            if (cir::FuncOp f = resolveFunctionOperand(traceToRoot(h)))
+                addHandler(f, call, sym == "__sysv_signal" ? "signal" : sym);
             else if (!constantOf(h)) unresolved_.push_back({call, "installs a signal handler the analysis cannot name"});
             return;
         }
-        if (sym == "sigaction") {
+        if (install == HandlerInstall::structure) {
             Value act = arg(1);
             if (!act || constantOf(act)) return;  // a query: no new handler
             bool other = false;
