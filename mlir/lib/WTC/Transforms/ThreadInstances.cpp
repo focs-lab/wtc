@@ -2408,6 +2408,19 @@ void ThreadInstanceWalk::addRootsForModule() {
         }
     }
 
+    // Global destructors (__attribute__((destructor))) run once each, when
+    // the program exits: on the thread that calls exit, which need not be
+    // main's, while the threads still running run. Each is a thread of its
+    // own to the walk.
+    if (auto dtors = module_->getAttrOfType<ArrayAttr>("cir.global_dtors"))
+        for (Attribute a : dtors)
+            if (auto dtor = dyn_cast<cir::GlobalDtorAttr>(a))
+                if (auto f = module_.lookupSymbol<cir::FuncOp>(dtor.getName()))
+                    if (!f.getBody().empty() && relevant_(f))
+                        if (Instance *d = addIfRoom({f, nextThread_++, Mult::One, Mult::One, nullptr, nullptr, false,
+                                                     false}))
+                            d->threadCount = d->execCount = Count::one();
+
     // Address-taken functions may run anywhere, any number of times.
     module_.walk([&](cir::FuncOp f) {
         if (f.getBody().empty()) return;
