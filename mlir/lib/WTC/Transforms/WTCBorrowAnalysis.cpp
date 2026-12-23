@@ -1,3 +1,4 @@
+#include "WTC/Transforms/LibraryModels.h"
 #include "WTC/Transforms/Passes.h"
 #include "WTC/Transforms/Utils.h"
 #include "WTC/WTCAttrs.h"
@@ -142,6 +143,7 @@ private:
     bool mayPop(cir::FuncOp f);
     bool holdsQueue(Type t, bool throughPointers) const;
     bool destroysQueue(cir::CallOp call);
+    RuntimeFiles runtime;
     std::optional<Refusal> checkScope(Region *scope, QueuePopOp pop);
 };
 
@@ -181,6 +183,8 @@ bool BorrowChecker::destroysQueue(cir::CallOp call) {
     const llvm::StringRef n = f.getSymName();
     const bool frees = n == "free" || n.starts_with("_ZdlPv") || n.starts_with("_ZdaPv");
     if (!frees && !f.isCxxDestructor()) return false;
+    // A destructor says what it destroys, whatever the handle was kept as.
+    auto named = dyn_cast<cir::PointerType>(call.getOperand(0).getType());
     Value v = traceToRoot(call.getOperand(0));
     while (auto c = v.getDefiningOp<cir::CastOp>()) v = traceToRoot(c.getSrc());
     // Another queue, by name: a global's or a slot's own number.
@@ -191,10 +195,20 @@ bool BorrowChecker::destroysQueue(cir::CallOp call) {
             id && isa<cir::GlobalOp, cir::AllocaOp>(root) && id.getInt() != curId)
             return false;
     }
+    if (!frees)
+        return named && (named.getPointee() == curType ||
+                         (f.getBody().empty() && holdsQueue(named.getPointee(), false)));
+    // Memory of no type in sight, a void * handed in, may be the queue's,
+    // unless the runtime or a library frees it, which free their own, or a
+    // new-expression does whose constructor threw.
     auto p = dyn_cast<cir::PointerType>(v.getType());
-    if (!p) return false;
-    if (frees) return holdsQueue(p.getPointee(), false);
-    return p.getPointee() == curType || (f.getBody().empty() && holdsQueue(p.getPointee(), false));
+    if (auto made = v.getDefiningOp<cir::CallOp>(); made && isAllocator(lookupCallee(made)))
+        if (auto scope = call->getParentOfType<cir::CleanupScopeOp>();
+            scope && scope.getCleanupRegion().isAncestor(call->getParentRegion()))
+            return false;
+    if (!p || isa<cir::VoidType>(p.getPointee()))
+        return !systemCode(call.getLoc()) && !runtime.contains(call->getParentOfType<cir::FuncOp>());
+    return holdsQueue(p.getPointee(), false);
 }
 
 bool BorrowChecker::mayPop(cir::FuncOp f) {
