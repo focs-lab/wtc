@@ -247,13 +247,19 @@ executions). The configurations with a dequeue on the slow path or with
 more operations (`wcq_enqdeq`, `wcq_fifo`, `wcq_pair`, `wcq_wrap`) do not
 complete in the 15 to 30 minutes tried and check only what they explored;
 `wcq_enqdeq` finds the deliberate bug its run.sh entry names within its
-first 38 executions. Everything else is tested, not model-checked: the
-slow-path dequeue, the fast path's interplay with the slow one, rings and
-queues of realistic size, more than two threads on the slow path, the
-thread slots and their reuse across thread exits and forks, the hazard
-pointers, and the segment queues (`wcq_test`, `index_queue_test`,
-`hazard_test`, the stress tests above, all plain and under
-ThreadSanitizer).
+first 38 executions. Of the rest it checks, each to completion in at most
+a few minutes and on the headers themselves (their waits cut to one pause),
+the segment queues in their three forms and the spmc queue on segments of
+two cells with their real hazard pointers, the hazard pointers alone, the
+spsc ring on blocks of two, the bounded ring at capacity one and two, and
+the eventcount over a modelled futex: two or three threads, one to seven
+pushes, and for each a few deliberate bugs that must be found. Everything
+else is tested, not model-checked: the slow-path dequeue, the fast path's
+interplay with the slow one, rings and queues of realistic size, more
+threads than that, the thread slots and their reuse across thread exits and
+forks, exceptions, batches on the segment queues, and the single consumer's
+waits (`wcq_test`, `index_queue_test`, `hazard_test`, `throw_test`, the
+stress tests above, all plain and under ThreadSanitizer).
 
 A queue may be destroyed only after every push to it has returned (its
 producers joined, or otherwise ordered before the destructor), not as

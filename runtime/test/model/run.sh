@@ -43,12 +43,49 @@ header_configs="segment_model:segment_one_retire:14 segment_model:segment_one_em
                 segment_model:segment_many_pops:14 segment_model:segment_many_share:14
                 segment_model:segment_jiffy_retire:14 segment_model:segment_jiffy_empty:14
                 segment_model:segment_jiffy_mark:14
-                segment_model:spmc_empty:14 segment_model:spmc_retire:14"
+                segment_model:spmc_empty:14 segment_model:spmc_retire:14
+                hazard_model:hazard_one:14 hazard_model:hazard_two:14
+                hazard_model:hazard_mark:14 hazard_model:hazard_handover:14
+                spsc_model:spsc_fifo:8 spsc_model:spsc_reuse:8 spsc_model:spsc_insert:10
+                spsc_model:spsc_borrow:8
+                bounded_model:bounded_spsc:6 bounded_model:bounded_settled:6
+                bounded_model:bounded_full:6 bounded_model:bounded_room:6
+                bounded_model:bounded_empty:6
+                bounded_model:bounded_packed:6
+                waiter_model:waiter_one:6 waiter_model:waiter_step:6 waiter_model:waiter_two:6"
 # name|header|substitution (perl, over the whole file)|file:config:unroll-bound
 header_mutants=(
   # The tail moved by a push with a release: the consumer's retire can then
   # miss the slot of a push that still read the segment from the tail.
   'push_tail_release|segment_queue.hpp|s/(tail_\.compare_exchange_strong\(t, (?:fresh|next), std::memory_order_)seq_cst(\);\n +(?:k \+= m|\}))/$1release, std::memory_order_relaxed$2/g|segment_model:segment_one_retire:14'
+  # A cell marked full before its element is seen written.
+  'full_relaxed|segment_queue.hpp|s/(state\[j\]\.store\(kFull, std::memory_order_)release/$1relaxed/|segment_model:segment_one_empty:14'
+  # A segment retired while the tail still names it.
+  'retire_at_tail|segment_queue.hpp|s/(segment\* t = s;\n +)tail_\.compare_exchange_strong\(t, next, std::memory_order_seq_cst\);/$1(void)t;/|segment_model:segment_one_retire:14'
+  # A scan that does not honour a queue's mark.
+  'mark_no_count|hazard.hpp|s/n->hp_seq > since/false/|segment_model:segment_jiffy_mark:14'
+  # The spmc producer publishes a cell before its element is seen written,
+  # and a consumer reads its segment without a slot.
+  'spmc_relaxed|spmc_queue.hpp|s/(enq\.store\(filled_, std::memory_order_)release/$1relaxed/g|segment_model:spmc_empty:14'
+  'spmc_no_slot|spmc_queue.hpp|s/return hazard::protect\(hp, kHead, head_\)/return head_.load(std::memory_order_seq_cst)/|segment_model:spmc_retire:14'
+  # A slot published, or read by a scan, without sequential consistency; a
+  # slot cleared, or a record given back, without release.
+  'slot_release|hazard.hpp|s/(slot\[i\]\.store\(p, std::memory_order_)seq_cst/$1release/g|hazard_model:hazard_one:14'
+  'scan_acquire|hazard.hpp|s/(p = r\.slot\[i\]\.load\(std::memory_order_)seq_cst/$1acquire/|hazard_model:hazard_one:14'
+  'mark_release|hazard.hpp|s/(store\(hold_mark\(domain\), std::memory_order_)seq_cst/$1release/|hazard_model:hazard_mark:14'
+  'clear_relaxed|hazard.hpp|s/(void clear.*?store\(nullptr, std::memory_order_)release/$1relaxed/|hazard_model:hazard_one:14'
+  'record_relaxed|hazard.hpp|s/(active\.store\(false, std::memory_order_)release/$1relaxed/g|hazard_model:hazard_handover:14'
+  # The ring: a count published relaxed; a block announced as left before
+  # its next pointer is read.
+  'spsc_relaxed|spsc_ring.hpp|s/(push_pub_\.store\(p_\.count, std::memory_order_)release/$1relaxed/g|spsc_model:spsc_fifo:8'
+  'spsc_left_early|spsc_ring.hpp|s/(      c_\.blk = c_\.blk->next.*?\n.*?\n)(      pop_pub_\.store.*?\n)/$2$1/|spsc_model:spsc_insert:10'
+  # The bounded ring: refused on a tail and a head that never were
+  # together; an element handed over before it is seen written.
+  'bounded_two_reads|bounded_ring.hpp|s/if \(tail_\.load\(std::memory_order_seq_cst\) != t\) continue;//|bounded_model:bounded_room:6'
+  'bounded_relaxed|bounded_ring.hpp|s/(seq\.store\(t \+ 1, std::memory_order_)release/$1relaxed/|bounded_model:bounded_spsc:6'
+  # The eventcount without one of its two fences.
+  'notify_no_fence|waiter.hpp|s/fence\(\);(\n +if \(waiters_)/$1/g|waiter_model:waiter_one:6'
+  'prepare_no_fence|waiter.hpp|s/fence\(\);(\n +return epoch_)/$1/|waiter_model:waiter_one:6'
 )
 
 copy=$(mktemp -d)
@@ -56,6 +93,8 @@ trap 'rm -rf "$copy"' EXIT
 fresh_copy() {
   cp "$here"/../../*.hpp "$copy"/
   perl -0pi -e 's/(kPatience = )64/${1}1/; s/(kOnePatience = )4/${1}1/; s/spin < 64/spin < 1/' "$copy/segment_queue.hpp"
+  # waiter_model.cpp makes syscall a macro.
+  perl -pi -e 's/^extern "C" long syscall.*//' "$copy/waiter.hpp"
 }
 
 run() {  # file config unroll extra...

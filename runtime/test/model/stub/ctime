@@ -1,0 +1,11 @@
+// GenMC runs only parts of the C++ library; the runtime needs this much.
+#pragma once
+typedef long time_t;
+struct timespec {
+    time_t tv_sec;
+    long tv_nsec;
+};
+namespace std {
+using ::time_t;
+using ::timespec;
+}  // namespace std
