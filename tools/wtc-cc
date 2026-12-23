@@ -153,6 +153,9 @@ while [ $# -gt 0 ]; do
     # What is built is not the whole program: a library, or code that is
     # linked later with files the analysis never sees.
     -shared|-r|-S) UNREAD+=("$1"); PASSTHRU+=("$1"); shift ;;
+    # Flags whose value may end like a file's name (-DEXT=.so), before the
+    # names of files below.
+    -D?*|-U?*|-I?*|-f?*) PASSTHRU+=("$1"); shift ;;
     *.cpp|*.cc|*.cxx|*.c) SRCS+=("$1"); shift ;;
     *.o|*.a|*.so|*.so.[0-9]*|-l?*|-L?*|-Wl,*) LINKARGS+=("$1"); shift ;;
     -l|-L) LINKARGS+=("$1$2"); shift 2 ;;
@@ -445,7 +448,7 @@ step cir-translate "$CIRTR" --cir-to-llvmir "$WORK/$base.wtc.cir" -o "$WORK/$bas
 sed -e '/^target datalayout/d' -e 's/ dereferenceable(0)//g' "$WORK/$base.raw.ll" > "$WORK/$base.ll"
 
 # The flags for compiling the IR: the language's own (-std=) do not apply.
-BACKFLAGS=()
+BACKFLAGS=(-Qunused-arguments)  # -I and -include mean nothing here, and -Werror would stop
 for a in "${PASSTHRU[@]}"; do case "$a" in -std=*) ;; *) BACKFLAGS+=("$a") ;; esac; done
 # A lifted C queue's runtime (shim/c_queue.cpp), built with the program's
 # optimisation, debug and WTC_* flags. Never with -c: there other units
