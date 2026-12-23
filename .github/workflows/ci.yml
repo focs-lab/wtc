@@ -198,7 +198,11 @@ jobs:
       # so this line is redundant today and stays anyway: it is one line, it
       # states the requirement where the pipe is, and it survives someone
       # changing the shell back.
+      # require_tsan: where ThreadSanitizer does not start, lit would skip the
+      # tests that need it and the job would pass without them.
       - name: Test
+        env:
+          LIT_OPTS: --param require_tsan=1
         run: |
           set -o pipefail
           cmake --build build --target check-wtc 2>&1 | tee lit.log

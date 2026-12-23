@@ -88,6 +88,14 @@ config.substitutions.append(("%wtc_src", config.wtc_src_root))
 # wtc-cc looks for wtc-opt in the build tree; tell it where this build is.
 config.environment["WTC_OPT"] = os.path.join(config.wtc_tools_dir, "wtc-opt")
 
+# ThreadSanitizer's shadow does not survive 32 bits of mmap randomisation.
+# Turn randomisation off for this process and so for every test it starts;
+# a container's default seccomp profile refuses, and then nothing changes.
+if sys.platform == "linux":
+    import ctypes
+    libc = ctypes.CDLL(None)
+    libc.personality(libc.personality(0xffffffff) | 0x0040000)  # ADDR_NO_RANDOMIZE
+
 # The pinned clang carries no sanitizer runtime, so ThreadSanitizer tests use
 # the system compiler and run only where it works.
 def _tsan_works():
@@ -101,7 +109,10 @@ def _tsan_works():
                 if subprocess.run([cc, "-fsanitize=thread", src, "-o", exe],
                                   capture_output=True).returncode != 0:
                     continue
-                if subprocess.run([exe], capture_output=True).returncode == 0:
+                # The runtime starts or not by the luck of address-space
+                # randomisation; one start proves nothing about the next.
+                if all(subprocess.run([exe], capture_output=True).returncode == 0
+                       for _ in range(20)):
                     config.substitutions.append(("%tsan_cxx", cc))
                     # wtc-cc --tsan links with it too.
                     config.environment["WTC_TSAN_CXX"] = cc
@@ -112,3 +123,5 @@ def _tsan_works():
 
 if _tsan_works():
     config.available_features.add("tsan")
+elif lit_config.params.get("require_tsan", "0") != "0":
+    lit_config.fatal("ThreadSanitizer does not start reliably here and require_tsan is set")
