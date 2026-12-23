@@ -458,6 +458,7 @@ private:
 
     // ---- the query of the topology analysis (forTopology(), PointsTo.h) ----
     bool topologyQuery = false;
+    bool wholeProgram = false;
     // Whether another file may name a symbol of external linkage. In an open
     // world any may; an inline function or a template instance is then each
     // file's own copy, and what it hands out is a global with a symbol of
@@ -484,15 +485,15 @@ private:
         return definedElsewhere(g.getSymName());
     }
     // What is printed is the outside's, except, for the topology analysis, in
-    // the runtime's own messages, and on the standard output of a program
-    // whose files are known and never touch it otherwise: no file reads it
-    // back.
+    // the runtime's own messages, and on the standard output unless a file in
+    // sight can point it elsewhere: no file of the program reads it back.
     Node printedTo(cir::FuncOp f, const std::string &name) {
         const bool toStdout = name == "printf" || name == "vprintf" || name == "puts";
         if (topologyQuery && ((toStdout && !stdoutMoved()) || (f && runtimeFiles.contains(f)))) return s.addNode();
         return handed(where(f) + " prints a value that may point to it with " + name);
     }
     bool stdoutMoved();
+    std::optional<bool> stdoutMoves;
     // An integer the program's code decides by: an index, a comparison, a
     // truth value. What it picks -- a digit out of a table, a bit set or not
     // -- spells the address the integer was made from, and no value the sets
@@ -521,7 +522,6 @@ private:
     llvm::DenseSet<std::pair<Node, Loc>> decided;
     // Name what the decisions tell. Whether anything was added.
     bool addDecisions();
-    std::optional<bool> stdoutMoves;
     // An operation of the dialect.
     void dialectOp(Operation *op, cir::FuncOp f);
     // What a function of the runtime is handed as the object it is a member
@@ -2694,7 +2694,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
 
 bool PointsTo::Builder::stdoutMoved() {
     if (stdoutMoves) return *stdoutMoves;
-    bool moved = !world || world->openWorld();
+    bool moved = false;
     for (StringRef n : {"stdout", "freopen", "freopen64", "dup2", "dup3"})
         moved |= (world && world->names(n)) || SymbolTable::lookupSymbolIn(module, n);
     return *(stdoutMoves = moved);
@@ -3467,17 +3467,19 @@ std::optional<std::string> PointsTo::Builder::namedReason(const ObjectGroup &gro
     if (s.budgetSpent())
         return "the points-to analysis spent its work budget of " + std::to_string(s.settings().workBudget) + " steps";
     const LocSet &named = s.pointsTo(outside);
-    if (s.stopped() || named.test(s.anything)) return std::string("code outside it may name anything");
+    if (s.stopped() || (named.test(s.anything) && !wholeProgram))
+        return std::string("code outside it may name anything");
     llvm::DenseSet<Object> objects;
-    bool anything = false;
+    bool anything = false, comesBack = false;
     auto add = [&](Node n) {
         for (Loc l : s.pointsTo(n)) {
             if (l == s.anything) anything = true;
+            else if (isMade(l)) comesBack = true;
             // A queue the outside made is no queue of this module's: the
             // walk of the threads answers for a handle that may be one.
             // Nor is a stand-in, which a handle in the runtime's own code
             // points to.
-            else if (!isMade(l) && !standInObjects.contains(s.objectOf(l))) objects.insert(s.objectOf(l));
+            else if (!standInObjects.contains(s.objectOf(l))) objects.insert(s.objectOf(l));
         }
     };
     for (Operation *site : group.sites) {
@@ -3492,6 +3494,8 @@ std::optional<std::string> PointsTo::Builder::namedReason(const ObjectGroup &gro
     if (anything) return std::string("a handle of it may point to anything");
     // No object to ask about is no proof: the sets lost it.
     if (objects.empty()) return std::string("the analysis does not know the object its handles point to");
+    if (wholeProgram && comesBack) return std::string("a handle of it may come back from a library that was given one");
+    if (wholeProgram) return std::nullopt;
     for (Object o : objects)
         for (auto &[off, l] : s.fieldsOf(o))
             if (named.test(l)) {
@@ -3532,13 +3536,14 @@ bool PointsTo::Builder::holdsOnly(Value at, llvm::ArrayRef<Value> stored, llvm::
 
 PointsTo::PointsTo(std::unique_ptr<Builder> solved) : builder(std::move(solved)) {}
 
-std::unique_ptr<PointsTo> PointsTo::forTopology(ModuleOp module, const ClosedWorld &world) {
+std::unique_ptr<PointsTo> PointsTo::forTopology(ModuleOp module, const ClosedWorld &world, bool wholeProgram) {
     Options o;
     o.workBudget = world.workBudget();
     o.typeFilters = false;
     auto b = std::make_unique<Builder>(module, o, &world);
     b->topologyQuery = true;
-    b->stopEarly = true;
+    b->wholeProgram = wholeProgram;
+    b->stopEarly = !wholeProgram;
     b->build();
     if (world.explain()) b->explain(llvm::errs());
     return std::unique_ptr<PointsTo>(new PointsTo(std::move(b)));

@@ -133,7 +133,7 @@ LibModel libraryModel(cir::FuncOp g) {
     return m;
 }
 
-bool certainlyLibrary(cir::FuncOp g) {
+static bool standardName(StringRef n) {
     static const llvm::StringSet<> standard = {
         "abort", "abs", "aligned_alloc", "at_quick_exit", "atexit", "atof", "atoi", "atol", "atoll", "calloc", "ceil",
         "clock", "cos", "exit", "exp", "fabs", "fclose", "feof", "ferror", "fflush", "fgets", "floor", "fmod",
@@ -144,12 +144,21 @@ bool certainlyLibrary(cir::FuncOp g) {
         "sscanf", "strcat", "strchr", "strcmp", "strcpy", "strcspn", "strerror", "strlen", "strncat", "strncmp",
         "strncpy", "strpbrk", "strrchr", "strspn", "strstr", "strtod", "strtof", "strtol", "strtold", "strtoll",
         "strtoul", "strtoull", "time", "tmpfile", "tolower", "toupper", "vfprintf", "vprintf", "vsnprintf", "vsprintf"};
+    return standard.contains(n);
+}
+
+bool replacesLibrarys(cir::FuncOp g) {
+    const StringRef n = g.getSymName();
+    return standardName(n) || n.starts_with("_Zn") || n.starts_with("_Zd") || libraryModel(g).kind != Lib::Unknown;
+}
+
+bool certainlyLibrary(cir::FuncOp g) {
     const StringRef n = g.getSymName();
     // Names in C++ begin with an underscore too: operator new and delete are
     // the implementation's, any other is judged by where it is declared, a
     // std:: template the program specialises included.
     const bool reserved = n.starts_with("_") && (!n.starts_with("_Z") || n.starts_with("_Zn") || n.starts_with("_Zd"));
-    return reserved || standard.contains(n) || systemCode(g.getLoc());
+    return reserved || standardName(n) || systemCode(g.getLoc());
 }
 
 // Whether an operation comes from the system's headers (the C library's,

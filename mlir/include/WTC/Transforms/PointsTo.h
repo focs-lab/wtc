@@ -226,14 +226,13 @@ struct ObjectGroup {
 //   - the shim's functions hand their own object to nobody (standIns in
 //     PointsTo.cpp), nor do the runtime's calls of the system;
 //   - text on the standard output, an address among it, names nothing, as
-//     long as the files are known and none names stdout, freopen or dup2.
+//     long as no file in sight names stdout, freopen or dup2.
 //
 // An address is followed through values. An integer the program
 // converts one to, and then uses as an index, compares or tests, names the
 // object, since what it picks spells the address and holds nothing the sets
-// follow.
-// A comparison of pointers, and what library code does with an address, are
-// taken to tell nobody.
+// follow. A comparison of pointers, and what library code does with an
+// address, are taken to tell nobody.
 //
 // An answer the sets cannot give -- the budget spent, a set grown to
 // "anything", an object the solution does not know -- is a reason too.
@@ -258,7 +257,9 @@ public:
     static EscapeResult closedWorld(ModuleOp module, const EscapeQuery &q, const ClosedWorld *world);
     // The topology analysis's solution, and why the outside may name one of a
     // group's objects, or none.
-    static std::unique_ptr<PointsTo> forTopology(ModuleOp module, const ClosedWorld &world);
+    // With `wholeProgram`, no other file can operate on a queue, and one is
+    // named only if a handle of an operation on it may come from outside.
+    static std::unique_ptr<PointsTo> forTopology(ModuleOp module, const ClosedWorld &world, bool wholeProgram);
     std::optional<std::string> named(const ObjectGroup &group);
     // Whether a load from `at` gives nothing but what the `stored` values and
     // the `constants` may point to. What the outside may have put there does

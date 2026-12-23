@@ -669,8 +669,11 @@ The analysis sees one module: a translation unit, or several source
 files that `wtc-cc` compiles apart and links into one CIR module with
 `wtc-link` (in main since 23 Nov 2026, PR #67). A queue handed to code it cannot
 see, or that files of the program it was not given may name, keeps the
-general-purpose implementation; a module with `main` linked with nothing
-else is taken for the whole program (`docs/audit.md`). An array of queues gets one
+general-purpose implementation. A module with `main`, linked with no library
+but those of C, C++ and the compiler, is taken for the whole program: that
+takes for granted that these libraries load no code that touches a queue. A
+program that loads plugins, with `dlopen` or through any other library, is
+not taken for whole (`docs/audit.md`). An array of queues gets one
 verdict for all its elements, which is exact only when every element has
 the same threads, and a queue whose constructor call also builds another
 queue (a struct's constructor run for two objects) keeps the

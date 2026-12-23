@@ -12,8 +12,8 @@
 // printed to a file (PRINTED) or to a standard output that is one
 // (REOPENED), or spelled by what its bits pick: digits out of a table
 // (DIGITS), a bit set or not (BITS), or as the second of two pointers
-// copied in one 128-bit register (REGISTER). Each was found specialised to a ring with
-// one producer, which lost elements. The analysis asks the points-to sets
+// copied in one 128-bit register (REGISTER). Each was found
+// specialised to a ring with one producer, which lost elements. The analysis asks the points-to sets
 // instead, in which what is not modelled is the outside's. With nothing
 // handed over (NONE), the same two files keep the specialisation, with the
 // queue's address on the standard output, a check of its alignment, and

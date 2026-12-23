@@ -4,6 +4,7 @@
 #include "WTC/Transforms/PointsTo.h"
 #include "WTC/Transforms/ThreadInstances.h"
 #include "WTC/Transforms/Utils.h"
+#include "WTC/AssemblyNames.h"
 #include "WTC/WTCAttrs.h"
 #include "WTC/WTCOps.h"
 
@@ -700,6 +701,11 @@ private:
         llvm::cl::desc("Of the symbols of named-elsewhere, a file of those the other files define: a "
                        "library function of such a name is the program's"),
         llvm::cl::init("")};
+    Option<std::string> otherLibraries{
+        *this, "other-libraries",
+        llvm::cl::desc("Libraries the program is linked with beyond those of C, C++ and the compiler: each may "
+                       "load code of the program's, a plugin, and hand it a queue"),
+        llvm::cl::init("")};
     Option<unsigned long> workBudget{
         *this, "work-budget", llvm::cl::init(ClosedWorldOptions::kDefaultWorkBudget),
         llvm::cl::desc("The steps the points-to analysis may take to show that no queue escapes; spent, "
@@ -709,9 +715,16 @@ private:
     ClosedWorld world;
     std::unique_ptr<PointsTo> sets;   // solved when first asked
     PointsTo &pointsTo() {
-        if (!sets) sets = PointsTo::forTopology(module, world);
+        if (!sets) sets = PointsTo::forTopology(module, world, wholeProgram);
         return *sets;
     }
+    // Whether every operation on a queue of the program is in this module.
+    bool wholeProgram = false;
+    std::string otherCodeWhy;   // where the command line does not say it
+    // What shows that there is other code of the program's, or none: a file
+    // linked with it or not known, a symbol no library defines, a file loaded
+    // while the program runs, assembly that names a symbol of this module.
+    std::optional<std::string> otherCode();
     bool openWorld = false;
     std::string openWorldWhy;
     llvm::StringSet<> namedElsewhere;
@@ -1961,6 +1974,45 @@ bool QueueOwnershipAnalysisPass::visibleElsewhere(Operation *symbol, std::string
     return false;
 }
 
+std::optional<std::string> QueueOwnershipAnalysisPass::otherCode() {
+    if (openWorld) return openWorldWhy;
+    if (!namedElsewhereFile.empty()) return std::string("other files are linked with it");
+    // A library of the program's choice may load a plugin, however the
+    // plugin then gets at a queue. Those of C and C++ load none (or none that
+    // knows of queues: a character set, a name service) but by dlopen.
+    if (!otherLibraries.empty()) return "a library it is linked with may load code (" + otherLibraries + ")";
+    RuntimeFiles runtime;
+    std::string assembly;
+    auto look = [&](Attribute a) { a.walk([&](StringAttr text) { assembly += text.getValue().str() + "\n"; }); };
+    if (Attribute file = module->getAttr(cir::CIRDialect::getModuleLevelAsmAttrName())) look(file);
+    module.walk([&](cir::InlineAsmOp op) { look(op.getAsmStringAttr()); });
+    llvm::DenseSet<llvm::StringRef> used;
+    if (auto uses = SymbolTable::getSymbolUses(&module.getBodyRegion()))
+        for (const SymbolTable::SymbolUse &u : *uses) used.insert(u.getSymbolRef().getRootReference().getValue());
+    for (Operation &top : module.getBody()->getOperations()) {
+        auto f = dyn_cast<cir::FuncOp>(top);
+        auto g = dyn_cast<cir::GlobalOp>(top);
+        if (!f && !g) continue;
+        const llvm::StringRef n = f ? f.getSymName() : g.getSymName();
+        const bool here = f ? !f.getBody().empty() || bool(f.getAliasee()) : !g.isDeclaration();
+        if (here && !assembly.empty() && assemblyNames(assembly, n)) return "assembly names " + n.str();
+        // A weak definition is there for another file to replace.
+        const bool missing = f ? (f.getBody().empty() && !f.getAliasee()) ||
+                                     f.getLinkage() == cir::GlobalLinkageKind::WeakAnyLinkage
+                               : g.isDeclaration();
+        if (!missing || n.starts_with("llvm.") || !used.contains(n)) continue;
+        if (n == "dlopen" || n == "dlmopen" || n == "dlsym" || n == "dlvsym") return n.str() + " loads code nobody sees";
+        // The C++ ABI's data on a library's class or a built-in type.
+        const bool abiData = n.starts_with("_ZTVN10__cxxabiv1") || n.starts_with("_ZTVSt") || n.starts_with("_ZTVNSt") ||
+                             n.starts_with("_ZTISt") || n.starts_with("_ZTINSt") || n.starts_with("_ZTTSt") ||
+                             n.starts_with("_ZTTNSt") || (n.starts_with("_ZTI") && n.size() <= 6);
+        const bool librarys = f ? certainlyLibrary(f) || runtime.contains(f)
+                                : abiData || n.starts_with("__") || systemCode(g.getLoc());
+        if (!librarys) return "no file here defines " + llvm::demangle(n.str());
+    }
+    return std::nullopt;
+}
+
 void QueueOwnershipAnalysisPass::poisonEscapes() {
     if (walk->capExceeded()) return;   // every queue is unknown already
     // The shim's queue types that carry a verdict, and where a queue of each
@@ -1977,6 +2029,19 @@ void QueueOwnershipAnalysisPass::poisonEscapes() {
         at.try_emplace(t, k.first);
         // An abstract queue's root is the constructor call that builds it.
         if (k.second != kAbstractOffset) g.sites.push_back(k.first);
+    }
+    // With no other code of the program's, every operation on a queue is in
+    // this module: a library has none, whatever address it holds. One the
+    // walk could not place has made its type unknown already. When it placed
+    // all of a type's on one queue, that queue's threads are all there are,
+    // and nothing a library does with the address can add to them. With
+    // several queues of the type an operation may be on another than the walk
+    // says, if its handle comes back from a library.
+    if (wholeProgram) {
+        llvm::DenseMap<Type, unsigned> queuesOf;
+        for (auto &entry : roots)
+            if (!libraryKeys.contains(entry.first)) ++queuesOf[queueTypeOf(entry.first)];
+        groups.remove_if([&](auto &g) { return queuesOf.lookup(g.first) == 1; });
     }
     if (groups.empty()) return;
     module.walk([&](Operation *op) {
@@ -1997,7 +2062,8 @@ void QueueOwnershipAnalysisPass::poisonEscapes() {
         poisonedTypes.insert(t);
         poisonWhy[t] = "it escapes this translation unit: " + *why;
         at[t]->emitRemark() << "wtc: a queue escapes this translation unit (" << *why
-                            << "); every queue of its type is now unknown";
+                            << "); every queue of its type is now unknown"
+                            << (otherCodeWhy.empty() ? "" : "; it matters because " + otherCodeWhy);
         ++remarks;
     }
 }
@@ -2403,19 +2469,27 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
     // template instance (linkonce) is each unit's own copy: what another
     // unit's copy touches is its own, or a queue that unit could name,
     // which escapes (poisonEscapes).
-    if (openWorld || !namedElsewhere.empty())
-        walk.setCallableElsewhere([this](cir::FuncOp f) {
-            const auto l = f.getLinkage();
-            return f.getSymName() != "main" &&
-                   (l == cir::GlobalLinkageKind::ExternalLinkage || l == cir::GlobalLinkageKind::WeakAnyLinkage ||
-                    l == cir::GlobalLinkageKind::WeakODRLinkage) &&
-                   visibleElsewhere(f);
-        });
+    // So may a library call one that takes the place of its own, operator new
+    // say, whoever else the program is made of.
+    walk.setCallableElsewhere([this](cir::FuncOp f) {
+        const auto l = f.getLinkage();
+        return f.getSymName() != "main" &&
+               (l == cir::GlobalLinkageKind::ExternalLinkage || l == cir::GlobalLinkageKind::WeakAnyLinkage ||
+                l == cir::GlobalLinkageKind::WeakODRLinkage) &&
+               (visibleElsewhere(f) || replacesLibrarys(f));
+    });
     // A pointer read from memory is one of those the walk saw stored there
     // only if the points-to sets know of no other.
-    walk.setLoadCheck([this](Value at, llvm::ArrayRef<Value> stored, llvm::ArrayRef<Attribute> constants) {
-        return pointsTo().holdsOnly(at, stored, constants);
-    });
+    const std::optional<std::string> other = otherCode();
+    wholeProgram = !other;
+    otherCodeWhy = other && !openWorld && namedElsewhereFile.empty() ? *other : "";
+    auto checkLoads = [&](bool on) {
+        if (!on) return walk.setLoadCheck(nullptr);
+        walk.setLoadCheck([this](Value at, llvm::ArrayRef<Value> stored, llvm::ArrayRef<Attribute> constants) {
+            return pointsTo().holdsOnly(at, stored, constants);
+        });
+    };
+    checkLoads(true);
     self = &walk;
     this->walk = &walk;
 
@@ -2546,11 +2620,32 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
         unresolvedPuts.push_back({v.first, v.second, why});
         return true;
     });
-    llvm::SmallVector<llvm::SmallVector<Place, 4>, 32> placesOf;
-    placesOf.reserve(visits.size());
-    for (auto [op, inst] : visits) {
-        placesOf.push_back(walk.resolvePlaces(queueOf(op), inst));
-        for (const Place &pl : placesOf.back())
+    //
+    // Where the program builds one queue of a type, a handle that reads as
+    // that queue can be no other, and the points-to sets, which cost more
+    // than all the rest, are not asked about what it is loaded from.
+    llvm::DenseMap<Type, unsigned> built;
+    if (wholeProgram) {
+        for (auto &[k, t] : keyType)
+            if (t) ++built[t];
+        module.walk([&](cir::CallOp call) {
+            if (!isQueueConstructor(call) || isLibraryCreate(call) || inLibraryBody(call)) return;
+            auto keys = ctorKeys.find(call);
+            if (keys != ctorKeys.end() && !keys->second.empty() && !ctorUnplaced.contains(call)) return;
+            if (auto p = dyn_cast<cir::PointerType>(call.getOperand(0).getType())) built[p.getPointee()] += 2;
+        });
+    }
+    auto onlyOne = [&](Operation *op) { return built.lookup(queueObjectTypeOfOp(op)) == 1; };
+    llvm::SmallVector<llvm::SmallVector<Place, 4>, 32> placesOf(visits.size());
+    for (bool checked : {true, false}) {
+        if (!checked) checkLoads(false);
+        for (auto [vi, visit] : llvm::enumerate(visits))
+            if (onlyOne(visit.first) != checked) placesOf[vi] = walk.resolvePlaces(queueOf(visit.first), visit.second);
+    }
+    checkLoads(true);
+    for (auto [vi, visit] : llvm::enumerate(visits)) {
+        Operation *op = visit.first;
+        for (const Place &pl : placesOf[vi])
             if (pl.root && (pl.unknownIndex || pl.loop) &&
                 elementsHold({pl.root, kElementsOffset}, queueObjectTypeOfOp(op)))
                 elementKeys.insert({pl.root, kElementsOffset});

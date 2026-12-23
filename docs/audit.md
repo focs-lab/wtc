@@ -56,9 +56,18 @@ not compile under any compiler because its move constructor was written
 **What a verdict rests on (23 Dec).** A queue is counted from the walk of
 the module's threads. An operation the walk cannot place makes its type
 unknown, and so does a pointer read from memory that the points-to sets
-know to be written where the walk did not look. And a queue is kept only if
-those sets show that no code outside the module can name it; whatever they
-do not model counts against it.
+know to be written where the walk did not look. When other code of the
+program's may exist, a queue is kept only if those sets also show that no
+such code can name it, and whatever they do not model counts against it.
+Other code is a file linked with the module or, under `-c`, any file; a
+symbol nothing here defines and no system header declares; a file loaded
+with `dlopen`; any library it is linked with but those of C, C++ and the
+compiler, which may load a plugin and hand it a queue (`wtc-cc` tells the
+analysis their names; `wtc-opt` run by hand is told with
+`other-libraries`); assembly that names a symbol of the module. Without
+any, the program is whole: a library may hold a queue's address, but it has
+no operation on one, and it matters only where the program takes a handle
+back from it and builds several queues of the type.
 
 What is taken for granted, and would make a verdict wrong if it failed:
 libraries hold no code compiled from the program's sources or the shim;
@@ -69,18 +78,20 @@ an inline function or class is the same in every file (the one-definition
 rule); a virtual call reaches only functions of the object's vtable; the
 shim's functions hand the queue they are called on to nobody (the note in
 `shim/queue.hpp`, `test/Integration/shim_hands_out_no_queue.cpp`), nor do
-the runtime's calls of the system. An address leaves in values, not in
-decisions: an integer the program converts one to and then uses as an
-index, compares or tests is an escape, unless it keeps only the bits the
-queue's alignment fixes, but the order of two pointers, the bucket a
-library's hash table picks, and tests of bytes a pointer was copied into
+the runtime's calls of the system. Among several files an address leaves in
+values, not in decisions: an integer the program converts one to and then
+uses as an index, compares or tests is an escape, unless it keeps only the
+bits the queue's alignment fixes, but the order of two pointers, the bucket
+a library's hash table picks, and tests of bytes a pointer was copied into
 are taken to tell nobody where a queue is; what is printed on the standard
 output is read back by no file, unless one in sight names `stdout`,
 `freopen` or `dup2`. A call made inside a system header hands a function of
-the program's to nobody unless the models say so. And the program has no
-undefined behaviour of its own, a data race included. What a later search
-finds outside these is a defect; what it finds inside them is this
-paragraph's price.
+the program's to nobody unless the models say so. The libraries of C, C++
+and the compiler load no code that touches a queue, unless the program
+names `dlopen`: what they load by themselves, a character set or a name
+service, knows of none. And the program has no undefined behaviour of its
+own, a data race included. What a later search finds outside these is a
+defect; what it finds inside them is this paragraph's price.
 
 **Known wrong: a thread nobody joins may read what is gone (24 Dec).** An
 element is lent where each destruction of the queue is on the thread that
@@ -106,8 +117,9 @@ assumes of the others, and what it now enforces
 (`test/Transforms/QueueOwnershipAnalysis/escapes.cpp`, `other-units.cpp`,
 `test/Integration/wtc_cc_other_files.cpp`):
 
-- *Enforced, always.* A queue that code outside this unit may name escapes:
-  every queue of its type is unknown and keeps the general-purpose
+- *Enforced where the program has other code* (above; until 23 Dec,
+  always). A queue that code outside this unit may name escapes: every
+  queue of its type is unknown and keeps the general-purpose
   implementation, and a remark says how it gets out. The question is put to
   the points-to sets lifting uses (`PointsTo.h`), in which an operation or
   a function that is not modelled is the outside's, so that a way out
@@ -127,14 +139,16 @@ assumes of the others, and what it now enforces
   linkage returns or writes through a parameter. A function with external
   linkage another unit may call is a root standing for any number of
   threads, as an orphan is, even when this unit calls it too.
-- *Assumed.* A unit with `main`, linked with nothing but `-l` libraries,
-  is the whole program: no other file names its globals or calls its
-  functions, and a library reaches a queue only through what it is
-  handed, which escapes, or through a callback, which is a root for any
-  thread already. `wtc-opt` run by hand on such a unit that is then linked
+- *Assumed.* A unit with `main`, linked with nothing but the libraries of
+  C, C++ and the compiler, is the whole program: no other file names its
+  globals or calls its functions, and a library, which has no operation on a
+  queue, reaches
+  one only through a callback, which is a root for any thread already, or a
+  function the program puts in the place of the library's, which is one
+  too. `wtc-opt` run by hand on such a unit that is then linked
   with other files of the program must be given `open-world=true` or
-  `named-elsewhere`. A shared library loaded with `dlopen`, or a `-l`
-  library built from the program's own sources, is not seen. A call
+  `named-elsewhere`. A `-l` library built from the program's own sources is
+  not seen. A call
   through a pointer is taken to reach this unit's functions or a library
   unless other units share its symbols.
 - *Not covered.* The other passes that run the same walk for questions of

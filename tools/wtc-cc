@@ -63,7 +63,9 @@
 #                      analysis then lets those files name any external
 #                      symbol of this one (open-world), and object files,
 #                      archives and shared objects linked here the symbols
-#                      nm lists for them (named-elsewhere); a C struct's
+#                      nm lists for them (named-elsewhere), and a library
+#                      other than those of C, C++ and the compiler load
+#                      anything (other-libraries); a C struct's
 #                      queue then does not lift, other units seeing it.
 #                      -S, -r and -shared are open-world too: what they
 #                      make is linked later, or loaded, with other code
@@ -171,10 +173,14 @@ while [ $# -gt 0 ]; do
     -T) UNREAD+=("$1 $2"); LINKARGS+=("$1" "$2"); shift 2 ;;
     -T?*|-rdynamic|--export-dynamic|-export-dynamic) UNREAD+=("$1"); LINKARGS+=("$1"); shift ;;
     @*) UNREAD+=("$1"); PASSTHRU+=("$1"); shift ;;
+    --config) UNREAD+=("$1 $2"); PASSTHRU+=("$1" "$2"); shift 2 ;;
+    --config*|-specs=*|--specs=*|--ld-path=*) UNREAD+=("$1"); PASSTHRU+=("$1"); shift ;;
     -*) PASSTHRU+=("$1"); shift ;;
     *) UNREAD+=("$1"); LINKARGS+=("$1"); shift ;;
   esac
 done
+# clang edits its command line by this variable.
+[ -z "${CCC_OVERRIDE_OPTIONS:-}" ] || UNREAD+=("CCC_OVERRIDE_OPTIONS=$CCC_OVERRIDE_OPTIONS")
 [ ${#SRCS[@]} -gt 0 ] || { echo "wtc-cc: no source file" >&2; exit 2; }
 SRC=${SRCS[0]}
 LANG_C=0
@@ -223,6 +229,7 @@ step() { # name, command...
 # with object files, archives or shared objects, it shares with them the
 # symbols they define or reference, which nm lists; without nm, any.
 QOA=--queue-ownership-analysis
+TESTLIB=()
 if (( COMPILE_ONLY )); then
   QOA=--queue-ownership-analysis=open-world=true
 else
@@ -231,7 +238,10 @@ else
   # libraries -l names in a -L directory. A library -l finds in the
   # system's directories is taken to hold no code compiled from the
   # program (the contract, docs/lifting.md); one found nowhere, and any
-  # argument the driver does not read, may link anything: open world.
+  # argument the driver does not read, may link anything: open world. But
+  # any library may load code that is the program's, a plugin, and hand it a
+  # queue; only those of C, C++ and the compiler are known to load none
+  # unless the program asks (dlopen, which the analysis looks for).
   OTHERS=(); LDIRS=()
   for a in "${LINKARGS[@]}"; do case "$a" in -L?*) LDIRS+=("${a#-L}") ;; esac; done
   # -L directories given inside -Wl, and LIBRARY_PATH's, which the
@@ -243,6 +253,11 @@ else
   IFS=: read -r -a lpath <<< "${LIBRARY_PATH:-}"
   for d in "${lpath[@]}"; do [ -n "$d" ] && LDIRS+=("$d"); done
   SYSDIRS=(/usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu /usr/lib64 /lib64 /usr/lib /lib)
+  # The tests' stand-in for a library installed there.
+  if [ -n "${WTC_CC_TEST_SYSDIR:-}" ]; then
+    SYSDIRS+=("$WTC_CC_TEST_SYSDIR"); TESTLIB=("-L$WTC_CC_TEST_SYSDIR" "-Wl,-rpath,$WTC_CC_TEST_SYSDIR")
+  fi
+  LOADERS=()
   find_lib() { # -lNAME or -l:FILE
     local lib=${1#-l} c d found="" cands
     cands=("lib$lib.so" "lib$lib.a"); [[ $lib == :* ]] && cands=("${lib#:}")
@@ -250,6 +265,11 @@ else
     if [ -n "$found" ]; then OTHERS+=("$found"); return; fi
     for d in "${SYSDIRS[@]}"; do for c in "${cands[@]}"; do [ -z "$found" ] && [ -e "$d/$c" ] && found="$d/$c"; done; done
     [ -n "$found" ] || UNREAD+=("$1")
+    case "$lib" in
+      c|m|dl|rt|pthread|atomic|util|resolv|stdc++|stdc++fs|stdc++exp|c++|c++abi|unwind|gcc|gcc_s|gcc_eh|\
+      asan|tsan|ubsan|lsan|hwasan|clang_rt.*|gomp|omp|iomp5) ;;
+      *) LOADERS+=("$lib") ;;
+    esac
   }
   for a in "${LINKARGS[@]}"; do
     case "$a" in
@@ -301,6 +321,8 @@ else
       echo "wtc-cc: cannot list the symbols of ${OTHERS[*]}; any symbol of $SRC may be named there" >&2
       QOA=--queue-ownership-analysis=open-world=true
     fi
+  elif (( ${#LOADERS[@]} )); then
+    QOA="--queue-ownership-analysis=other-libraries=$(IFS=+; echo "${LOADERS[*]}")"
   fi
 fi
 # The lifting of the program's own queues, C++ or C, sees what the analysis
@@ -477,9 +499,9 @@ if (( TSAN )); then
   LINKXX=${WTC_TSAN_CXX:-$(command -v clang++-18 || command -v clang++ || echo clang++)}
   "$CLANGXX" "${BACKFLAGS[@]}" -fsanitize=thread -mllvm -force-attribute=sanitize_thread \
     -c "$WORK/$base.ll" -o "$( (( COMPILE_ONLY )) && echo "$OUT" || echo "$WORK/$base.o")"
-  (( COMPILE_ONLY )) || "$LINKXX" -fsanitize=thread "$WORK/$base.o" "${RTOBJ[@]}" "${LINKARGS[@]}" -o "$OUT" -pthread
+  (( COMPILE_ONLY )) || "$LINKXX" -fsanitize=thread "$WORK/$base.o" "${RTOBJ[@]}" "${LINKARGS[@]}" "${TESTLIB[@]}" -o "$OUT" -pthread
 elif (( COMPILE_ONLY )); then
   step backend "$CLANGXX" "${BACKFLAGS[@]}" -c "$WORK/$base.ll" -o "$OUT"
 else
-  step backend "$CLANGXX" "${BACKFLAGS[@]}" "$WORK/$base.ll" "${RTOBJ[@]}" "${LINKARGS[@]}" -o "$OUT" -pthread
+  step backend "$CLANGXX" "${BACKFLAGS[@]}" "$WORK/$base.ll" "${RTOBJ[@]}" "${LINKARGS[@]}" "${TESTLIB[@]}" -o "$OUT" -pthread
 fi

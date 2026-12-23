@@ -409,7 +409,8 @@ A reviewer should see each soundness obligation and the lemma it serves.
   here were counted from what was in sight, and a missed thread there
   breaks Lemma 6 as any other does. Now the last always escapes, and where
   other units may name this one's symbols the first is a root as well and
-  the second escapes; a unit with `main` linked with nothing else is still
+  the second escapes; a unit with `main`, linked with no library but C's and
+  C++'s, is still
   taken for the whole program (`docs/audit.md`, "Still open").
 - **Objects the walk cannot place.** A queue member reached through a
   pointer the walk cannot follow is keyed by its record type and offset,

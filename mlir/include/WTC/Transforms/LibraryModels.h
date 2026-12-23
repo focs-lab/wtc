@@ -66,6 +66,10 @@ LibModel libraryModel(cir::FuncOp g);
 // language standards). An `lseek` or `rte_free` the program declares itself
 // may be its own.
 bool certainlyLibrary(cir::FuncOp g);
+// Whether a library may call a function the program defines, by its name: one
+// the language lets a program replace (operator new), or one defined in the
+// place of a library's own.
+bool replacesLibrarys(cir::FuncOp g);
 
 // Whether an operation comes from the system's headers (the C library's,
 // libstdc++'s, the compiler's own).

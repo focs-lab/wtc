@@ -221,7 +221,15 @@ public:
     // does not, the pointer is unresolved. Set before run(); without it the
     // list is taken for complete.
     using ListedFn = std::function<bool(Value at, llvm::ArrayRef<Value> stored, llvm::ArrayRef<Attribute> constants)>;
-    void setLoadCheck(ListedFn listed) { listed_ = std::move(listed); }
+    // Set again, or to nothing, what was resolved under the other is
+    // forgotten.
+    void setLoadCheck(ListedFn listed) {
+        listed_ = std::move(listed);
+        listedAt_.clear();
+        fieldCandidates_.clear();
+        globalCandidates_.clear();
+        slotCandidates_.clear();
+    }
 
     // The root object a handle refers to -- a cir.global, a cir.alloca, or
     // the cir.call that allocated it -- resolved through the chain of call
