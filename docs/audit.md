@@ -81,7 +81,12 @@ assumes of the others, and what it now enforces
   `pthread_key_create` and `pthread_atfork`. An address on the standard
   output is read back by no file of the program, unless a file names
   `stdout`, `freopen` or `dup2`, or not all files are known; one printed
-  anywhere else, `stderr` included, is an escape.
+  anywhere else, `stderr` included, is an escape. An address leaves in
+  values, not in decisions: an integer the program converts one to and then
+  uses as an index, compares or tests is an escape -- unless it keeps only
+  the bits the queue's alignment fixes -- but the order of two
+  pointers, the bucket a library's hash table picks, and tests of bytes a
+  pointer was copied into are assumed to tell nobody where a queue is.
 - *Enforced where other units share this one's symbols.* That is a unit
   compiled with `wtc-cc -c` (`open-world`); a unit without `main`, unless
   the rest of the program is listed; and, for the symbols they name, the

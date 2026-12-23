@@ -228,6 +228,13 @@ struct ObjectGroup {
 //   - text on the standard output, an address among it, names nothing, as
 //     long as the files are known and none names stdout, freopen or dup2.
 //
+// An address is followed through values. An integer the program
+// converts one to, and then uses as an index, compares or tests, names the
+// object, since what it picks spells the address and holds nothing the sets
+// follow.
+// A comparison of pointers, and what library code does with an address, are
+// taken to tell nobody.
+//
 // An answer the sets cannot give -- the budget spent, a set grown to
 // "anything", an object the solution does not know -- is a reason too.
 

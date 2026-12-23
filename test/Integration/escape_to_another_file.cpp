@@ -10,13 +10,14 @@
 // queue it is pushed to runs (ELEMENT), a distance between two objects
 // (DISTANCE), assembly at file scope that names the queue (ASSEMBLY), text
 // printed to a file (PRINTED) or to a standard output that is one
-// (REOPENED). Each was found specialised to a ring with
+// (REOPENED), or spelled by what its bits pick: digits out of a table
+// (DIGITS), a bit set or not (BITS). Each was found specialised to a ring with
 // one producer, which lost elements. The analysis asks the points-to sets
 // instead, in which what is not modelled is the outside's. With nothing
 // handed over (NONE), the same two files keep the specialisation, with the
-// queue's address on the standard output and with assembly that names
-// another symbol. A weak function compiled with -c may be replaced by the
-// other file's (WEAK).
+// queue's address on the standard output, a check of its alignment, and
+// assembly that names another symbol. A weak function compiled with -c may
+// be replaced by the other file's (WEAK).
 //
 // RUN: %clangxx -std=c++17 -I%shim -O1 -DBASE -c %S/Inputs/escape_to_another_file.cpp -o %t.base.o
 // RUN: %wtc_cc -O1 -DBASE %s %t.base.o -o %t.base.exe 2>&1 | FileCheck %s --check-prefixes=ESCAPES,TO-BASE
@@ -57,6 +58,12 @@
 // RUN: %clangxx -std=c++17 -I%shim -O1 -DREOPENED -c %S/Inputs/escape_to_another_file.cpp -o %t.reopened.o
 // RUN: %wtc_cc -O1 -DREOPENED %s %t.reopened.o -o %t.reopened.exe 2>&1 | FileCheck %s --check-prefix=ESCAPES
 // RUN: %t.reopened.exe %t.address2
+// RUN: %clangxx -std=c++17 -I%shim -O1 -DDIGITS -c %S/Inputs/escape_to_another_file.cpp -o %t.digits.o
+// RUN: %wtc_cc -O1 -DDIGITS %s %t.digits.o -o %t.digits.exe 2>&1 | FileCheck %s --check-prefixes=ESCAPES,TO-BITS
+// RUN: %t.digits.exe
+// RUN: %clangxx -std=c++17 -I%shim -O1 -DBITS -c %S/Inputs/escape_to_another_file.cpp -o %t.bits.o
+// RUN: %wtc_cc -O1 -DBITS %s %t.bits.o -o %t.bits.exe 2>&1 | FileCheck %s --check-prefixes=ESCAPES,TO-BITS
+// RUN: %t.bits.exe
 // RUN: %clangxx -std=c++17 -I%shim -O1 -DWEAK -c %S/Inputs/escape_to_another_file.cpp -o %t.weak.o
 // RUN: %wtc_cc -O1 -DWEAK -c %s -o %t.weak.main.o 2>&1 | FileCheck %s --check-prefix=ESCAPES
 // RUN: %clangxx %t.weak.main.o %t.weak.o -pthread -o %t.weak.exe && %t.weak.exe
@@ -68,6 +75,7 @@
 // TO-BASE-SAME: hand_over() hands a value that may point to it to submit(node*), which has no body here
 // TO-HASH-SAME: std::hash<key>::operator()(key const&) const, which has no body here
 // TO-HANDLER-SAME: report() throws a value that may point to it
+// TO-BITS-SAME: {{main|hand_over\(\)}} decides by the bits of a value that may point to it
 // TO-ASSEMBLY-SAME: assembly names the global
 // ESCAPES: remark: wtc: queue @_ZL1q: unknown
 // KEPT-NOT: escapes this translation unit
@@ -75,6 +83,7 @@
 
 #include "queue.hpp"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -163,6 +172,23 @@ static void hand_over() {
     std::fflush(stdout);
     start(path);
 }
+#elif defined(DIGITS)
+void start(const char *);
+static void hand_over() {
+    auto bits = reinterpret_cast<std::uintptr_t>(&q);
+    char text[17] = {};
+    for (int i = 15; i >= 0; --i, bits >>= 4) text[i] = "0123456789abcdef"[bits & 15];
+    start(text);
+}
+#elif defined(BITS)
+void start(const bool *);
+static void hand_over() {
+    auto bits = reinterpret_cast<std::uintptr_t>(&q);
+    bool set[64] = {};
+    for (int i = 0; i < 64; ++i)
+        if (bits >> i & 1) set[i] = true;
+    start(set);
+}
 #elif defined(WEAK)
 __attribute__((weak)) void start(void *) {}
 static void hand_over() { start(&q); }
@@ -170,6 +196,7 @@ static void hand_over() { start(&q); }
 void start(void *);
 static void hand_over() {
     std::printf("%p\n", static_cast<void *>(&q));
+    if (reinterpret_cast<std::uintptr_t>(&q) % alignof(ints)) return;
     __asm__ volatile("# not_ZL1q");
     start(nullptr);
 }

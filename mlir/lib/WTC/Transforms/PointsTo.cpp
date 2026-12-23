@@ -472,6 +472,34 @@ private:
         return handed(where(f) + " prints a value that may point to it with " + name);
     }
     bool stdoutMoved();
+    // An integer the program's code decides by: an index, a comparison, a
+    // truth value. What it picks -- a digit out of a table, a bit set or not
+    // -- spells the address the integer was made from, and no value the sets
+    // follow carries it, so deciding by one names the object. Of the objects
+    // the integer's set holds, only those whose address the program's own
+    // code converts to an integer: a set holds others that were merely kept
+    // in the same memory. Not in library code, whose hash tables pick a
+    // bucket and tell nobody.
+    void decidesBy(Value v, cir::FuncOp f) {
+        Type t = v.getType();
+        if (auto lanes = dyn_cast<cir::VectorType>(t)) t = lanes.getElementType();
+        if (topologyQuery && isa<cir::IntType>(t) && programCode(f)) decisions.push_back({v, visiting});
+    }
+    // How many low bits of an integer its value is made of alone: what an
+    // alignment check keeps of an address (`p % 64`, `p & 63`); 64 for any
+    // other.
+    static unsigned lowBits(Value v);
+    // The bits an object's alignment fixes to zero: they tell nothing.
+    unsigned alignedBits(Object o);
+    llvm::DenseMap<Object, unsigned> alignments;
+    bool programCode(cir::FuncOp f) {
+        return visiting && !systemCode(visiting->getLoc()) && !(f && runtimeFiles.contains(f));
+    }
+    std::vector<std::pair<Value, Operation *>> decisions;
+    Node programExposed = kNone;
+    llvm::DenseSet<std::pair<Node, Loc>> decided;
+    // Name what the decisions tell. Whether anything was added.
+    bool addDecisions();
     std::optional<bool> stdoutMoves;
     // An operation of the dialect.
     void dialectOp(Operation *op, cir::FuncOp f);
@@ -1092,6 +1120,69 @@ bool PointsTo::Builder::addDistances() {
                     added = true;
                 }
         }
+    }
+    return added;
+}
+
+unsigned PointsTo::Builder::lowBits(Value v) {
+    auto constant = [](Value c) -> std::optional<uint64_t> {
+        auto k = c.getDefiningOp<cir::ConstantOp>();
+        auto i = k ? dyn_cast<cir::IntAttr>(k.getValue()) : cir::IntAttr();
+        if (!i || i.getValue().getActiveBits() > 63) return std::nullopt;
+        return i.getValue().getZExtValue();
+    };
+    while (auto c = v.getDefiningOp<cir::CastOp>()) {
+        if (c.getKind() != cir::CastKind::integral) return 64;
+        v = c.getSrc();
+    }
+    std::optional<uint64_t> mask;
+    if (auto a = v.getDefiningOp<cir::AndOp>()) {
+        mask = constant(a.getRhs());
+        if (!mask) mask = constant(a.getLhs());
+    } else if (auto r = v.getDefiningOp<cir::RemOp>()) {
+        mask = constant(r.getRhs());
+        if (mask && !llvm::isPowerOf2_64(*mask)) mask.reset();
+        if (mask) --*mask;
+    }
+    // Of the address itself, not of what a shift moved down.
+    Value from = v.getDefiningOp() && mask ? v.getDefiningOp()->getOperand(0) : Value();
+    while (from && from.getDefiningOp<cir::CastOp>()) {
+        auto c = from.getDefiningOp<cir::CastOp>();
+        if (c.getKind() == cir::CastKind::ptr_to_int) return 64 - llvm::countl_zero(*mask);
+        from = c.getSrc();
+    }
+    return 64;
+}
+
+unsigned PointsTo::Builder::alignedBits(Object o) {
+    if (alignments.empty()) {
+        for (cir::GlobalOp g : module.getOps<cir::GlobalOp>())
+            if (auto a = g.getAlignment()) alignments[globalObject(g.getSymName())] = llvm::Log2_64(*a);
+        for (auto &[op, slot] : allocas) alignments[slot] = llvm::Log2_64(cast<cir::AllocaOp>(op).getAlignment());
+    }
+    return alignments.lookup(o);
+}
+
+bool PointsTo::Builder::addDecisions() {
+    if (programExposed == kNone) return false;
+    llvm::DenseSet<Object> converted;
+    for (Loc l : s.pointsTo(programExposed))
+        if (l != s.anything && !isMade(l)) converted.insert(s.objectOf(l));
+    bool added = false;
+    for (auto &[value, op] : decisions) {
+        const Node v = node(value);
+        const unsigned kept = lowBits(value);
+        llvm::SmallVector<Loc, 8> told;
+        for (Loc l : s.pointsTo(v))
+            if (l != s.anything && converted.contains(s.objectOf(l)) &&
+                alignedBits(s.objectOf(l)) < kept && decided.insert({v, l}).second)
+                told.push_back(l);
+        if (told.empty()) continue;
+        visiting = op;
+        const Node outsides =
+            handed(where(op->getParentOfType<cir::FuncOp>()) + " decides by the bits of a value that may point to it");
+        for (Loc l : told) s.addressOf(outsides, l);
+        added = true;
     }
     return added;
 }
@@ -2219,6 +2310,9 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
         return;
     }
     if (isa<cir::PtrDiffOp>(op)) return;
+    if (isa<cir::CmpOp, cir::VecCmpOp, cir::MemSetOp>(op))
+        for (Value v : op->getOperands()) decidesBy(v, f);
+    if (auto sw = dyn_cast<cir::SwitchOp>(op)) decidesBy(sw.getCondition(), f);
     // Operations that read or write no address through what they are
     // handed, and make none.
     if (isa<cir::CmpOp, cir::LifetimeStartOp, cir::LifetimeEndOp, cir::ConditionOp, cir::MemSetOp, cir::VAEndOp,
@@ -2334,6 +2428,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
         case cir::CastKind::ptr_to_bool:
         case cir::CastKind::int_to_bool:
         case cir::CastKind::float_to_bool:
+            decidesBy(c.getSrc(), f);
             return;
         case cir::CastKind::int_to_ptr:
             // Any byte of what the integer was made from, and, since an
@@ -2347,6 +2442,10 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
             if (!topologyQuery || !(f && runtimeFiles.contains(f))) s.fieldAnywhere(exposedNode(), result());
             return s.fieldAnywhere(N(c.getSrc()), result());
         case cir::CastKind::ptr_to_int:
+            if (topologyQuery && programCode(f)) {
+                if (programExposed == kNone) programExposed = s.addNode();
+                s.copy(N(c.getSrc()), programExposed);
+            }
             s.copy(N(c.getSrc()), exposedNode());
             return s.copy(N(c.getSrc()), result());
         default:
@@ -2400,6 +2499,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
         return s.field(base, result(), int64_t(memberOffset(r, gm.getIndex())));
     }
     if (auto ps = dyn_cast<cir::PtrStrideOp>(op)) {
+        decidesBy(ps.getStride(), f);
         auto pt = dyn_cast<cir::PointerType>(ps.getBase().getType());
         Type e = pt ? pt.getPointee() : Type();
         auto i = dyn_cast_or_null<cir::IntType>(e);
@@ -2413,6 +2513,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
         return s.stride(N(ps.getBase()), result(), bytes, bytes && reinterprets(ps.getBase()));
     }
     if (auto ge = dyn_cast<cir::GetElementOp>(op)) {
+        decidesBy(ge.getIndex(), f);
         s.copy(N(ge.getBase()), result());
         return s.stride(N(ge.getBase()), result(), false);
     }
@@ -2811,6 +2912,7 @@ void PointsTo::Builder::build() {
     for (bool changed = true; changed;) {
         changed = releaseHeld();
         changed |= addDistances();
+        changed |= addDecisions();
         changed |= abiPass();
         if (changed) s.solve();
     }

@@ -3,7 +3,9 @@
 #include "queue.hpp"
 
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <thread>
@@ -65,6 +67,14 @@ void start(const char *path) {
     std::FILE *f = std::fopen(path, "r");
     if (std::fscanf(f, "%p", &p) == 1) push_from_here(p);
     std::fclose(f);
+}
+#elif defined(DIGITS)
+void start(const char *text) { push_from_here(reinterpret_cast<void *>(std::strtoull(text, nullptr, 16))); }
+#elif defined(BITS)
+void start(const bool *set) {
+    std::uintptr_t bits = 0;
+    for (int i = 0; i < 64; ++i) bits |= std::uintptr_t(set[i]) << i;
+    push_from_here(reinterpret_cast<void *>(bits));
 }
 #elif defined(NONE)
 void start(void *) {}
