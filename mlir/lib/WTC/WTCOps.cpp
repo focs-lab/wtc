@@ -112,7 +112,7 @@ LogicalResult QueuePopOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
                                   getTimeout() ? "pop_wait_for" : "pop_wait", expectedArgs, symbolTable);
     return verifyFallbackImpl(*this, getFallbackImplAttr(),
                               getTransfer() ? "wtc_queue_try_pop_into" : "wtc_queue_try_pop",
-                              "try_pop", expectedArgs, symbolTable);
+                              getTransfer() ? "try_pop_into" : "try_pop", expectedArgs, symbolTable);
 }
 
 LogicalResult QueuePushOp::verify() {

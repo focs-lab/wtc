@@ -249,3 +249,20 @@ module {
     cir.return
   }
 }
+
+// -----
+
+// A transfer is an operation of its own: a substitute for it takes the
+// program's object after the queue, where one for try_pop() takes the
+// return slot before it, so one cannot stand in for the other.
+!s32i = !cir.int<s, 32>
+!q = !cir.struct<"q" {data !s32i}>
+module {
+  cir.func private @spsc_try_pop(!cir.ptr<!q>, !cir.ptr<!s32i>) -> !cir.bool [#cir.annotation<"wtc_impl_spsc_try_pop">]
+  cir.func @transfer_lowers_to_try_pop(%qp: !cir.ptr<!q>, %obj: !cir.ptr<!s32i>) {
+    %h = builtin.unrealized_conversion_cast %qp : !cir.ptr<!q> to !wtc.queue<!q>
+    // expected-error @+1 {{fallback_impl @spsc_try_pop is not annotated wtc_queue_try_pop_into or wtc_impl_*_try_pop_into}}
+    "wtc.queue_pop"(%h, %obj) {fallback_impl = @spsc_try_pop, transfer} : (!wtc.queue<!q>, !cir.ptr<!s32i>) -> !cir.bool
+    cir.return
+  }
+}
