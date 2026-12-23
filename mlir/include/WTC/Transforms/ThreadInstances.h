@@ -387,6 +387,9 @@ public:
     bool runsOnce(cir::FuncOp f) const;
 
     bool capExceeded() const { return capExceeded_; }
+    // Whether an indirect call is a std::thread invoker's, every target of
+    // which the walk resolved to a function with a body here.
+    bool resolvesInvoke(cir::CallOp call);
     unsigned cap() const { return cap_; }
     unsigned remarks() const { return remarks_; }
     size_t instances() const { return instances_.size(); }

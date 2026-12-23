@@ -751,6 +751,13 @@ static bool takesAddress(const SymbolTable::SymbolUse &use, bool resolvedRun, co
     return true;                            // a global initializer, a vtable, anything else
 }
 
+bool ThreadInstanceWalk::resolvesInvoke(cir::CallOp call) {
+    computeInvokeTargets();
+    auto it = invokeTargets_.find(call->getParentOfType<cir::FuncOp>().getOperation());
+    return it != invokeTargets_.end() && !it->second.unresolved && !it->second.funcs.empty() &&
+           llvm::none_of(it->second.funcs, [](Operation *f) { return cast<cir::FuncOp>(f).getBody().empty(); });
+}
+
 bool ThreadInstanceWalk::isAddressTaken(cir::FuncOp f) {
     if (!addressTaken_) {
         addressTaken_.emplace();

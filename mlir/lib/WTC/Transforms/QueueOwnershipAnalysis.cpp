@@ -1823,12 +1823,18 @@ void QueueOwnershipAnalysisPass::poisonEscapes() {
     // Functions with no body here that cannot hand a queue to anyone: they
     // touch only the bytes they are handed, allocate or free them, start
     // a thread whose entry the walk follows, or run a destructor at exit.
+    // Printing an address, as the runtimes' own error messages do, hands
+    // it to nobody.
+    auto printsOnly = [](llvm::StringRef n) {
+        return n == "printf" || n == "fprintf" || n == "snprintf" || n == "vfprintf" || n == "puts" || n == "fputs";
+    };
     auto harmless = [&](cir::FuncOp callee) {
         const llvm::StringRef n = callee.getSymName();
         return getSemanticKind(callee) != SemanticOpKind::Unknown || isLibraryFunction(callee) ||
                isAllocator(callee) || touchesOnlyItsArguments(callee) || isCQueueRuntime(callee) || n == "free" ||
                n.starts_with("_ZdlPv") || n.starts_with("_ZdaPv") || n == "__cxa_atexit" ||
-               n == "__cxa_thread_atexit" || n == "__cxa_thread_atexit_impl" || shimOrStd(n);
+               n == "__cxa_thread_atexit" || n == "__cxa_thread_atexit_impl" || shimOrStd(n) ||
+               printsOnly(n);
     };
     for (Type t : types) {
         // Whether a value of this type is, holds, or points to a queue of
@@ -2014,6 +2020,15 @@ void QueueOwnershipAnalysisPass::poisonEscapes() {
             auto f = gg ? module.lookupSymbol<cir::FuncOp>(gg.getName()) : cir::FuncOp();
             return f && f.getBody().empty() && !harmless(f) ? f : cir::FuncOp();
         };
+        // A caller's name says nothing about what it hands over: the shim and
+        // the standard library's templates run the program's constructors and
+        // call what it gives them (std::make_unique<T>(&q)), and a static's
+        // initialiser is code like any other. Only the callee's name
+        // exempts (harmless).
+        auto handsOver = [&](Operation *op) {
+            auto in = op->getParentOfType<cir::FuncOp>();
+            return in && !isLibraryFunction(in);
+        };
         auto inProgram = [&](Operation *op) {
             auto in = op->getParentOfType<cir::FuncOp>();
             return in && !isLibraryFunction(in) && !shimOrStd(in.getSymName()) &&
@@ -2023,10 +2038,12 @@ void QueueOwnershipAnalysisPass::poisonEscapes() {
         module.walk([&](cir::GetGlobalOp gg) {
             if (takenOutside || !inProgram(gg)) return;
             auto f = module.lookupSymbol<cir::FuncOp>(gg.getName());
+            // One that takes no argument (abort) is handed nothing.
+            if (f && f.getFunctionType().getInputs().empty() && !f.getFunctionType().isVarArg()) return;
             if (f && f.getBody().empty() && !harmless(f) && !f.getSymName().starts_with("__")) takenOutside = f;
         });
         module.walk([&](cir::CallOp call) {
-            if (!inProgram(call)) return WalkResult::advance();
+            if (!handsOver(call)) return WalkResult::advance();
             cir::FuncOp callee = lookupCallee(call);
             auto args = call.getArgOperands();
             if (callee && callee.getBody().empty() && !harmless(callee) && llvm::any_of(args, reaches)) {
@@ -2043,6 +2060,7 @@ void QueueOwnershipAnalysisPass::poisonEscapes() {
                     return WalkResult::interrupt();
                 }
             if (!callee && call.isIndirect() && (openWorld || !namedElsewhere.empty() || takenOutside) &&
+                !walk->resolvesInvoke(call) &&
                 llvm::any_of(args, reaches)) {
                 at = call;
                 why = takenOutside ? "it is handed to a call through a pointer, which may reach " +
