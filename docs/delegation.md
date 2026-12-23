@@ -413,14 +413,18 @@ remark: wtc: delegated section <function> #<n> on <mutex> not delegated: (<c>) <
   exception being handled is the thread's); no pointer into a segment
   (`%fs`, an address space of the target's); no register that inline
   assembly hands out without writing it, and none bound to the stack or
-  the frame; no floating point compiled to respect the thread's rounding
-  mode (`-frounding-math`, strict exceptions, `FENV_ACCESS`); no thread
-  started, unless `assume-uniform-threads` (below); in the section's own
-  code, no stack memory of run-time size (a variable-length array,
-  `alloca`, a stack save or restore), which would be on the server's stack
-  and gone before the code after the unlock reads it. The global `operator
-  new` and `operator delete` are allowed: a failure throws, which (b)
-  covers.
+  the frame; in a function the section calls, no local variable's address
+  made a number, subtracted from or ordered against an address of anything
+  else, by itself or in a function it is handed to (a guard against deep
+  recursion measures from the client's stack; `std::less` on pointers,
+  which asks whether two ranges overlap, is let through); no floating
+  point compiled to respect the thread's rounding mode (`-frounding-math`,
+  strict exceptions, `FENV_ACCESS`); no thread started, unless
+  `assume-uniform-threads` (below); in the section's own code, no stack
+  memory of run-time size (a variable-length array, `alloca`, a stack save
+  or restore), which would be on the server's stack and gone before the
+  code after the unlock reads it. The global `operator new` and `operator
+  delete` are allowed: a failure throws, which (b) covers.
 - **(b) It is one section.** One entry, its lock; every path from the lock
   reaches an unlock of the same mutex, of the same object, without
   returning from the function, without taking the mutex again, and without
@@ -555,6 +559,9 @@ marked sound only refuses more.
   have. Off by default; LevelDB needs it, since its first compaction
   starts the background thread from `Get`'s second section, and that
   thread handles no signal.
+- **A callee's stack is measured where the pass looks:** by the address of
+  a local variable, in the function that has it or in one it is handed to.
+  An address first kept in memory and measured from there is not seen.
 - **The server is scheduled.** A client waits for it (above).
 
 ### Known limitations

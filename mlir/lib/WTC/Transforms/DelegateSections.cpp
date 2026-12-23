@@ -30,12 +30,13 @@
 //
 //   (a) it cannot tell which thread runs it: no thread-local storage, no
 //       errno, no thread id, signal state, affinity, thread name,
-//       cancellation state, thread CPU clock, stack frame address, segment
-//       register or exception being handled, no thread started (unless
-//       assume-uniform-threads says the program does not depend on such a
-//       thread's attributes), no allocation by the C library's malloc,
-//       which reports failure through errno, and, in the section itself,
-//       no stack memory of run-time size;
+//       cancellation state, thread CPU clock, stack frame address or
+//       measure of the stack's depth, segment register or exception being
+//       handled, no thread started (unless assume-uniform-threads says the
+//       program does not depend on such a thread's attributes), no
+//       allocation by the C library's malloc, which reports failure
+//       through errno, and, in the section itself, no stack memory of
+//       run-time size;
 //   (b) it is a section: one entry, the lock; every path from it reaches
 //       an unlock of the mutex without leaving the function, taking the
 //       mutex again or unwinding; no exception can leave it, and it does
@@ -621,6 +622,7 @@ private:
     bool uniformThreads, resolveVirtual;
     VirtualCallees virtuals;
     std::optional<std::string> allocatorHook;
+    llvm::DenseMap<std::pair<Operation *, unsigned>, bool> numbered;
     llvm::DenseMap<Operation *, std::optional<std::string>> memo;
     llvm::DenseSet<Operation *> inProgress;
     bool metCycle = false;
@@ -653,7 +655,9 @@ private:
         }
         if (!found)
             g.walk([&](Operation *o) {
-                if (auto r = local(o)) {
+                auto r = local(o);
+                if (!r) r = measuresStack(o);
+                if (r) {
                     // The chain of calls, outermost first.
                     size_t at = r->find(" (through ");
                     std::string here = nameOf(g.getSymName()).ok ? shortName(g) : llvm::demangle(g.getSymName().str());
@@ -667,6 +671,120 @@ private:
         if (!metCycle || found) memo[g.getOperation()] = found;
         metCycle = outerCycle || metCycle;
         return found;
+    }
+
+    // The variable an address is in, by the casts and steps to it.
+    static cir::AllocaOp variableOf(Value v) {
+        for (unsigned guard = 0; v && guard < 64; ++guard) {
+            v = traceToRoot(v);
+            Operation *d = v.getDefiningOp();
+            if (!d) return {};
+            if (auto a = dyn_cast<cir::AllocaOp>(d)) return a;
+            auto c = dyn_cast<cir::CastOp>(d);
+            if (isa<cir::GetMemberOp, cir::GetElementOp, cir::PtrStrideOp, cir::BaseClassAddrOp>(d) ||
+                (c && isa<cir::PointerType>(c.getSrc().getType())))
+                v = d->getOperand(0);
+            else return {};
+        }
+        return {};
+    }
+
+    // Whether a pointer stays in one variable: is an address in it, or was
+    // set only to such ones, or handed back by a call that was given one (a
+    // search in a buffer).
+    static bool within(Value v, cir::AllocaOp a) {
+        llvm::SmallVector<Value, 4> work{v};
+        llvm::DenseSet<Value> seen;
+        while (!work.empty()) {
+            Value x = work.pop_back_val();
+            if (!seen.insert(x).second || variableOf(x) == a) continue;
+            Operation *d = x.getDefiningOp();
+            if (!d) return false;
+            if (auto ld = dyn_cast<cir::LoadOp>(d)) {
+                auto slot = ld.getAddr().getDefiningOp<cir::AllocaOp>();
+                if (!slot) return false;
+                for (Operation *u : slot->getUsers()) {
+                    if (auto st = dyn_cast<cir::StoreOp>(u); st && st.getAddr() == slot.getResult())
+                        work.push_back(st.getValue());
+                    else if (!isa<cir::LoadOp, cir::LifetimeStartOp, cir::LifetimeEndOp>(u)) return false;
+                }
+                continue;
+            }
+            if (auto c = dyn_cast<cir::CallOp>(d)) {
+                if (llvm::none_of(c.getOperands(), [&](Value o) {
+                        return isa<cir::PointerType>(o.getType()) && variableOf(o) == a;
+                    }))
+                    return false;
+                continue;
+            }
+            if (isa<cir::CastOp, cir::PtrStrideOp, cir::GetElementOp, cir::GetMemberOp, cir::BaseClassAddrOp>(d)) {
+                work.push_back(d->getOperand(0));
+                continue;
+            }
+            if (isa<cir::IncOp, cir::DecOp>(d)) {
+                work.push_back(d->getOperand(0));
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    // Whether a function makes a number of the address its parameter i
+    // holds, by itself or in what it hands it to. The standard library's
+    // comparisons of pointers (std::less) do, and answer only which of two
+    // comes first, which its containers ask to tell whether two ranges
+    // overlap.
+    bool numbers(cir::FuncOp f, unsigned i) {
+        if (!hasBody(f) || i >= f.getBody().front().getNumArguments()) return false;
+        auto [it, fresh] = numbered.try_emplace({f, i}, false);
+        if (!fresh) return it->second;
+        const std::string name = llvm::demangle(f.getSymName().str());
+        for (StringRef p : {"std::less<", "std::less_equal<", "std::greater<", "std::greater_equal<"})
+            if (StringRef(name).starts_with(p)) return false;
+        const Value param = f.getBody().front().getArgument(i);
+        bool found = false;
+        f.walk([&](Operation *o) {
+            if (auto c = dyn_cast<cir::CastOp>(o); c && c.getKind() == cir::CastKind::ptr_to_int)
+                found = traceToRoot(c.getSrc()) == param;
+            if (auto c = dyn_cast<cir::CallOp>(o))
+                if (cir::FuncOp t = lookupCallee(c))
+                    for (auto [k, v] : llvm::enumerate(c.getOperands()))
+                        if (isa<cir::PointerType>(v.getType()) && traceToRoot(v) == param && numbers(t, k)) found = true;
+            return found ? WalkResult::interrupt() : WalkResult::advance();
+        });
+        return numbered[{f, i}] = found;
+    }
+
+    // Whether an operation of a function the section calls asks where that
+    // function's own variables are: its frame is on the server's stack, and
+    // a guard against deep recursion, measuring from the client's, finds it
+    // far away. (The section's own variables stay in the client's frame.)
+    // An address kept in memory and measured elsewhere is not seen; it is
+    // among the assumptions.
+    std::optional<std::string> measuresStack(Operation *o) {
+        const std::string why = "(a) depends on the thread that runs it: it measures where a local variable is on "
+                                "the stack";
+        if (auto c = dyn_cast<cir::CastOp>(o)) {
+            if (c.getKind() == cir::CastKind::ptr_to_int && variableOf(c.getSrc())) return why;
+            return std::nullopt;
+        }
+        // Against an address of anything else: a difference, or which comes
+        // first.
+        auto cmp = dyn_cast<cir::CmpOp>(o);
+        if (isa<cir::PtrDiffOp>(o) || (cmp && isa<cir::PointerType>(cmp.getLhs().getType()) &&
+                                       cmp.getKind() != cir::CmpOpKind::eq && cmp.getKind() != cir::CmpOpKind::ne)) {
+            for (unsigned i : {0u, 1u})
+                if (auto a = variableOf(o->getOperand(i)))
+                    if (!within(o->getOperand(1 - i), a)) return why;
+            return std::nullopt;
+        }
+        auto call = dyn_cast<cir::CallOp>(o);
+        cir::FuncOp callee = call ? lookupCallee(call) : cir::FuncOp();
+        if (!callee) return std::nullopt;
+        for (auto [i, v] : llvm::enumerate(call.getOperands()))
+            if (isa<cir::PointerType>(v.getType()) && variableOf(v) && numbers(callee, i)) return why;
+        return std::nullopt;
     }
 
     std::optional<std::string> local(Operation *o) {
