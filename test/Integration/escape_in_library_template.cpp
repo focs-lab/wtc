@@ -11,8 +11,8 @@
 // RUN: %wtc_cc -O1 -DSTATIC %s %t.other.o -o %t.static.exe 2>&1 | FileCheck %s --check-prefixes=BUILD,STATIC
 // RUN: %t.static.exe | FileCheck %s
 //
-// UNIQUE: a queue escapes this translation unit (it is handed to client::client(wtc::queue<int>*), whose body is not here)
-// STATIC: a queue escapes this translation unit (it is handed to push_elsewhere(wtc::queue<int>*), whose body is not here)
+// UNIQUE: a queue escapes this translation unit ({{.*}} hands a value that may point to it to client::client(wtc::queue<int>*), which has no body here
+// STATIC: a queue escapes this translation unit ({{.*}} hands a value that may point to it to push_elsewhere(wtc::queue<int>*), which has no body here
 // BUILD: remark: wtc: queue @_ZL1q: unknown
 // BUILD-NOT: rewritten
 // CHECK: got 200000

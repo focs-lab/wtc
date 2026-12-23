@@ -57,15 +57,15 @@
 // CLOSED: remark: wtc: queue @{{(_ZL1)?}}q: spsc (producers: 1, consumers: 1)
 // CLOSED-NOT: many
 //
-// OPEN-EXTQ: remark: wtc: a queue escapes this translation unit (it is reachable from the global q, and the unit is built to be linked with other files of the program); every queue of its type is now unknown
+// OPEN-EXTQ: remark: wtc: a queue escapes this translation unit (the global q, which another file of the program may name, may hold it); every queue of its type is now unknown
 // OPEN-EXTQ: remark: wtc: queue @q: unknown
-// NAMED-EXTQ: remark: wtc: a queue escapes this translation unit (it is reachable from the global q, and another file of the program names it)
+// NAMED-EXTQ: remark: wtc: a queue escapes this translation unit (the global q, which a file linked with this one names, may hold it)
 // NAMED-EXTQ: remark: wtc: queue @q: unknown
-// OPEN-STORED: remark: wtc: a queue escapes this translation unit (its address is stored in the global handle, and
+// OPEN-STORED: remark: wtc: a queue escapes this translation unit (the global handle, which {{another file of the program may name|a file linked with this one names}}, may hold it)
 // OPEN-STORED: remark: wtc: queue @_ZL1q: unknown
-// OPEN-TYPED: remark: wtc: a queue escapes this translation unit (it is reachable from the global shared_queue, and
+// OPEN-TYPED: remark: wtc: a queue escapes this translation unit (the global shared_queue, which another file of the program may name, may hold it)
 // OPEN-TYPED: remark: wtc: queue @_ZL1q: unknown
-// OPEN-RETURNED: remark: wtc: a queue escapes this translation unit (it is handed out by the_queue(), and
+// OPEN-RETURNED: remark: wtc: a queue escapes this translation unit (another file of the program may name the_queue(), which may be handed it or hand it back)
 // OPEN-RETURNED: remark: wtc: queue @_ZL1q: unknown
 //
 // MANY-NOT: escapes this translation unit

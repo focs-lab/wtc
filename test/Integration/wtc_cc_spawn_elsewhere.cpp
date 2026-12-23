@@ -8,7 +8,7 @@
 // RUN: %wtc_cc -DWTC_CHECK %s %t.other.o -o %t.exe 2>&1 | FileCheck %s --check-prefix=BUILD
 // RUN: %t.exe | FileCheck %s
 //
-// BUILD: remark: wtc: a queue escapes this translation unit (it is handed, with the address of push_elsewhere(void*), whose body is not here, to wtc::spawn(void (*)(void*), void*))
+// BUILD: remark: wtc: a queue escapes this translation unit ({{.*}} hands a value that may point to it to push_elsewhere(void*), which has no body here
 // BUILD: remark: wtc: queue @_ZL1q: unknown
 // BUILD-NOT: rewritten
 // CHECK: got 200000

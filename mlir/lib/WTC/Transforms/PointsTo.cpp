@@ -4,6 +4,7 @@
 #include "WTC/Transforms/LiftNames.h"
 #include "WTC/Transforms/Passes.h"
 #include "WTC/Transforms/Utils.h"
+#include "WTC/WTCOps.h"
 
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
@@ -19,6 +20,7 @@
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/Path.h"
 
+#include <array>
 #include <map>
 
 using namespace mlir;
@@ -105,6 +107,10 @@ private:
     // cells of a pointer's size (up to kSpreadBytes; a larger one is one
     // location), and a vtable's slots.
     static constexpr uint64_t kSpreadBytes = 4096, kCell = 8;
+    // Smaller for the topology analysis: a closure's or an optional's buffer
+    // stays apart, while the storage of an object that holds a queue by
+    // value (make_shared<pool>()) is one location, not hundreds.
+    uint64_t spreadBytes() const { return topologyQuery ? 256 : kSpreadBytes; }
     bool spread(cir::ArrayType a, bool vtable);
     // The fields of a type: its scalars, an array's first element only
     // unless the array keeps its elements apart.
@@ -288,8 +294,9 @@ private:
     bool mayBe(Loc l, cir::RecordType c, bool bytes = true);
     // Whether a class is filtered at all: not a union, not empty (an empty
     // base may share its address with anything), complete.
-    static bool filtered(cir::RecordType c) {
-        return c && !c.isIncomplete() && !c.isUnion() && c.getNumElements() > 0 && !emptyClass(c);
+    bool filtered(cir::RecordType c) const {
+        return s.settings().typeFilters && c && !c.isIncomplete() && !c.isUnion() && c.getNumElements() > 0 &&
+               !emptyClass(c);
     }
     // A class by its name, as a number; the record types of each.
     llvm::DenseMap<Type, unsigned> classIds;
@@ -328,12 +335,19 @@ private:
     // Pass what the filters held back that may now be of their class; whether
     // any was.
     bool releaseHeld();
+    // For each distance between two pointers, the objects only one of them
+    // may be in: the distance holds their addresses. Whether any was added.
+    bool addDistances();
+    std::vector<std::array<Node, 3>> distances;
+    llvm::DenseSet<std::pair<Node, Loc>> distanceHolds;
 
     Node madeValues();
     Node runtime();
     Node threads();
     bool definedElsewhere(StringRef sym) const { return world && world->defines(sym); }
-    bool isRuntime(cir::FuncOp g) { return !definedElsewhere(g.getSymName()) && runtimeFiles.contains(g); }
+    bool isRuntime(cir::FuncOp g) {
+        return !topologyQuery && !definedElsewhere(g.getSymName()) && runtimeFiles.contains(g);
+    }
     // The outside can name the object (all of it: a pointer to its first
     // byte reaches every byte).
     void root(Object o, const std::string &why) {
@@ -421,6 +435,77 @@ private:
     bool isMade(Loc l) const { return l == made; }
     llvm::DenseMap<Object, std::string> rootGlobals;  // the globals the outside names, and why
 
+    // ---- the query of the topology analysis (forTopology(), PointsTo.h) ----
+    bool topologyQuery = false;
+    // Whether another file may name a symbol of external linkage. In an open
+    // world any may; an inline function or a template instance is then each
+    // file's own copy, and what it hands out is a global with a symbol of
+    // its own, which is named by itself.
+    bool symbolElsewhere(StringRef sym, cir::GlobalLinkageKind linkage, bool function) const {
+        if (!world || cir::isLocalLinkage(linkage)) return false;
+        // The compiler's own lists, read above (llvm.compiler.used).
+        if (topologyQuery && sym.starts_with("llvm.")) return false;
+        if (topologyQuery && function && (cir::isLinkOnceLinkage(linkage) || sym == "main")) return false;
+        // So is an inline class's vtable, or its type's description: the other
+        // file finds in its copy the same functions, for objects of its own.
+        const bool classData = sym.starts_with("_ZTV") || sym.starts_with("_ZTI") || sym.starts_with("_ZTS") ||
+                               sym.starts_with("_ZTT") || sym.starts_with("_ZTC");
+        if (topologyQuery && classData && cir::isLinkOnceLinkage(linkage)) return false;
+        return (topologyQuery && world->openWorld()) || world->names(sym);
+    }
+    // Whether the link may bind a call of g, whose body is here, to a body
+    // that does something else.
+    bool replacedElsewhere(cir::FuncOp g) const {
+        const auto l = g.getLinkage();
+        if (topologyQuery && world && world->openWorld() && cir::isInterposableLinkage(l)) return true;
+        const bool oneDefinition = l == cir::GlobalLinkageKind::LinkOnceODRLinkage || cir::isWeakODRLinkage(l);
+        if (topologyQuery && oneDefinition) return false;
+        return definedElsewhere(g.getSymName());
+    }
+    // What is printed is the outside's, except, for the topology analysis, in
+    // the runtime's own messages, and on the standard output of a program
+    // whose files are known and never touch it otherwise: no file reads it
+    // back.
+    Node printedTo(cir::FuncOp f, const std::string &name) {
+        const bool toStdout = name == "printf" || name == "vprintf" || name == "puts";
+        if (topologyQuery && ((toStdout && !stdoutMoved()) || (f && runtimeFiles.contains(f)))) return s.addNode();
+        return handed(where(f) + " prints a value that may point to it with " + name);
+    }
+    bool stdoutMoved();
+    std::optional<bool> stdoutMoves;
+    // An operation of the dialect.
+    void dialectOp(Operation *op, cir::FuncOp f);
+    // What a function of the runtime is handed as the object it is a member
+    // of: a stand-in of its class, one for all the class's objects, that
+    // every such object holds. Whatever reaches the object reaches what the
+    // runtime keeps in it, elements included; the object's own address,
+    // which the runtime hands to nobody (its memory of `this` is a futex
+    // word, a diagnostic, a guard on a borrowed element), does not mix with
+    // the elements in the runtime's memory.
+    void standIns(cir::FuncOp g, llvm::SmallVectorImpl<Node> &args);
+    llvm::DenseMap<Type, Node> standInOf;
+    llvm::DenseSet<Object> standInObjects;
+    // A virtual call's arguments as it hands them to `fn`: of the objects it
+    // may be on, those whose vptr may hold a vtable with `fn` in it. Asked
+    // again as the sets grow (releaseHeld), so that it drops no object the
+    // call could reach `fn` on; without it every destructor of one class
+    // called through a base takes the objects of all of them.
+    llvm::SmallVector<Node, 4> receivers(Operation *op, cir::FuncOp fn, llvm::ArrayRef<Node> args);
+    llvm::DenseMap<unsigned, llvm::DenseSet<Object>> receiverKinds;  // by filter kind, the vtables
+    // A record of the shim's or the runtime's: one location, in the topology
+    // analysis. What a queue holds is asked for, not where in it.
+    bool runtimeType(Type t) const {
+        auto r = topologyQuery ? dyn_cast_or_null<cir::RecordType>(t) : cir::RecordType();
+        return r && r.getName() && r.getName().getValue().starts_with("wtc::");
+    }
+    // An operation on a queue whose code is not here: elements go from its
+    // operands into the queue and back.
+    void queueOperation(llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results);
+    std::optional<std::string> namedReason(const ObjectGroup &group);
+    // A reason in the program's own code, before one in a library's or the
+    // runtime's, whose code an object reaches once it is out.
+    std::optional<std::string> programCause(Object o);
+
     // ---- the query of the closed world (escapes(), PointsTo.h) ----
     const EscapeQuery *query = nullptr;
     // Stop once the outside may name anything: (f) is decided then.
@@ -494,7 +579,7 @@ Type PointsTo::Builder::bytesOfUnion(Type t) {
 bool PointsTo::Builder::spread(cir::ArrayType a, bool vtable) {
     if (vtable) return true;
     auto e = dyn_cast<cir::IntType>(a.getElementType());
-    return e && e.getWidth() == 8 && sizeOf(a) <= kSpreadBytes;
+    return e && e.getWidth() == 8 && sizeOf(a) <= spreadBytes();
 }
 
 void PointsTo::Builder::fieldsOf(Type t, uint64_t base, bool vtable, std::vector<uint64_t> &out, unsigned depth) {
@@ -606,6 +691,7 @@ Layout PointsTo::Builder::layoutOf(Type t, bool vtable) {
 }
 
 Object PointsTo::Builder::typedObject(Type t, std::string name, bool vtable) {
+    if (runtimeType(t)) return s.addOpaqueObject(std::move(name), /*everyOffset=*/true);
     const uint64_t size = sizeOf(t);
     if (!size) return s.addOpaqueObject(std::move(name));
     std::vector<uint64_t> fields;
@@ -616,6 +702,7 @@ Object PointsTo::Builder::typedObject(Type t, std::string name, bool vtable) {
 }
 
 Object PointsTo::Builder::heapObject(Type t, std::string name) {
+    if (runtimeType(t)) return s.addOpaqueObject(std::move(name), /*everyOffset=*/true);
     const uint64_t size = sizeOf(t);
     if (!size) return s.addOpaqueObject(std::move(name));
     std::vector<uint64_t> fields;
@@ -737,8 +824,24 @@ void PointsTo::Builder::global(cir::GlobalOp g) {
     auto section = g->getAttrOfType<StringAttr>("section");
     if (section && section.getValue() != "llvm.metadata")
         root(o, "the global " + sym.str() + ", in the section " + section.getValue().str() + ", may hold it");
-    else if (sym == "llvm.used" || sym == "llvm.compiler.used")
-        root(o, "the global " + sym.str() + ", which the program keeps for the linker, may hold it");
+    else if (sym == "llvm.used" || sym == "llvm.compiler.used") {
+        const std::string why = "the global " + sym.str() + ", which the program keeps for the linker, may hold it";
+        if (!topologyQuery || !g.getInitialValue()) {
+            root(o, why);
+        } else {
+            // The shim keeps its operations for the passes, not for other
+            // code. Any other function it keeps with [[gnu::used]] for a
+            // pass to call has to be exempt here as well, or every queue is
+            // the outside's.
+            g.getInitialValue()->walk([&](cir::GlobalViewAttr v) {
+                const StringRef kept = v.getSymbol().getValue();
+                auto fn = module.lookupSymbol<cir::FuncOp>(kept);
+                if (fn && getSemanticKind(fn) != SemanticOpKind::Unknown) return;
+                s.addressOf(handed(why), symbolLocation(kept, ArrayAttr()));
+            });
+        }
+    }
+    if (topologyQuery && namedByAssembly(module, sym)) root(o, "assembly names the global " + sym.str());
     // The C++ ABI's data, a vtable, a type_info and its name, a VTT, only
     // declared here, is a read-only table of the library's functions and
     // data: no root, and what it holds is the library's.
@@ -757,8 +860,13 @@ void PointsTo::Builder::global(cir::GlobalOp g) {
         for (auto &[off, l] : s.fieldsOf(o)) s.addressOf(s.contents(l), abi);
     } else if (g.isDeclaration()) {
         root(o, "the global " + sym.str() + ", which is only declared here, may hold it");
-    } else if (!cir::isLocalLinkage(g.getLinkage()) && world && world->names(sym)) {
-        root(o, "the global " + sym.str() + ", which a file linked with this one names, may hold it");
+    } else if (topologyQuery && runtimeFiles.contains(g)) {
+        // The runtime's own variables (a thread's hazard record) are used by
+        // its code alone, whichever file's copy of that runs.
+    } else if (symbolElsewhere(sym, g.getLinkage(), /*function=*/false)) {
+        root(o, "the global " + sym.str() + ", which " +
+                    (world->names(sym) ? "a file linked with this one names" : "another file of the program may name") +
+                    ", may hold it");
     }
     // Nobody writes into a constant (a string literal, a vtable defined
     // here): the front end marks one only when nothing initialises it at
@@ -965,6 +1073,26 @@ void PointsTo::Builder::constructs(Node self, cir::RecordType c, bool conversion
         // What filters held back at that location passes now.
         if (constructed.insert({id, l}).second) s.allow(id, l);
     });
+}
+
+bool PointsTo::Builder::addDistances() {
+    bool added = false;
+    for (auto [a, b, d] : distances) {
+        for (auto [from, other] : {std::pair{a, b}, std::pair{b, a}}) {
+            llvm::DenseSet<Object> both;
+            for (Loc l : s.pointsTo(other))
+                if (l != s.anything) both.insert(s.objectOf(l));
+            llvm::SmallVector<Loc, 8> only;
+            for (Loc l : s.pointsTo(from))
+                if (l == s.anything || !both.contains(s.objectOf(l))) only.push_back(l);
+            for (Loc l : only)
+                if (distanceHolds.insert({d, l}).second) {
+                    s.addressOf(d, l);
+                    added = true;
+                }
+        }
+    }
+    return added;
 }
 
 bool PointsTo::Builder::releaseHeld() {
@@ -1361,6 +1489,25 @@ void PointsTo::Builder::callFunction(cir::FuncOp g, llvm::ArrayRef<Node> args, l
             return;
         }
     }
+    if (topologyQuery && g.getBody().empty() && !definedElsewhere(g.getSymName())) {
+        // The runtime's calls of the system with addresses of its own: a
+        // futex word, on which it sleeps and wakes, and the calling thread's
+        // hazard record, which it alone reads back and its own function
+        // takes when the thread exits. None hands them to code that could
+        // use a queue.
+        static const llvm::StringSet<> system = {"syscall", "pthread_setspecific", "pthread_key_create",
+                                                 "pthread_atfork"};
+        if (f && runtimeFiles.contains(f) && system.contains(g.getSymName())) return;
+        // The lifted C queue's functions, compiled apart (shim/c_queue.cpp),
+        // and a constructor only declared, in IR written by hand.
+        if (!args.empty() && (isCQueueRuntime(g) || getSemanticKind(g) == SemanticOpKind::QueueConstruction))
+            return queueOperation(args, results);
+    }
+    llvm::SmallVector<Node, 4> passed(args.begin(), args.end());
+    if (topologyQuery && !g.getBody().empty()) {
+        standIns(g, passed);
+        args = passed;
+    }
     if (!g.getBody().empty()) {
         // A constructor's complete object: one not handed a base subobject
         // (cir.base_class_addr) of another object under construction.
@@ -1379,8 +1526,10 @@ void PointsTo::Builder::callFunction(cir::FuncOp g, llvm::ArrayRef<Node> args, l
         link(g, args, results);
         // A function a linked file defines too (a weak or inline one): the
         // link may bind the call to that file's copy.
-        if (definedElsewhere(g.getSymName()))
-            unknown(args, results, where(f), where(g) + ", which a file linked with this one defines too");
+        if (replacedElsewhere(g))
+            unknown(args, results, where(f),
+                    where(g) + (world && world->openWorld() ? ", which another file of the program may define too"
+                                                            : ", which a file linked with this one defines too"));
         return;
     }
     library(g, args, results, site, f);
@@ -1603,7 +1752,7 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
             if (args.size() >= 2) {
                 const Node values = s.addNode();
                 s.loadRange(args[1], values, 0);
-                const Node to = handed(where(f) + " prints a value that may point to it with " + name);
+                const Node to = printedTo(f, name);
                 s.copy(values, to);
                 s.loadRange(values, to, 0);
             }
@@ -1612,7 +1761,7 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
         auto cv = conv(m.arg);
         for (unsigned i = m.arg + 1, k = 0; i < args.size(); ++i, ++k) {
             const char what = cv && k < cv->size() ? (*cv)[k] : 'x';
-            const Node to = handed(where(f) + " prints a value that may point to it with " + name);
+            const Node to = printedTo(f, name);
             if (what == 's' || what == 'x') s.loadRange(args[i], to, 0);
             if (what == 'v' || what == 'x') s.copy(args[i], to);
         }
@@ -1739,8 +1888,12 @@ void PointsTo::Builder::call(cir::CIRCallOpInterface c, cir::FuncOp f) {
             auto it = functionOf.find(s.objectOf(l));
             if (it == functionOf.end()) return;
             auto fn = cast<cir::FuncOp>(it->second);
-            if (cxx && !(virtualCall(op) ? virtualMayCall(op, fn) : pointerMayCall(op, fn))) return;
+            // The topology analysis follows a pointer to a function of another
+            // type: calling through it is undefined, and works, and programs
+            // do it with callbacks that take a void *.
+            if (cxx && !(virtualCall(op) ? virtualMayCall(op, fn) : topologyQuery || pointerMayCall(op, fn))) return;
             if (!linked.insert({op, fn}).second) return;
+            if (topologyQuery && virtualCall(op)) return callFunction(fn, receivers(op, fn, args), results, op, f);
             callFunction(fn, args, results, op, f);
         });
         return;
@@ -2058,10 +2211,17 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
             return s.copyBytes(member, N(im.getValue()), sizeOf(im.getValue().getType()));
         return s.store(member, N(im.getValue()));
     }
+    // A distance between two objects is undefined, and names one to whoever
+    // has the other; one within an object is a count (addDistances).
+    if (isa<cir::PtrDiffOp>(op)) {
+        if (topologyQuery) distances.push_back({N(op->getOperand(0)), N(op->getOperand(1)), result()});
+        return;
+    }
+    if (isa<cir::PtrDiffOp>(op)) return;
     // Operations that read or write no address through what they are
     // handed, and make none.
-    if (isa<cir::CmpOp, cir::LifetimeStartOp, cir::LifetimeEndOp, cir::ConditionOp, cir::MemSetOp, cir::PtrDiffOp,
-            cir::VAEndOp, cir::PrefetchOp, cir::ClearCacheOp, cir::ClearPaddingOp, cir::AtomicClearOp,
+    if (isa<cir::CmpOp, cir::LifetimeStartOp, cir::LifetimeEndOp, cir::ConditionOp, cir::MemSetOp, cir::VAEndOp,
+            cir::PrefetchOp, cir::ClearCacheOp, cir::ClearPaddingOp, cir::AtomicClearOp,
             cir::AtomicTestAndSetOp, cir::AtomicFenceOp, cir::StackSaveOp, cir::StackRestoreOp, cir::ObjSizeOp,
             cir::IsConstantOp, cir::AssumeOp, cir::EhTypeIdOp, cir::VecCmpOp>(op))
         return;
@@ -2070,7 +2230,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
     if (isa<cir::LaunderOp, cir::FreezeOp, cir::ExpectOp, cir::BaseDataMemberOp, cir::DerivedDataMemberOp,
             cir::BaseMethodOp, cir::DerivedMethodOp, cir::ComplexRealPtrOp, cir::ComplexImagPtrOp, cir::VecCreateOp,
             cir::VecInsertOp, cir::VecExtractOp, cir::VecShuffleOp, cir::VecShuffleDynamicOp, cir::VecSplatOp,
-            cir::VecTernaryOp>(op)) {
+            cir::VecTernaryOp, mlir::UnrealizedConversionCastOp>(op)) {
         for (Value r : op->getResults())
             for (Value v : op->getOperands()) s.copy(N(v), N(r));
         return;
@@ -2180,8 +2340,10 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
             // parsed from text, mixed with a known address by a select or
             // by arithmetic), any byte of any object whose address the
             // module converts to an integer.
+            // The runtime's integers hold its own tagged pointers and nothing
+            // else.
             ++intToPtr;
-            s.fieldAnywhere(exposedNode(), result());
+            if (!topologyQuery || !(f && runtimeFiles.contains(f))) s.fieldAnywhere(exposedNode(), result());
             return s.fieldAnywhere(N(c.getSrc()), result());
         case cir::CastKind::ptr_to_int:
             s.copy(N(c.getSrc()), exposedNode());
@@ -2332,6 +2494,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
         }
         return;
     }
+    if (isa<WTCDialect>(op->getDialect())) return dialectOp(op, f);
     // Inline assembly does what it likes with its operands and the
     // memory they reach.
     if (isa<cir::InlineAsmOp>(op)) {
@@ -2392,6 +2555,89 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
                N(r));
 }
 
+bool PointsTo::Builder::stdoutMoved() {
+    if (stdoutMoves) return *stdoutMoves;
+    bool moved = !world || world->openWorld();
+    for (StringRef n : {"stdout", "freopen", "freopen64", "dup2", "dup3"})
+        moved |= (world && world->names(n)) || SymbolTable::lookupSymbolIn(module, n);
+    return *(stdoutMoves = moved);
+}
+
+void PointsTo::Builder::dialectOp(Operation *op, cir::FuncOp f) {
+    llvm::SmallVector<Node, 4> args, results;
+    for (Value v : op->getOperands()) args.push_back(node(v));
+    for (Value r : op->getResults()) results.push_back(node(r));
+    // A call of the function it was lifted from, its operands in the order
+    // that takes them: a pop that returns through a slot takes the slot
+    // first (LowerWTCToCIR.cpp).
+    auto impl = op->getAttrOfType<FlatSymbolRefAttr>("fallback_impl");
+    if (cir::FuncOp g = impl ? module.lookupSymbol<cir::FuncOp>(impl.getValue()) : cir::FuncOp();
+        g && !g.getBody().empty()) {
+        auto pop = dyn_cast<QueuePopOp>(op);
+        if (pop && !pop.getArgs().empty() && !pop.getTransfer()) std::swap(args[0], args[1]);
+        return callFunction(g, args, results, op, f);
+    }
+    if (!isa<QueuePushOp, QueuePopOp, QueueBatchBeginOp, QueuePushDeferredOp, QueueBatchEndOp>(op)) {
+        if (isa<LockOp, UnlockOp>(op)) return;
+        const std::string name = op->getName().getStringRef().str();
+        return unknown(args, results, where(f), name + ", which the analysis does not model");
+    }
+    queueOperation(args, results);
+}
+
+void PointsTo::Builder::standIns(cir::FuncOp g, llvm::SmallVectorImpl<Node> &args) {
+    if (!runtimeFiles.contains(g)) return;
+    const unsigned i = g.getNumArguments() >= 2 && g.getArgAttr(0, "llvm.sret") ? 1 : 0;
+    auto p = i < g.getNumArguments() ? dyn_cast<cir::PointerType>(g.getArgumentTypes()[i]) : cir::PointerType();
+    auto c = p ? dyn_cast<cir::RecordType>(p.getPointee()) : cir::RecordType();
+    if (!runtimeType(c) || i >= args.size()) return;
+    auto [it, fresh] = standInOf.try_emplace(Type(c), kNone);
+    if (fresh) {
+        it->second = s.addNode();
+        const Object o = typedObject(c, "any " + recordName(c).str());
+        standInObjects.insert(o);
+        s.addressOf(it->second, s.firstLocation(o));
+    }
+    s.store(args[i], it->second);
+    args[i] = it->second;
+}
+
+llvm::SmallVector<Node, 4> PointsTo::Builder::receivers(Operation *op, cir::FuncOp fn, llvm::ArrayRef<Node> args) {
+    llvm::SmallVector<Node, 4> out(args.begin(), args.end());
+    // The object is the argument the vptr was read from.
+    auto ld = cast<cir::CIRCallOpInterface>(op).getIndirectCall().getDefiningOp<cir::LoadOp>();
+    auto slot = ld ? ld.getAddr().getDefiningOp<cir::VTableGetVirtualFnAddrOp>() : cir::VTableGetVirtualFnAddrOp();
+    auto vptr = slot ? slot.getVptr().getDefiningOp<cir::LoadOp>() : cir::LoadOp();
+    auto of = vptr ? vptr.getAddr().getDefiningOp<cir::VTableGetVPtrOp>() : cir::VTableGetVPtrOp();
+    auto it = vtablesOf.find(fn.getOperation());
+    if (!of || it == vtablesOf.end()) return out;
+    auto call = cast<cir::CIRCallOpInterface>(op);
+    for (unsigned i = 0; i < call.getNumArgOperands() && i < out.size(); ++i) {
+        if (call.getArgOperand(i) != of.getSrc()) continue;
+        const unsigned kind = nextClass++;
+        for (StringRef v : it->second) receiverKinds[kind].insert(globalObject(v));
+        const Node on = s.addNode();
+        s.filter(out[i], on, kind);
+        out[i] = on;
+        break;
+    }
+    return out;
+}
+
+void PointsTo::Builder::queueOperation(llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results) {
+    // The elements, by value or through what an operand points to, are what
+    // the queue holds.
+    const Node element = s.addNode();
+    for (Node a : llvm::drop_begin(args)) {
+        s.copy(a, element);
+        s.loadRange(a, element, 0);
+        s.storeRange(a, element, 0);
+    }
+    s.storeRange(args[0], element, 0);
+    s.loadRange(args[0], element, 0);
+    for (Node r : results) s.copy(element, r);
+}
+
 void PointsTo::Builder::build() {
     // The type filters hold in C++ only: C reads a struct through another
     // with a common initial sequence, and has no member functions.
@@ -2399,9 +2645,15 @@ void PointsTo::Builder::build() {
         std::string text;
         llvm::raw_string_ostream os(text);
         lang.print(os);
-        cxx = s.settings().typeFilters && os.str().find("cxx") != std::string::npos;
+        cxx = (s.settings().typeFilters || topologyQuery) && os.str().find("cxx") != std::string::npos;
     }
     s.setFilter([this](unsigned kind, Loc l) {
+        if (auto it = receiverKinds.find(kind); it != receiverKinds.end()) {
+            if (l == s.anything || isMade(l)) return true;
+            for (Loc v : s.holds(l))
+                if (v == s.anything || isMade(v) || v == abi || it->second.contains(s.objectOf(v))) return true;
+            return false;
+        }
         if (auto it = vptrKinds.find(kind); it != vptrKinds.end()) return vptrMay(l, it->second.first, it->second.second);
         if (auto it = outsideThisKinds.find(kind); it != outsideThisKinds.end()) {
             const Object o = s.objectOf(l);
@@ -2481,11 +2733,17 @@ void PointsTo::Builder::build() {
     for (cir::FuncOp f : module.getOps<cir::FuncOp>()) {
         // A function a linked file names, or an alias of one, may be called
         // by that file's code.
-        if (world && !cir::isLocalLinkage(f.getLinkage()) && world->namesFunction(f)) {
+        // The runtime's own (the wrapper of a thread-local variable) are
+        // called by its code alone.
+        const bool named = topologyQuery ? !runtimeFiles.contains(f) &&
+                                               symbolElsewhere(f.getSymName(), f.getLinkage(), /*function=*/true)
+                                         : world && !cir::isLocalLinkage(f.getLinkage()) && world->namesFunction(f);
+        if (named) {
+            const std::string by = !world->namesFunction(f) ? "another file of the program may name "
+                                                            : "a file linked with this one names ";
             cir::FuncOp target = throughAliases(module, f);
-            exposeFunction(target, target && target != f
-                                       ? "a file linked with this one names " + where(f) + ", an alias of " + where(target)
-                                       : "a file linked with this one names " + where(f));
+            exposeFunction(target, by + where(f) +
+                                       (target && target != f ? ", an alias of " + where(target) : std::string()));
         }
         if (f.getBody().empty() || isRuntime(f) || own(f)) continue;
         // main is called by the C library, with its own values.
@@ -2551,6 +2809,7 @@ void PointsTo::Builder::build() {
     };
     for (bool changed = true; changed;) {
         changed = releaseHeld();
+        changed |= addDistances();
         changed |= abiPass();
         if (changed) s.solve();
     }
@@ -2567,6 +2826,32 @@ std::string PointsTo::Builder::where(Operation *op) {
     if (auto fl = dyn_cast<FileLineColLoc>(loc))
         out += ", " + llvm::sys::path::filename(fl.getFilename().getValue()).str() + ":" + std::to_string(fl.getLine());
     return out;
+}
+
+std::optional<std::string> PointsTo::Builder::programCause(Object o) {
+    // Breadth first from the object to what holds its address, what holds
+    // that, and so on, to the first thing the program's own code hands over.
+    auto library = [](StringRef why) {
+        return why.starts_with("wtc::") || why.split(" hands ").first.contains("std::");
+    };
+    llvm::SmallVector<Object, 8> work{o};
+    llvm::DenseSet<Object> seen{o};
+    for (size_t i = 0; i < work.size() && i < 64; ++i) {
+        auto fields = s.fieldsOf(work[i]);
+        for (auto &[n, why] : roots)
+            if (!library(why) && llvm::any_of(fields, [&](auto &f) { return s.pointsTo(n).test(f.second); }))
+                return why;
+        if (auto it = rootGlobals.find(work[i]); it != rootGlobals.end()) return it->second;
+        for (Loc y : s.pointsTo(outside)) {
+            if (y == s.anything || isMade(y) || seen.contains(s.objectOf(y))) continue;
+            const LocSet held = s.holds(y);
+            if (llvm::any_of(fields, [&](auto &f) { return held.test(f.second); })) {
+                seen.insert(s.objectOf(y));
+                work.push_back(s.objectOf(y));
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 std::optional<std::string> PointsTo::Builder::cause(Loc l, unsigned depth) {
@@ -3034,6 +3319,60 @@ EscapeResult escapes(ModuleOp module, const EscapeQuery &q, const ClosedWorld *w
     return PointsTo::closedWorld(module, q, world);
 }
 }  // namespace mlir::wtc
+
+std::optional<std::string> PointsTo::Builder::namedReason(const ObjectGroup &group) {
+    if (s.budgetSpent())
+        return "the points-to analysis spent its work budget of " + std::to_string(s.settings().workBudget) + " steps";
+    const LocSet &named = s.pointsTo(outside);
+    if (s.stopped() || named.test(s.anything)) return std::string("code outside it may name anything");
+    llvm::DenseSet<Object> objects;
+    bool anything = false;
+    auto add = [&](Node n) {
+        for (Loc l : s.pointsTo(n)) {
+            if (l == s.anything) anything = true;
+            // A queue the outside made is no queue of this module's: the
+            // walk of the threads answers for a handle that may be one.
+            // Nor is a stand-in, which a handle in the runtime's own code
+            // points to.
+            else if (!isMade(l) && !standInObjects.contains(s.objectOf(l))) objects.insert(s.objectOf(l));
+        }
+    };
+    for (Operation *site : group.sites) {
+        if (auto g = dyn_cast<cir::GlobalOp>(site)) objects.insert(globalObject(g.getSymName()));
+        else if (auto a = allocas.find(site); a != allocas.end()) objects.insert(a->second);
+        else if (auto h = heaps.find(site); h != heaps.end()) objects.insert(h->second);
+        else if (site->getNumResults() && nodeOf(site->getResult(0)) != kNone) add(nodeOf(site->getResult(0)));
+        else return "the analysis does not know the object " + where(site) + " makes";
+    }
+    for (Value v : group.handles)
+        if (const Node n = nodeOf(v); n != kNone) add(n);
+    if (anything) return std::string("a handle of it may point to anything");
+    // No object to ask about is no proof: the sets lost it.
+    if (objects.empty()) return std::string("the analysis does not know the object its handles point to");
+    for (Object o : objects)
+        for (auto &[off, l] : s.fieldsOf(o))
+            if (named.test(l)) {
+                if (auto why = programCause(o)) return why;
+                return cause(l).value_or("code outside it may name " + locationName(l));
+            }
+    return std::nullopt;
+}
+
+PointsTo::PointsTo(std::unique_ptr<Builder> solved) : builder(std::move(solved)) {}
+
+std::unique_ptr<PointsTo> PointsTo::forTopology(ModuleOp module, const ClosedWorld &world) {
+    Options o;
+    o.workBudget = world.workBudget();
+    o.typeFilters = false;
+    auto b = std::make_unique<Builder>(module, o, &world);
+    b->topologyQuery = true;
+    b->stopEarly = true;
+    b->build();
+    if (world.explain()) b->explain(llvm::errs());
+    return std::unique_ptr<PointsTo>(new PointsTo(std::move(b)));
+}
+
+std::optional<std::string> PointsTo::named(const ObjectGroup &group) { return builder->namedReason(group); }
 
 PointsTo::PointsTo(ModuleOp module, Options options, const ClosedWorld *world, std::vector<std::string> verdict)
     : builder(std::make_unique<Builder>(module, options, world)) {

@@ -13,7 +13,7 @@
 // RUN: %wtc_cc --wtc-opt-arg --mlir-timing %examples/inline_pipeline.cpp -o %t.timed.exe 2>&1 | FileCheck %s --check-prefix=TIMING
 // RUN: %t.timed.exe | FileCheck %s --check-prefix=WHOLE
 //
-// BUILD: wtc: a queue escapes this translation unit (it is reachable from the global q, and the unit is built to be linked with other files of the program)
+// BUILD: wtc: a queue escapes this translation unit (the global q, which another file of the program may name, may hold it)
 // BUILD-NOT: tag rewritten
 // CHECK: tag generic in_order 1
 // TIMING: tag rewritten to spsc_inline

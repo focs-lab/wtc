@@ -96,6 +96,11 @@ using wait_policy = rt::wait_policy;
 // policy. A waiting pop never returns an element that try_pop would not
 // have, and close() changes nothing for try_pop: it only stops waiting
 // pops from waiting on an empty queue.
+//
+// No function here, or of the runtime below it, may hand out the queue it
+// is called on: return it, store it where the program reads, pass it to a
+// callback. The topology analysis takes that for granted when it looks for
+// queues that escape (docs/audit.md).
 template <typename T>
 class queue {
 private:

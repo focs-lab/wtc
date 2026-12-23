@@ -11,8 +11,8 @@
 // RUN: %clangxx -std=c++17 -I%shim -O1 -DPUBLISHED %S/Inputs/opaque_handle_main.cpp %t.pub.o -o %t.pub.exe -pthread
 // RUN: %t.pub.exe | FileCheck %s
 //
-// RETURNED: a queue escapes this translation unit (it is returned by start
-// PUBLISHED: a queue escapes this translation unit (its address is kept in the global published
+// RETURNED: a queue escapes this translation unit (another file of the program may name start, which may be handed it or hand it back
+// PUBLISHED: a queue escapes this translation unit (the global published, which another file of the program may name, may hold it
 // BUILD-NOT: rewritten
 // CHECK: got 200000
 

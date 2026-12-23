@@ -86,7 +86,7 @@ cir::FuncOp throughAliases(ModuleOp module, cir::FuncOp f);
 // linked file defines it.
 class RuntimeFiles {
 public:
-    bool contains(cir::FuncOp g);
+    bool contains(Operation *op);
 
 private:
     llvm::StringMap<bool> files;

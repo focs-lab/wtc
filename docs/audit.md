@@ -40,6 +40,7 @@ Read "Still open" and the October section before building anything on top of a v
 | A linked file's own function of a library's name (`fputs`) was taken for the library's, which keeps nothing (23 Dec) | a name the linked files define is the program's | `test/Integration/library_name_redefined.cpp` |
 | A constructor call rewritten in an inline function another file emits too -- a struct's constructor, a factory -- built that file's queues for one producer (23 Dec) | such a call is left as it is, and this file's callers get a copy of the function that is only theirs, where it is rewritten | `test/Integration/constructor_shared_with_another_file.cpp` |
 | A spawn that takes its entry from a table of descriptors started none of them when one was another file's function (23 Dec) | the entries with a body here are counted | `test/Integration/spawn_entry_table_elsewhere.cpp` |
+| An address left in a derived object handed over as its base, a container, a closure, copied bytes, a thrown pointer or a returned handle, and the queue did not escape (23 Dec) | the points-to sets are asked what the outside may name | `test/Integration/escape_to_another_file.cpp` |
 | A function marked `__attribute__((destructor))` was not a thread root (23 Dec) | the module's destructors are roots, one thread each | `test/Integration/destructor_function.cpp` |
 | A pointer copied with `memcpy` into memory from `malloc` was not a store of the field it becomes (23 Dec) | every field of the copied pointer's type may hold it | `test/Integration/pointer_copied_raw.cpp` |
 | A batched loop took its mutex before the loop, so one that runs no section could deadlock (23 Dec) | the mutex is taken at the first section | `test/Integration/lock_batch_no_section.cpp` |
@@ -61,31 +62,25 @@ assumes of the others, and what it now enforces
 (`test/Transforms/QueueOwnershipAnalysis/escapes.cpp`, `other-units.cpp`,
 `test/Integration/wtc_cc_other_files.cpp`):
 
-- *Enforced, always.* A queue whose address is handed to a function with no
-  body here escapes: every queue of its type is unknown and keeps the
-  general-purpose implementation, and a remark names the call. Handed
-  means by pointer, by reference, inside a structure of parameters passed
-  by pointer or by value, cast to `void *` or to an integer, through a
-  local variable or a global, along a chain of copies in any order,
-  through a parameter of a function here that hands it on, stored through
-  a pointer parameter (`*slot = &q`), or in a field (a `void *` member)
-  of a local, a global or a heap object reached through a local pointer
-  (`box *b = new box; b->p = &q`) that is handed over. It also
-  means handed along with the address of such a function: a thread
-  started in a function defined in another file (`wtc::spawn`,
-  `std::thread`, `pthread_create`) or a callback registered with its
-  argument; and handed to a call through a pointer, when the program takes
-  the address of such a function. A queue only declared here (`extern`)
-  is defined in another file and escapes too. Until 29 Oct all of these
-  were specialised from the threads in sight, a race when the other file
-  pushes: a thread entry in another file stopped the contract checks of
-  `WTC_CHECK` at the second producer
-  (`test/Integration/wtc_cc_spawn_elsewhere.cpp`). The shim's and the
-  standard library's own functions, allocation, `free`, `memcpy` and the
-  like, `__cxa_atexit` and the functions that print are not counted as
-  escapes. Until 23 Dec neither were calls made inside the shim, the
-  standard library and functions named with a leading `__`, whoever they
-  called; now only the function called decides.
+- *Enforced, always.* A queue that code outside this unit may name
+  escapes: every queue of its type is unknown and keeps the
+  general-purpose implementation, and a remark says how it gets out. The
+  question is put to the points-to sets lifting uses (`PointsTo.h`), in
+  which an operation or a function that is not modelled is the outside's,
+  so that a way out nobody listed counts as one. Until 23 Dec it was a list
+  of the ways out, and each look at it found more
+  (`test/Integration/escape_to_another_file.cpp`). The class filters
+  lifting uses are off here, since a pointer they drop would be an escape
+  not seen. The work is bounded (`work-budget`); spent, every queue is
+  unknown.
+- *Trusted, there.* The shim's functions hand the queue they are called on
+  to nobody (the note in `shim/queue.hpp`,
+  `test/Integration/shim_hands_out_no_queue.cpp`), and neither do the
+  runtime's calls of `syscall`, `pthread_setspecific`,
+  `pthread_key_create` and `pthread_atfork`. An address on the standard
+  output is read back by no file of the program, unless a file names
+  `stdout`, `freopen` or `dup2`, or not all files are known; one printed
+  anywhere else, `stderr` included, is an escape.
 - *Enforced where other units share this one's symbols.* That is a unit
   compiled with `wtc-cc -c` (`open-world`); a unit without `main`, unless
   the rest of the program is listed; and, for the symbols they name, the
@@ -106,30 +101,12 @@ assumes of the others, and what it now enforces
   library built from the program's own sources, is not seen. A call
   through a pointer is taken to reach this unit's functions or a library
   unless other units share its symbols.
-- *Known to be missed (23 Dec).* A dynamic check of the verdicts, which runs
-  programs on the general-purpose queue and compares the threads seen on
-  each side with the threads proved, still finds escapes the analysis does
-  not see, each specialised to a single-producer ring while another file
-  pushes: an address in a derived object handed over as its base; returned
-  from a function here and handed on; kept in a `std::vector<void *>` or a
-  `std::function`'s closure; copied into a byte buffer with `memcpy`; thrown;
-  handed to a specialisation of a `std::` template that another file
-  defines. So is a thread whose entry is a function pointer another file
-  defines. They have one cause: the analysis follows the operations it lists
-  and takes any other for harmless.
 - *Not covered.* The other passes that run the same walk for questions of
   their own -- push batching, the layout passes -- do not add these roots
   or escapes yet; the borrow analysis acts only on a queue this analysis
   proved spsc, and inherits them.
   An escape poisons a type, not a queue: one escaping `queue<int>` keeps
-  every `queue<int>` general. The flow of an address is followed through
-  casts, local variables, globals, fields of the object it is stored in,
-  pointers kept in local variables, and the parameters of direct calls;
-  not through a value returned from a function, a pointer loaded from a
-  field or a global (an object reached that way is not known), the
-  standard library's containers (`std::vector<void *>`, whose storage is
-  reached through such fields), or arithmetic on an integer made from
-  it.
+  every `queue<int>` general.
 
 **A queue built by a shared constructor is not specialised; an array of
 queues is one queue.** A queue pointer loaded from a field, or from a slot or a

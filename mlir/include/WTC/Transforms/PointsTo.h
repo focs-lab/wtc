@@ -192,6 +192,45 @@ struct EscapeResult {
 
 EscapeResult escapes(ModuleOp module, const EscapeQuery &q, const ClosedWorld *world);
 
+// The topology analysis's question (QueueOwnershipAnalysis.cpp,
+// poisonEscapes): whether code the module does not show may name an object,
+// and so push to a queue on a thread nobody counts. `sites` are the
+// operations that make the objects (a global, an alloca, a call of an
+// allocator), `handles` values that point to them.
+struct ObjectGroup {
+    llvm::SmallVector<Operation *, 4> sites;
+    llvm::SmallVector<Value, 8> handles;
+};
+
+// One solution of the module answers for every group (PointsTo::forTopology,
+// named()). It differs from the closed world's in what it takes for granted:
+//
+//   - the program may be open (ClosedWorld::openWorld): then every symbol
+//     with external linkage is named elsewhere;
+//   - no filter of member steps and member calls by class: those drop a
+//     pointer kept in storage reused by a placement new, which would hide
+//     an escape. The rules of virtual calls stay, without which the
+//     destructors of all control blocks and threads are one: a vtable is
+//     read only by the C++ ABI's reads, a call reaches a function of a class
+//     that holds the call's, a slot of a vtable of one, and, here only, on
+//     the objects whose vptr may hold a vtable with that function;
+//   - the shim's functions are walked as written, each for itself, not as
+//     one node any of whose functions hands back what another was handed: a
+//     queue's address would come out of every pop;
+//   - an operation of the dialect is a call of the function it was lifted
+//     from; one written by hand, with none, moves its elements in and out of
+//     the queue it is on;
+//   - an inline function or class a linked file has a copy of is there what
+//     it is here (the one-definition rule), so neither a call of it nor its
+//     vtable hands anything over;
+//   - the shim's functions hand their own object to nobody (standIns in
+//     PointsTo.cpp), nor do the runtime's calls of the system;
+//   - text on the standard output, an address among it, names nothing, as
+//     long as the files are known and none names stdout, freopen or dup2.
+//
+// An answer the sets cannot give -- the budget spent, a set grown to
+// "anything", an object the solution does not know -- is a reason too.
+
 class PointsTo {
 public:
     // `world` says which symbols the files linked with the module name or
@@ -210,6 +249,10 @@ public:
     pointsto::Loc outsideValues() const;
     // The closed world's query (escapes()).
     static EscapeResult closedWorld(ModuleOp module, const EscapeQuery &q, const ClosedWorld *world);
+    // The topology analysis's solution, and why the outside may name one of a
+    // group's objects, or none.
+    static std::unique_ptr<PointsTo> forTopology(ModuleOp module, const ClosedWorld &world);
+    std::optional<std::string> named(const ObjectGroup &group);
 
     // Every location of every alloca and global that holds something, and
     // what; what the outside names; the operations not modelled; then the
@@ -218,6 +261,7 @@ public:
 
 private:
     class Builder;
+    explicit PointsTo(std::unique_ptr<Builder> solved);
     std::unique_ptr<Builder> builder;
 };
 

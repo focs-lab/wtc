@@ -25,7 +25,7 @@
 // CHECK: queue q in any worker: spsc (producers: 1, consumers: 1)
 // CHECK-NOT: escapes
 //
-// WEAK: a queue escapes this translation unit (it is handed to take, whose body is not here)
+// WEAK: a queue escapes this translation unit ({{.*}} hands a value that may point to it to take, which has no body here
 // WEAK: queue %q: unknown (producers: 1, consumers: 0)
 //
 // TAKEN: queue @g: spmc (producers: 1, consumers: many)

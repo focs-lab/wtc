@@ -52,39 +52,39 @@
 // RUN: %clangxx -std=c++17 -I%shim -fclangir -emit-cir %s -DKEPT -o %t.kept.cir
 // RUN: wtc-opt %t.kept.cir --lift-cir-to-wtc --queue-ownership-analysis -o /dev/null 2>&1 | FileCheck %s --check-prefix=KEPT
 //
-// POINTER: remark: wtc: a queue escapes this translation unit (it is handed to hand_off(wtc::queue<int>*), whose body is not here); every queue of its type is now unknown
+// POINTER: remark: wtc: a queue escapes this translation unit ({{main|relay\(void\*\)}} hands a value that may point to it to hand_off(wtc::queue<int>*), which has no body here{{.*}}; every queue of its type is now unknown
 // POINTER: remark: wtc: queue @_ZL1q: unknown (producers: 1, consumers: 1)
 // POINTER-NOT: rewritten
 // GENERIC-NOT: wtc.specialized
-// REFERENCE: remark: wtc: a queue escapes this translation unit (it is handed to hand_off_ref(wtc::queue<int>&), whose body is not here)
+// REFERENCE: remark: wtc: a queue escapes this translation unit ({{main|relay\(void\*\)}} hands a value that may point to it to hand_off_ref(wtc::queue<int>&), which has no body here
 // REFERENCE: remark: wtc: queue @_ZL1q: unknown (producers: 1, consumers: 1)
-// STRUCT: remark: wtc: a queue escapes this translation unit (it is handed to start_elsewhere(params*), whose body is not here)
+// STRUCT: remark: wtc: a queue escapes this translation unit ({{main|relay\(void\*\)}} hands a value that may point to it to start_elsewhere(params*), which has no body here
 // STRUCT: remark: wtc: queue @_ZL1q: unknown (producers: 1, consumers: 1)
-// VOID: remark: wtc: a queue escapes this translation unit (it is handed to register_handle, whose body is not here)
+// VOID: remark: wtc: a queue escapes this translation unit ({{main|relay\(void\*\)}} hands a value that may point to it to register_handle, which has no body here
 // VOID: remark: wtc: queue @_ZL1q: unknown (producers: 1, consumers: 1)
-// BYVALUE: remark: wtc: a queue escapes this translation unit (it is handed to start_by_value(params), whose body is not here)
+// BYVALUE: remark: wtc: a queue escapes this translation unit ({{main|relay\(void\*\)}} hands a value that may point to it to start_by_value(params), which has no body here
 // BYVALUE: remark: wtc: queue @_ZL1q: unknown
-// INTEGER: remark: wtc: a queue escapes this translation unit (it is handed to register_word, whose body is not here)
+// INTEGER: remark: wtc: a queue escapes this translation unit ({{main|relay\(void\*\)}} hands a value that may point to it to register_word, which has no body here
 // INTEGER: remark: wtc: queue @_ZL1q: unknown
-// RELAY: remark: wtc: a queue escapes this translation unit (it is handed to register_handle, whose body is not here)
+// RELAY: remark: wtc: a queue escapes this translation unit ({{main|relay\(void\*\)}} hands a value that may point to it to register_handle, which has no body here
 // RELAY: remark: wtc: queue @_ZL1q: unknown
-// HEAPBOX: remark: wtc: a queue escapes this translation unit (it is handed to register_handle, whose body is not here)
+// HEAPBOX: remark: wtc: a queue escapes this translation unit ({{main|relay\(void\*\)}} hands a value that may point to it to register_handle, which has no body here
 // HEAPBOX: remark: wtc: queue @_ZL1q: unknown
-// PARAMSTORE: remark: wtc: a queue escapes this translation unit (it is handed to register_handle, whose body is not here)
+// PARAMSTORE: remark: wtc: a queue escapes this translation unit ({{main|relay\(void\*\)}} hands a value that may point to it to register_handle, which has no body here
 // PARAMSTORE: remark: wtc: queue @_ZL1q: unknown
-// CHAIN: remark: wtc: a queue escapes this translation unit (it is handed to register_handle, whose body is not here)
+// CHAIN: remark: wtc: a queue escapes this translation unit ({{main|relay\(void\*\)}} hands a value that may point to it to register_handle, which has no body here
 // CHAIN: remark: wtc: queue @_ZL1q: unknown
-// FIELD: remark: wtc: a queue escapes this translation unit (it is handed to start_context(context*), whose body is not here)
+// FIELD: remark: wtc: a queue escapes this translation unit ({{main|relay\(void\*\)}} hands a value that may point to it to start_context(context*), which has no body here
 // FIELD: remark: wtc: queue @_ZL1q: unknown
-// SPAWN: remark: wtc: a queue escapes this translation unit (it is handed, with the address of push_elsewhere(void*), whose body is not here, to wtc::spawn(void (*)(void*), void*))
+// SPAWN: remark: wtc: a queue escapes this translation unit ({{.*}} hands a value that may point to it to push_elsewhere(void*), which has no body here
 // SPAWN: remark: wtc: queue @_ZL1q: unknown
-// STDTHREAD: remark: wtc: a queue escapes this translation unit (it is handed, with the address of push_elsewhere_typed(wtc::queue<int>*), whose body is not here, to
+// STDTHREAD: remark: wtc: a queue escapes this translation unit ({{.*}} hands a value that may point to it to push_elsewhere_typed(wtc::queue<int>*), which has no body here
 // STDTHREAD: remark: wtc: queue @_ZL1q: unknown
-// PTHREAD: remark: wtc: a queue escapes this translation unit (it is handed, with the address of push_elsewhere_c, whose body is not here, to pthread_create)
+// PTHREAD: remark: wtc: a queue escapes this translation unit (main hands a value that may point to it to push_elsewhere_c, a callback with no body here
 // PTHREAD: remark: wtc: queue @_ZL1q: unknown
-// FNPTR: remark: wtc: a queue escapes this translation unit (it is handed to a call through a pointer, which may reach hand_off(wtc::queue<int>*), whose body is not here)
+// FNPTR: remark: wtc: a queue escapes this translation unit ({{main|relay\(void\*\)}} hands a value that may point to it to hand_off(wtc::queue<int>*), which has no body here
 // FNPTR: remark: wtc: queue @_ZL1q: unknown
-// EXTERN: remark: wtc: a queue escapes this translation unit (it is reachable from the global q, and it is defined in another translation unit)
+// EXTERN: remark: wtc: a queue escapes this translation unit (the global q, which is only declared here, may hold it)
 // EXTERN: remark: wtc: queue @q: unknown
 // KEPT-NOT: escapes this translation unit
 // KEPT: remark: wtc: queue @_ZL1q: spsc (producers: 1, consumers: 1)

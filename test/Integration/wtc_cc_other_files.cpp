@@ -18,13 +18,13 @@
 // RUN: %if tsan %{ %wtc_cc --tsan -O1 -g %s %t.pushes.tsan.o -o %t.tsan.exe 2>&1 | FileCheck %s --check-prefix=PUSHES %}
 // RUN: %if tsan %{ env TSAN_OPTIONS=halt_on_error=1:symbolize=0 %t.tsan.exe 2>&1 | FileCheck %s --allow-empty --check-prefix=TSAN %}
 //
-// PUSHES: remark: wtc: a queue escapes this translation unit (it is reachable from the global q, and another file of the program names it)
+// PUSHES: remark: wtc: a queue escapes this translation unit (the global q, which a file linked with this one names, may hold it)
 // PUSHES: remark: wtc: queue @q: unknown
 // PUSHES-NOT: rewritten
 // QUIET-NOT: escapes this translation unit
 // QUIET: remark: wtc: queue @q: spsc (producers: 1, consumers: 1)
 // QUIET: rewritten to spsc
-// OBJECT: remark: wtc: a queue escapes this translation unit (it is reachable from the global q, and the unit is built to be linked with other files of the program)
+// OBJECT: remark: wtc: a queue escapes this translation unit (the global q, which another file of the program may name, may hold it)
 // OBJECT-NOT: rewritten
 // TSAN-NOT: ThreadSanitizer
 

@@ -197,8 +197,8 @@ cir::FuncOp throughAliases(ModuleOp module, cir::FuncOp f) {
     return f;
 }
 
-bool RuntimeFiles::contains(cir::FuncOp g) {
-    Location loc = g.getLoc();
+bool RuntimeFiles::contains(Operation *op) {
+    Location loc = op->getLoc();
     while (auto f = dyn_cast<FusedLoc>(loc)) {
         if (f.getLocations().empty()) return false;
         loc = f.getLocations().front();
