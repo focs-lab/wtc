@@ -37,6 +37,8 @@ Read "Still open" and the October section before building anything on top of a v
 | An element was lent although the queue is destroyed while it is in use (23 Dec) | the queue's destructor, and freeing the memory it is in, end the borrow | `test/Integration/queue_destroyed_while_borrowed.cpp` |
 | A tag was chosen at run time from a loop bound another file writes after the construction (23 Dec) | a bound another unit may name chooses nothing | `test/Integration/run_time_count_elsewhere.cpp` |
 | A tag was chosen at run time from a loop bound written, after the construction, through an alias of its symbol or by assembly (23 Dec) | a bound chooses only if nothing names its symbol but loads and stores in sight | `test/Integration/bound_through_an_alias.cpp` |
+| A linked file's own function of a library's name (`fputs`) was taken for the library's, which keeps nothing (23 Dec) | a name the linked files define is the program's | `test/Integration/library_name_redefined.cpp` |
+| A constructor call rewritten in an inline function another file emits too -- a struct's constructor, a factory -- built that file's queues for one producer (23 Dec) | such a call is left as it is | `test/Integration/constructor_shared_with_another_file.cpp` |
 | A function marked `__attribute__((destructor))` was not a thread root (23 Dec) | the module's destructors are roots, one thread each | `test/Integration/destructor_function.cpp` |
 | A pointer copied with `memcpy` into memory from `malloc` was not a store of the field it becomes (23 Dec) | every field of the copied pointer's type may hold it | `test/Integration/pointer_copied_raw.cpp` |
 | A batched loop took its mutex before the loop, so one that runs no section could deadlock (23 Dec) | the mutex is taken at the first section | `test/Integration/lock_batch_no_section.cpp` |
@@ -126,9 +128,7 @@ assumes of the others, and what it now enforces
   field or a global (an object reached that way is not known), the
   standard library's containers (`std::vector<void *>`, whose storage is
   reached through such fields), or arithmetic on an integer made from
-  it. A rewritten constructor call may sit in an
-  inline function -- a struct's constructor -- that another unit also
-  emits, and the linker keeps one copy.
+  it.
 
 **A queue built by a shared constructor is not specialised; an array of
 queues is one queue.** A queue pointer loaded from a field, or from a slot or a

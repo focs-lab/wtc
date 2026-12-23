@@ -1,3 +1,4 @@
+#include "WTC/Transforms/LibraryModels.h"
 #include "WTC/Transforms/Passes.h"
 #include "WTC/Transforms/ThreadInstances.h"
 #include "WTC/Transforms/Utils.h"
@@ -704,6 +705,16 @@ private:
     // Whether another translation unit may name this function or global,
     // and if so why, in the words of a remark.
     bool visibleElsewhere(Operation *symbol, std::string *why = nullptr);
+    // Whether another file names a function by another of its symbols: an
+    // alias, or a constructor or destructor by another of its variants, which
+    // are one function to the program (C1 and C2; D0, D1 and D2).
+    bool namedByAnotherName(Operation *symbol);
+    bool otherNamesRead = false;
+    llvm::DenseSet<Operation *> namedByOtherName;
+    llvm::StringSet<> namedStructors;
+    // Marks the functions that build queues of other files' too, for the
+    // specialisation pass to choose no tag in (kSharedCopyAttrName).
+    void markSharedCopies();
     // The global a counted loop's bound is read from -- at the loop, or at
     // the call that passes it (via) -- when another translation unit may
     // name it, and so write it between the queue's construction and the
@@ -1803,6 +1814,54 @@ void QueueOwnershipAnalysisPass::poisonUnreachedOps() {
                            ", and something may");
 }
 
+bool QueueOwnershipAnalysisPass::namedByAnotherName(Operation *symbol) {
+    auto f = dyn_cast<cir::FuncOp>(symbol);
+    if (!f || namedElsewhere.empty()) return false;
+    if (!otherNamesRead) {
+        otherNamesRead = true;
+        for (cir::FuncOp alias : module.getOps<cir::FuncOp>())
+            if (alias.getAliasee() && namedElsewhere.contains(alias.getSymName()))
+                if (cir::FuncOp to = throughAliases(module, alias); to && to != alias)
+                    namedByOtherName.insert(to.getOperation());
+        for (const auto &n : namedElsewhere) {
+            llvm::ItaniumPartialDemangler d;
+            const std::string mangled = n.getKey().str();
+            if (!d.partialDemangle(mangled.c_str()) && d.isCtorOrDtor()) namedStructors.insert(llvm::demangle(mangled));
+        }
+    }
+    if (namedByOtherName.contains(symbol)) return true;
+    return (f.isCxxConstructor() || f.isCxxDestructor()) &&
+           namedStructors.contains(llvm::demangle(f.getSymName().str()));
+}
+
+void QueueOwnershipAnalysisPass::markSharedCopies() {
+    for (cir::FuncOp f : module.getOps<cir::FuncOp>()) {
+        if (f.getBody().empty() || !visibleElsewhere(f)) continue;
+        // Of an inline function or a template instance the linker keeps one
+        // copy for all files, and what it builds, a local variable
+        // included, may be filled by whatever its caller hands it. One only
+        // this file defines is called from elsewhere on threads that are
+        // counted, and what it builds and hands out escapes; but a queue it
+        // builds in an object it is handed is its caller's.
+        const bool shared = cir::isWeakForLinker(f.getLinkage());
+        const bool marks = f.walk([&](Operation *op) {
+                                if (op->hasAttr(kSpawnLoopAttrName) || op->hasAttr(kSpawnViaAttrName))
+                                    return shared ? WalkResult::interrupt() : WalkResult::advance();
+                                auto call = dyn_cast<cir::CallOp>(op);
+                                if (!call || getSemanticKind(lookupCallee(call)) != SemanticOpKind::QueueConstruction)
+                                    return WalkResult::advance();
+                                auto keys = ctorKeys.find(op);
+                                const bool own = keys != ctorKeys.end() && !ctorUnplaced.contains(op) &&
+                                                 llvm::all_of(keys->second, [&](const Key &k) {
+                                                     return k.first != op &&
+                                                            k.first->getParentOfType<cir::FuncOp>() == f;
+                                                 });
+                                return shared || !own ? WalkResult::interrupt() : WalkResult::advance();
+                            }).wasInterrupted();
+        if (marks) f->setAttr(kSharedCopyAttrName, UnitAttr::get(&getContext()));
+    }
+}
+
 bool QueueOwnershipAnalysisPass::visibleElsewhere(Operation *symbol, std::string *why) {
     std::optional<cir::GlobalLinkageKind> linkage;
     llvm::StringRef name;
@@ -1821,7 +1880,7 @@ bool QueueOwnershipAnalysisPass::visibleElsewhere(Operation *symbol, std::string
         if (why) *why = openWorldWhy;
         return true;
     }
-    if (namedElsewhere.contains(name)) {
+    if (namedElsewhere.contains(name) || namedByAnotherName(symbol)) {
         if (why) *why = "another file of the program names it";
         return true;
     }
@@ -2548,6 +2607,9 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
     defaultOpsSet.reset(); objectPools.clear(); singleForm.clear();
     globalPoison = false; remarks = 0;
     namedElsewhere.clear();
+    otherNamesRead = false;
+    namedByOtherName.clear();
+    namedStructors.clear();
     openWorld = openWorldOption;
     openWorldWhy = "the unit is built to be linked with other files of the program";
     // Without main the rest of the program is elsewhere, and may name
@@ -2995,6 +3057,7 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
         ++remarks;
     }
     writeVerdicts(walk.capExceeded());
+    markSharedCopies();
     markAllAnalysesPreserved();
 }
 

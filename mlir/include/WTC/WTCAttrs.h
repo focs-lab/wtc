@@ -56,6 +56,12 @@ inline constexpr llvm::StringLiteral kSpawnViaAttrName = "wtc.spawn_via";
 // Absent means unknown, which is unbounded.
 inline constexpr llvm::StringLiteral kProducersCountAttrName = "wtc.producers_count";
 inline constexpr llvm::StringLiteral kConsumersCountAttrName = "wtc.consumers_count";
+// On a function that builds a queue, or starts a queue's threads in a loop,
+// and does so for other files of the program as well: an inline function or
+// a template instance, of which the linker keeps one copy for all, or one
+// that builds the queue in an object its caller hands it. What is done to
+// this copy is done to the queues of the others.
+inline constexpr llvm::StringLiteral kSharedCopyAttrName = "wtc.shared_copy";
 
 } // namespace mlir::wtc
 

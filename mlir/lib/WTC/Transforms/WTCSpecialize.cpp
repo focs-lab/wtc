@@ -77,6 +77,9 @@ using namespace mlir::wtc;
 // copy with the tag chosen just before it. Other callers keep the original
 // and its static tag.
 //
+// No tag is chosen in a function that builds the queues of other files too
+// (kSharedCopyAttrName).
+//
 // Afterwards every queue operation records, as `impl`, the implementation
 // its queue runs, so that later passes need not find the constructor
 // again; one chosen at run time records the general-purpose one, which
@@ -171,6 +174,10 @@ public:
                 ctor.emitRemark() << "wtc: not specialised: the constructor does not take a topology tag";
                 return;
             }
+            if (inSharedCopy(ctor)) {
+                ctor.emitRemark() << "wtc: not specialised: " << kSharedCopyWhy;
+                return;
+            }
             auto tagConst = ctor.getOperand(1).getDefiningOp<cir::ConstantOp>();
             auto tagVal = tagConst ? dyn_cast<cir::IntAttr>(tagConst.getValue()) : cir::IntAttr();
             if (!tagVal) {
@@ -215,6 +222,16 @@ public:
         (void)rewritten;
         if (rewrite) meetRequirements(module, ctorsOf);
         recordImplementations(module, ctorsOf);
+    }
+
+    // A tag is a constant in the body of the function that builds the queue.
+    // Where that body builds another file's queues too, they would be built
+    // with it, and nobody here counted their threads.
+    static constexpr llvm::StringLiteral kSharedCopyWhy =
+        "the queue is built in a function another file of the program may run for a queue of its own";
+    static bool inSharedCopy(Operation *op) {
+        auto f = op->getParentOfType<cir::FuncOp>();
+        return f && f->hasAttr(kSharedCopyAttrName);
     }
 
     // The implementations the runtime the program is built with announces,
@@ -446,6 +463,10 @@ public:
             auto currentMiss = missOf(current);
             if (!currentMiss) continue;
             const Miss first = *currentMiss;
+            if (inSharedCopy(ctor)) {
+                ctor.emitRemark() << "wtc: not specialised for a requirement: " << kSharedCopyWhy;
+                continue;
+            }
             // A tag the program states itself is left alone, as the
             // topology's is.
             auto tagConst = takesTopologyTag(ctor) ? ctor.getOperand(1).getDefiningOp<cir::ConstantOp>()
@@ -795,6 +816,12 @@ public:
                 return false;
             }
             site = builder.getOperation();
+        }
+        // The choice, and the call of a copy made for it, are written into
+        // the function that runs the loops.
+        if (inSharedCopy(site)) {
+            ctor.emitRemark() << "wtc: not specialised at run time: " << kSharedCopyWhy;
+            return false;
         }
         for (const std::optional<SideBound> *b : {&pl, &cl}) {
             if (!*b) continue;
