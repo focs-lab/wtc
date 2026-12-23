@@ -692,6 +692,12 @@ private:
                        "line (what nm prints for them): each one this module defines with external "
                        "linkage may be named by another translation unit, and no other may"),
         llvm::cl::init("")};
+    Option<std::string> definedElsewhereFile{
+        *this, "defined-elsewhere",
+        llvm::cl::desc("Of the symbols of named-elsewhere, a file of those the other files define: a "
+                       "library function of such a name is the program's"),
+        llvm::cl::init("")};
+    llvm::StringSet<> definedElsewhere;
     bool openWorld = false;
     std::string openWorldWhy;
     llvm::StringSet<> namedElsewhere;
@@ -1847,8 +1853,11 @@ void QueueOwnershipAnalysisPass::poisonEscapes() {
     auto printsOnly = [](llvm::StringRef n) {
         return n == "printf" || n == "fprintf" || n == "snprintf" || n == "vfprintf" || n == "puts" || n == "fputs";
     };
+    // One another file of the program defines is that file's, whatever its
+    // name.
     auto harmless = [&](cir::FuncOp callee) {
         const llvm::StringRef n = callee.getSymName();
+        if (definedElsewhere.contains(n)) return false;
         return getSemanticKind(callee) != SemanticOpKind::Unknown || isLibraryFunction(callee) ||
                isAllocator(callee) || touchesOnlyItsArguments(callee) || isCQueueRuntime(callee) || n == "free" ||
                n.starts_with("_ZdlPv") || n.starts_with("_ZdaPv") || n == "__cxa_atexit" ||
@@ -2551,16 +2560,19 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
             openWorldWhy = "this unit has no main, so the rest of the program is elsewhere";
         }
     }
-    if (!namedElsewhereFile.empty()) {
-        auto buf = llvm::MemoryBuffer::getFile(namedElsewhereFile.getValue());
+    definedElsewhere.clear();
+    for (auto [file, symbols, what] : {std::tuple{&namedElsewhereFile, &namedElsewhere, "named"},
+                                       std::tuple{&definedElsewhereFile, &definedElsewhere, "defined"}}) {
+        if (file->empty()) continue;
+        auto buf = llvm::MemoryBuffer::getFile(file->getValue());
         if (!buf) {
-            module.emitError() << "wtc: cannot read the symbols named elsewhere from " << namedElsewhereFile.getValue();
+            module.emitError() << "wtc: cannot read the symbols " << what << " elsewhere from " << file->getValue();
             return signalPassFailure();
         }
         llvm::SmallVector<llvm::StringRef, 64> lines;
         (*buf)->getBuffer().split(lines, '\n', -1, false);
         for (llvm::StringRef l : lines)
-            if (!(l = l.trim()).empty()) namedElsewhere.insert(l);
+            if (!(l = l.trim()).empty()) symbols->insert(l);
     }
     poisonedOps.clear();
 

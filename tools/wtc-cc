@@ -296,7 +296,7 @@ else
       # function of a library's name defined there is the program's.
       awk 'NF >= 2 && $1 !~ /:$/ && $2 != "U" && $2 != "w" && $2 != "v" { print $1 }' "$WORK/$base.nm" |
         sort -u > "$WORK/$base.defined"
-      QOA="--queue-ownership-analysis=named-elsewhere=$WORK/$base.elsewhere"
+      QOA="--queue-ownership-analysis=named-elsewhere=$WORK/$base.elsewhere defined-elsewhere=$WORK/$base.defined"
     else
       echo "wtc-cc: cannot list the symbols of ${OTHERS[*]}; any symbol of $SRC may be named there" >&2
       QOA=--queue-ownership-analysis=open-world=true
@@ -308,7 +308,7 @@ fi
 LIFTOPTS=""
 case "$QOA" in
   *open-world*) LIFTOPTS="open-world=true" ;;
-  *named-elsewhere=*) LIFTOPTS="named-elsewhere=${QOA#*named-elsewhere=} defined-elsewhere=$WORK/$base.defined" ;;
+  *named-elsewhere=*) LIFTOPTS="named-elsewhere=${QOA#*named-elsewhere=}" ;;
 esac
 # Two more options of the lifting passes, from the environment
 # (work-budget=N, explain=true|false; docs/lifting.md), for the lifting
