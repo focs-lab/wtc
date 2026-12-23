@@ -55,7 +55,9 @@
 // dropped), in increasing order per producer for each consumer, and no
 // size read may exceed the capacity. A lost wake-up leaves a thread asleep
 // with the condition it waits for already true; the modes that can see one
-// wait with a deadline and, past it, say "lost wake-up" and exit. With
+// wait with a deadline and, past it, say "lost wake-up" and exit. Where
+// many elements are waited for, the deadline is for the next one to move
+// (stalled), so that a slow machine is not taken for a lost wake-up. With
 // WTC_TEST_DROP_WAKEUPS the waiters never wake a sleeper on a publish, and
 // pingfull must report the lost wake-up: the test that proves it can fail.
 
@@ -165,6 +167,24 @@ void lost_wakeup(const char* what) {
   std::fflush(stderr);
   std::_Exit(3);
 }
+
+// Whether nothing has moved for kDeadline: called again and again with a
+// count that grows while the threads run.
+class stalled {
+public:
+  bool operator()(std::uint64_t moved) {
+    const auto now = clk::now();
+    if (moved != last_) {
+      last_ = moved;
+      until_ = now + kDeadline;
+    }
+    return now > until_;
+  }
+
+private:
+  std::uint64_t last_ = 0;
+  clk::time_point until_ = clk::now() + kDeadline;
+};
 
 // ---------------------------------------------------------------------------
 // model: one thread, random operations, against std::deque with the
@@ -505,9 +525,9 @@ struct seen_check {
 };
 
 void wait_all(std::vector<std::thread>& ts, std::atomic<unsigned>& done, unsigned n, const char* what) {
-  const auto until = clk::now() + kDeadline;
+  stalled still;
   while (done.load() < n) {
-    if (clk::now() > until) lost_wakeup(what);
+    if (still(done.load())) lost_wakeup(what);
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   for (auto& t : ts) t.join();
@@ -547,10 +567,10 @@ void stress(long n) {
             ++done;
           });
         // Every element taken, then close to let the consumers go.
-        const auto until = clk::now() + kDeadline;
+        stalled still;
         while (taken.load() < P * per) {
-          if (clk::now() > until) lost_wakeup("stress: an element waits with a consumer asleep, or a "
-                                              "producer sleeps with room");
+          if (still(taken.load())) lost_wakeup("stress: an element waits with a consumer asleep, or a "
+                                               "producer sleeps with room");
           std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         q.close();
@@ -711,9 +731,9 @@ void discard(long n) {
         ++done;
       });
     while (done.load() < P) std::this_thread::yield();
-    const auto until = clk::now() + kDeadline;
+    stalled still;
     while (taken.load() < accepted.load()) {
-      if (clk::now() > until) lost_wakeup("discard: an accepted element waits with its consumer asleep");
+      if (still(taken.load())) lost_wakeup("discard: an accepted element waits with its consumer asleep");
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     q.close();
