@@ -3,8 +3,14 @@
 // is built at an address its type allows, through several segments. The
 // segmented queues refused to compile an element aligned to more than a
 // cache line.
+//
+// And that a segment of the multi-consumer form and of the one-counter form
+// starts on an even line and fills whole pairs of lines (segment_queue.hpp,
+// kPair), whatever malloc would have given it.
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <vector>
 
 #include "../../shim/bounded.hpp"
 #include "../../shim/queue.hpp"
@@ -70,6 +76,34 @@ void all() {
     through("bounded", A, 64, pop, [&](long i) { q.try_push(T(i)); });
   }
 }
+
+long segments = 0, odd = 0;
+struct count_segments : wtc::rt::no_hooks {
+  static void segment(const void* s) {
+    ++segments;
+    if (reinterpret_cast<std::uintptr_t>(s) % 128) ++odd;
+  }
+};
+
+template <class T, bool kMany, bool kOne>
+void paired(const char* what) {
+  segments = odd = 0;
+  // Blocks of one, two and three lines between the segments, so that malloc
+  // has both kinds of address to give.
+  std::vector<void*> between;
+  {
+    wtc::rt::segment_queue<T, kMany, 1024, 64, count_segments, kOne> q;
+    for (int i = 0; i < 64 * 1024; ++i) {
+      if (i % 512 == 0) between.push_back(std::aligned_alloc(64, 64 * (1 + i / 512 % 3)));
+      q.push(T{});
+    }
+  }
+  for (void* p : between) std::free(p);
+  if (segments < 64 || odd) {
+    std::fprintf(stderr, "%s: %ld of %ld segments start on an odd line\n", what, odd, segments);
+    ++failures;
+  }
+}
 }  // namespace
 
 int main() {
@@ -78,6 +112,10 @@ int main() {
   all<128>();
   all<256>();
   all<4096>();
+  paired<long, true, false>("generic, 8 bytes");
+  paired<big<64>, true, false>("generic, 64 bytes");
+  paired<long, false, true>("jiffy, 8 bytes");
+  paired<big<64>, false, true>("jiffy, 64 bytes");
   if (failures) return 1;
   std::printf("aligned_test: ok\n");
   return 0;

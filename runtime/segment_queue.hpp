@@ -129,6 +129,8 @@ struct no_hooks {
     // In the one-counter form, when a segment's states and cells are
     // allocated (1) or freed (-1).
     static void body(int) {}
+    // When a segment is made, with its address.
+    static void segment(const void*) {}
 };
 
 template <class Slot, bool kManyConsumers = true, unsigned kSegment = 1024, unsigned kLine = 64,
@@ -157,25 +159,40 @@ class segment_queue {
         Slot* slot() { return std::launder(reinterpret_cast<Slot*>(raw)); }
     };
 
+    // Two lines, aligned to two: what a processor whose prefetcher takes
+    // lines in pairs moves together. Where a segment of the multi-consumer
+    // form starts in its pair decides which lines are together: from an even
+    // line, deq's and enq's; from an odd one, enq's and next's, and deq's with
+    // whatever malloc put before the segment. From an odd one, one producer
+    // and one consumer ran at half the rate on one machine of two; and
+    // malloc, asked for a line's alignment, returns either. The one-counter
+    // form's segments, and their bodies, fill pairs of their own too (a few
+    // percent at four producers). The single-consumer form's are left to
+    // malloc: it has no such loss, and ran up to a fifth faster from an odd
+    // line.
+    static constexpr unsigned kPair = 2 * kLine;
+    static constexpr unsigned kSegmentAlign = kManyConsumers || kOneCounter ? kPair : kLine;
+
+    // In the one-counter form the states and cells are allocated apart from
+    // the rest, so that a segment can be folded (fold): its body freed while
+    // its links stay for the pushes that walk through it. The other forms
+    // keep them inline: the indirection cost the default single-consumer
+    // form a tenth of its throughput at four and eight producers.
+    static constexpr bool kFolds = kOneCounter;
+
     // The cells' states live in their own array, sixteen to a line, apart
     // from the elements. With the state inside the cell a 64-byte element
     // straddled two lines and shared each with its neighbours' states, so
     // a pop that followed its push closely took four line transfers per
     // element; kept apart, it takes the element's line and a sixteenth of
     // the states' line.
-    struct body {
+    struct alignas(kFolds ? kPair : kLine) alignas(cell) body {
         alignas(kLine) std::atomic<std::uint32_t> state[kSegment];
         alignas(kLine) alignas(cell) cell cells[kSegment];
         body() {
             for (unsigned i = 0; i < kSegment; ++i) state[i].store(kEmpty, std::memory_order_relaxed);
         }
     };
-    // In the one-counter form the states and cells are allocated apart from
-    // the rest, so that a segment can be folded (fold): its body freed while
-    // its links stay for the pushes that walk through it. The other forms
-    // keep them inline: the indirection cost the default single-consumer
-    // form a tenth of its throughput at four and eight producers.
-    //
     // The header keeps the layout it had before segments carried a hazard
     // node: three lines, deq's, enq's and next's, before the states. The
     // node (hazard::node_of), written once the segment is retired, sits in
@@ -183,8 +200,7 @@ class segment_queue {
     // next's line; a header one line longer, with the node in front, cost
     // the general-purpose queue a third of its throughput at one producer
     // and one consumer.
-    static constexpr bool kFolds = kOneCounter;
-    struct segment {
+    struct alignas(kSegmentAlign) alignas(cell) segment {
         alignas(kLine) std::atomic<std::uint64_t> deq{0};
         hazard::node hp;
         alignas(kLine) std::atomic<std::uint64_t> enq{0};
@@ -197,6 +213,7 @@ class segment_queue {
         std::uint32_t taken_out = 0;
         std::conditional_t<kFolds, body*, body> b;
         segment() {
+            Hooks::segment(this);
             if constexpr (kFolds) {
                 b = new body;
                 Hooks::body(1);
@@ -214,9 +231,11 @@ class segment_queue {
         else return s->b;
     }
     // The body follows the header at once, or at its own alignment where an
-    // element is aligned to more than a line.
+    // element is aligned to more than a line, and the segment fills its last
+    // pair of lines.
     static constexpr std::size_t kBodyAt = (3 * kLine + alignof(body) - 1) / alignof(body) * alignof(body);
-    static_assert(sizeof(segment) == (kFolds ? 3 * kLine : kBodyAt + sizeof(body)),
+    static_assert(sizeof(segment) == ((kFolds ? 3 * kLine : kBodyAt + sizeof(body)) + alignof(segment) - 1) /
+                                         alignof(segment) * alignof(segment),
                   "a segment's header is three lines");
 
     static void pause() {
