@@ -28,7 +28,7 @@ Whatever it cannot prove keeps the general implementation.
 | **11×** | the compiler's queue against the program as written, one producer and one consumer, geometric mean over sizes and allocators (5–27×); within 16% of the expert rings ([W1](#the-queue-alone)) |
 | **6.6× · 1.7×** | what each fact buys through the shim: the topology 6.6× (one producer and one consumer instead of the general queue), and on top of it the proof that the consumer only borrows 1.7× in code written against the `shared_ptr` API (a loss at 256 bytes); 6.6 × 1.7 ≈ the 11× above ([W1](#the-queue-alone), [ablation](#what-each-fact-buys)) |
 | **= by hand** | on a pipeline the compiler's build is byte for byte the hand-tagged one, 1.8–1.9× the program as written ([W3](#a-pipeline)) |
-| **0 wrong** | verdicts over 48 queues in examples, workloads and two PARSEC programs, ported and lifted, as of 30 Oct 2026: before files were linked as CIR modules (`wtc-link`, 23 Nov) and before the points-to closed world (30 Nov), and not rerun since ([reach](#reach)) |
+| **0 of 48 wrong** | verdicts in the table of 30 Oct 2026, over 18 distinct queues of the examples, the workloads and two PARSEC programs in several builds; from before files were linked as CIR modules (`wtc-link`, 23 Nov) and before the points-to closed world (30 Nov), and not rerun. It does not show the analysis sound: a review on 23 Dec found valid programs it gets wrong ([reach](#reach)) |
 | **1.65×** | compile time against the same clang, for code 0.4% larger ([cost](#cost-and-safety)) |
 
 ## Why
@@ -191,6 +191,18 @@ sees in the source:
 | Queues | Exact | Conservative | Refused | Wrong |
 |:--:|:--:|:--:|:--:|:--:|
 | 48 | 36 | 12 | 0 | **0** |
+
+The 48 rows are 18 distinct queues: nine in the project's own programs, five
+in ferret and four in dedup, those two in nine builds between them. Eleven
+of the 36 exact verdicts are many to many, which an analysis that always
+answered "many" would get right too. The table bounds nothing outside it:
+on 23 December a review found valid programs whose queues the compiler
+specialised wrongly, so that they hung, crashed or lost elements. Eight ways
+to that are closed; others are known and open, among them a queue whose
+address reaches another file in a `std::vector<void *>`, and a pointer to a
+queue copied byte by byte ([`docs/audit.md`](docs/audit.md), "Known to be
+missed"). None of them is in the table, nor are spdlog, CTPL, g3log and the
+thread pools.
 
 Of the 25 that a reader would call single-producer single-consumer, 19 are
 proved so. dedup keeps its queues in arrays indexed at run time; the

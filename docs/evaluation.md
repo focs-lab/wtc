@@ -111,7 +111,14 @@ file and the queues still in arrays are exact on all 8 queues; 43 queues,
 queues added: 48 queues, 36 exact, 12 conservative, 0 refused, 0 wrong;
 19 of the 25 single-producer single-consumer queues proved so, 10 with
 the tag chosen when the queue is built; ferret's loader queue, refused
-before for the recursive scan, is exact. The
+before for the recursive scan, is exact. The 48 rows are 18 distinct
+queues (nine in the project's own programs, five in ferret, four in dedup)
+in several builds, and 11 of the 36 exact verdicts are many to many, which
+an analysis that always answered "many" would give too. The table predates
+the linking of files (23 Nov) and the points-to closed world (30 Nov) and
+was not rerun; and "none wrong" holds for these queues only: a review on 23
+Dec found valid programs the analysis gets wrong (`docs/audit.md`, "Still
+open"). The
 census of the corpus finds, besides, far more mutexes than library queues
 in unported code: 518 lines naming `pthread_mutex_t` and 3571 naming a
 `std::mutex` type, against six lines using a library queue outside DPDK's
