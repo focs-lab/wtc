@@ -361,9 +361,11 @@ add_test(NAME bounded_drop_wakeups_is_caught
 add_executable(bounded_push_steps bounded_test.cpp)
 target_link_libraries(bounded_push_steps PRIVATE wtc_rt_flags)
 target_compile_options(bounded_push_steps PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-attributes>)
-target_compile_definitions(bounded_push_steps PRIVATE WTC_TEST_PUSH_STEPS=1)
+target_compile_definitions(bounded_push_steps PRIVATE WTC_TEST_PUSH_STEPS=1 WTC_TEST_POP_STEPS=1)
 add_test(NAME bounded_split_push_steps COMMAND bounded_push_steps split)
-set_tests_properties(bounded_split_push_steps PROPERTIES TIMEOUT 300)
+# And a pop held while they move them by 2^31 and by 2^32.
+add_test(NAME bounded_split_stale_tail COMMAND bounded_push_steps stale)
+set_tests_properties(bounded_split_push_steps bounded_split_stale_tail PROPERTIES TIMEOUT 300)
 
 # Two producers on a queue built for one: the contract check must say so.
 if(WTC_CHECK)

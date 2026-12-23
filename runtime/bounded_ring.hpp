@@ -84,8 +84,18 @@
 //           two, where the original gives two and four, or four and two).
 //           Used when the queue overruns or takes batches.
 //
-// Tickets are 32-bit and wrap; every comparison is of differences, which
-// stay below 2^31 because the capacity is at most 2^30.
+// The split layout's counters are 64-bit and do not wrap: a thread may be
+// stopped between any two of its steps for as long as the others take to
+// move a counter by 2^31 or 2^32, less than a minute, and must not take a
+// count that old for a new one. A consumer that stored the tail it had read
+// that long ago would tell the others that an empty queue holds elements;
+// one that took its ticket then would find head at its old value again. The
+// packed layout's are 32-bit and wrap. There each step is one
+// compare-and-swap of both counters, decided from the very word it replaces,
+// so a word that has come round is a state in which that step is right; its
+// comparisons are of differences, below 2^31 because the capacity is at most
+// 2^30. A cell's sequence number is its ticket's low 32 bits in both: only
+// the operations of one cell's neighbouring laps meet in it.
 //
 // The sides. With one producer (or one consumer) its counter is written
 // by a plain store; the compiler proves the side single before it says
@@ -166,6 +176,17 @@ extern "C" void wtc_test_push_step();
 #define WTC_TEST_PUSH_STEP() ((void)0)
 #endif
 
+// With WTC_TEST_POP_STEPS, a pop of the split layout calls
+// wtc_test_pop_step between reading tail and storing it for the other
+// consumers, and the ring has test_pass, with which the same test counts
+// 2^31 operations without making them. Nothing otherwise.
+#ifdef WTC_TEST_POP_STEPS
+extern "C" void wtc_test_pop_step();
+#define WTC_TEST_POP_STEP() wtc_test_pop_step()
+#else
+#define WTC_TEST_POP_STEP() ((void)0)
+#endif
+
 // With WTC_TEST_BATCH_STEPS, a batch calls wtc_test_batch_step between
 // deciding its size and claiming its tickets (side 0: a push, 1: a pop),
 // where runtime/test/c_queue_test.cpp holds it to cross it with a batch of
@@ -208,14 +229,14 @@ public:
     }
 
     ~bounded_ring() {
-        std::uint32_t h, t;
+        std::uint32_t h, t;  // the low halves are enough, and the packed ones wrap
         if (packed_) {
             const std::uint64_t s = state_.load(std::memory_order_relaxed);
             h = headOf(s);
             t = tailOf(s);
         } else {
-            h = head_.load(std::memory_order_relaxed);
-            t = tail_.load(std::memory_order_relaxed);
+            h = static_cast<std::uint32_t>(head_.load(std::memory_order_relaxed));
+            t = static_cast<std::uint32_t>(tail_.load(std::memory_order_relaxed));
         }
         for (; h != t; ++h) cells_[h & mask_].elem()->~T();
         for (std::uint32_t i = 0; i <= mask_; ++i) cells_[i].~cell();
@@ -235,27 +256,27 @@ public:
 #ifdef WTC_CHECK
         if (!mp_) claim(producer_, "producer");
 #endif
-        std::uint32_t t;
+        std::uint64_t t;
         if (packed_) {
             std::uint64_t s = state_.load(std::memory_order_seq_cst);
             for (;;) {
-                t = tailOf(s);
-                if (t - headOf(s) >= cap_) return false;
-                if (state_.compare_exchange_weak(s, pack(headOf(s), t + 1), std::memory_order_seq_cst)) break;
+                const std::uint32_t at = tailOf(s);
+                if (at - headOf(s) >= cap_) return false;
+                t = at;
+                if (state_.compare_exchange_weak(s, pack(headOf(s), at + 1), std::memory_order_seq_cst)) break;
             }
         } else {
             for (;;) {
                 t = tail_.load(std::memory_order_seq_cst);
                 WTC_TEST_PUSH_STEP();
-                const std::uint32_t h = head_.load(std::memory_order_seq_cst);
+                const std::uint64_t h = head_.load(std::memory_order_seq_cst);
                 if (t - h >= cap_) {
                     // Exact only if tail still held t when head was read:
                     // other producers may have pushed, and consumers popped
                     // past t, in between, and then h is beyond t and t - h
                     // wraps. A tail read again after head that still equals
-                    // t was t at that read (tickets do not come round in
-                    // between), so t - h is the count at one instant, and
-                    // at least the capacity.
+                    // t was t at that read, so t - h is the count at one
+                    // instant, and at least the capacity.
                     if (tail_.load(std::memory_order_seq_cst) != t) continue;
                     return false;
                 }
@@ -316,13 +337,14 @@ public:
 #ifdef WTC_CHECK
         if (!mc_) claim(consumer_, "consumer");
 #endif
-        std::uint32_t h;
+        std::uint64_t h;
         if (packed_) {
             std::uint64_t s = state_.load(std::memory_order_seq_cst);
             for (;;) {
-                h = headOf(s);
-                if (h == tailOf(s)) return false;
-                if (state_.compare_exchange_weak(s, pack(h + 1, tailOf(s)), std::memory_order_seq_cst)) break;
+                const std::uint32_t at = headOf(s);
+                if (at == tailOf(s)) return false;
+                h = at;
+                if (state_.compare_exchange_weak(s, pack(at + 1, tailOf(s)), std::memory_order_seq_cst)) break;
             }
         } else {
             for (;;) {
@@ -332,8 +354,9 @@ public:
                 // tail again, after head, as the refusal must. Acquire and
                 // release: the tail this copy was read from then happens
                 // before this pop's step, as the argument needs.
-                if (static_cast<std::int32_t>(tail_seen_.load(std::memory_order_acquire) - h) <= 0) {
-                    const std::uint32_t t = tail_.load(std::memory_order_seq_cst);
+                if (tail_seen_.load(std::memory_order_acquire) <= h) {
+                    const std::uint64_t t = tail_.load(std::memory_order_seq_cst);
+                    WTC_TEST_POP_STEP();
                     tail_seen_.store(t, std::memory_order_release);
                     if (h == t) return false;
                 }
@@ -424,14 +447,25 @@ public:
             return tailOf(s) - headOf(s);
         }
         for (;;) {
-            const std::uint32_t h = head_.load(std::memory_order_seq_cst);
-            const std::uint32_t t = tail_.load(std::memory_order_seq_cst);
+            const std::uint64_t h = head_.load(std::memory_order_seq_cst);
+            const std::uint64_t t = tail_.load(std::memory_order_seq_cst);
             if (head_.load(std::memory_order_seq_cst) == h) return t - h;
         }
     }
 
     std::size_t overrun_counter() const noexcept { return overruns_.load(std::memory_order_relaxed); }
     void reset_overrun_counter() noexcept { overruns_.store(0, std::memory_order_relaxed); }
+
+#ifdef WTC_TEST_POP_STEPS
+    // The split layout, empty and with no operation at a cell: leaves it as
+    // n pushes, each popped at once, would. n is a multiple of the cells.
+    void test_pass(std::uint64_t n) {
+        head_.fetch_add(n);
+        tail_.fetch_add(n);
+        for (std::uint32_t i = 0; i <= mask_; ++i)
+            cells_[i].seq.store(static_cast<std::uint32_t>(cells_[i].seq.load() + n));
+    }
+#endif
 
 private:
     struct cell {
@@ -464,7 +498,8 @@ private:
     // the cell, then fills it. Built settled, with one consumer, in the split
     // layout, the cell is always empty already (see "The sides").
     template <class V>
-    void fill(std::uint32_t t, V&& v) noexcept {
+    void fill(std::uint64_t ticket, V&& v) noexcept {
+        const std::uint32_t t = static_cast<std::uint32_t>(ticket);
         cell& c = cells_[t & mask_];
         while (c.seq.load(std::memory_order_acquire) != t) relax();
         ::new (static_cast<void*>(c.raw)) T(std::forward<V>(v));
@@ -476,7 +511,8 @@ private:
     // with one producer, in the split layout, the cell is always filled
     // already.
     template <class F>
-    void take(std::uint32_t h, F&& f) noexcept {
+    void take(std::uint64_t ticket, F&& f) noexcept {
+        const std::uint32_t h = static_cast<std::uint32_t>(ticket);
         cell& c = cells_[h & mask_];
         while (c.seq.load(std::memory_order_acquire) != h + 1) relax();
         T* e = c.elem();
@@ -520,9 +556,9 @@ private:
     // of head: when the queue is full, as it is whenever the consumer is the
     // slower side, every push would refresh it, a store on the producers'
     // contended line, which measured slower than reading head.
-    alignas(kLine) std::atomic<std::uint32_t> head_{0};
-    std::atomic<std::uint32_t> tail_seen_{0};
-    alignas(kLine) std::atomic<std::uint32_t> tail_{0};
+    alignas(kLine) std::atomic<std::uint64_t> head_{0};
+    std::atomic<std::uint64_t> tail_seen_{0};
+    alignas(kLine) std::atomic<std::uint64_t> tail_{0};
     // Packed layout: head in the high half, tail in the low.
     alignas(kLine) std::atomic<std::uint64_t> state_{0};
     alignas(kLine) std::atomic<std::size_t> overruns_{0};

@@ -43,6 +43,13 @@
 //                              another producer pushes three and a consumer
 //                              pops them: the queue is empty throughout, and
 //                              the push must not be refused as full
+//   bounded_push_steps stale   (built with WTC_TEST_POP_STEPS) a pop held
+//                              after reading tail, before it stores it for
+//                              the other consumers, while they and the
+//                              producers move the counters by 2^31, and one
+//                              held on an element it saw while they move
+//                              them by 2^32: neither the held pop nor a
+//                              later one may take a ticket no push has
 //
 // Every element must arrive at most once (exactly once where nothing is
 // dropped), in increasing order per producer for each consumer, and no
@@ -809,6 +816,73 @@ void split_push_steps() {
 }
 #endif
 
+#ifdef WTC_TEST_POP_STEPS
+thread_local bool t_hold_pop = false;
+std::atomic<bool> g_pop_held{false}, g_pop_release{false};
+
+// Runs one pop on a thread of its own and says what it answered; a pop
+// that took a ticket no push has waits for ever, and ends the test.
+template <class Q>
+bool pop_returns(Q& q, const char* what) {
+  std::atomic<int> answer{-1};
+  std::thread t([&] { answer = q.consume([](int&&) noexcept {}); });
+  for (int k = 0; k < 500 && answer.load() < 0; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  if (answer.load() < 0) {
+    std::fprintf(stderr, "stale (%s): a pop of the empty queue waits for a push no one has begun; size %zu\n", what,
+                 q.size());
+    std::fflush(stderr);
+    std::_Exit(1);
+  }
+  t.join();
+  return answer.load() == 1;
+}
+
+void stale_tail() {
+  for (const bool element : {false, true}) {
+    const char* what = element ? "2^32" : "2^31";
+    wtc::rt::bounded_ring<int> q(4, true, true, false);
+    g_pop_held = false;
+    g_pop_release = false;
+    // Two thousand and one tickets on, so that no counter is near zero.
+    for (int i = 0; i < 2001; ++i) EXPECT(q.try_push(i) && q.consume([](int&&) noexcept {}));
+    if (element) EXPECT(q.try_push(7));
+    std::atomic<int> got{-1};
+    std::thread held([&] {
+      t_hold_pop = true;
+      got = q.consume([](int&&) noexcept {});
+    });
+    while (!g_pop_held.load()) std::this_thread::yield();
+    // The held pop has read tail. In the first round the queue was empty,
+    // and it is about to store that tail; in the second it will go on to
+    // take the ticket at the head it read, which has come round if the
+    // counters moved by a multiple of 2^32: one pop, three pairs and the
+    // rest.
+    if (element) {
+      EXPECT(q.consume([](int&&) noexcept {}));
+      for (int i = 0; i < 3; ++i) EXPECT(q.try_push(i) && q.consume([](int&&) noexcept {}));
+      q.test_pass((std::uint64_t{1} << 32) - 4);
+    } else {
+      q.test_pass(std::uint64_t{1} << 31);
+      EXPECT(q.try_push(1) && q.consume([](int&&) noexcept {}));
+    }
+    g_pop_release = true;
+    for (int k = 0; k < 500 && got.load() < 0; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (got.load() < 0) {
+      std::fprintf(stderr, "stale (%s): the held pop took a ticket no push has; size %zu\n", what, q.size());
+      std::fflush(stderr);
+      std::_Exit(1);
+    }
+    held.join();
+    EXPECT(got.load() == 0);  // the queue is empty
+    EXPECT(!pop_returns(q, what));
+    EXPECT(q.size() == 0);
+    EXPECT(q.try_push(9));
+    EXPECT(pop_returns(q, what));
+  }
+  std::printf("stale: %s\n", g_failures ? "FAILED" : "ok");
+}
+#endif
+
 }  // namespace
 
 #ifdef WTC_TEST_PUSH_STEPS
@@ -817,6 +891,15 @@ extern "C" void wtc_test_push_step() {
   t_hold = false;
   g_held = true;
   while (!g_release.load()) std::this_thread::yield();
+}
+#endif
+
+#ifdef WTC_TEST_POP_STEPS
+extern "C" void wtc_test_pop_step() {
+  if (!t_hold_pop) return;
+  t_hold_pop = false;
+  g_pop_held = true;
+  while (!g_pop_release.load()) std::this_thread::yield();
 }
 #endif
 
@@ -838,6 +921,9 @@ int main(int argc, char** argv) {
   else if (mode == "twoproducers") two_producers();
 #ifdef WTC_TEST_PUSH_STEPS
   else if (mode == "split") split_push_steps();
+#endif
+#ifdef WTC_TEST_POP_STEPS
+  else if (mode == "stale") stale_tail();
 #endif
   else {
     std::fprintf(stderr, "unknown mode %s\n", mode.c_str());
