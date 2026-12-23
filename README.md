@@ -385,9 +385,12 @@ were not measured on equal terms.
 Where one side is single the compiler substitutes the segmented queue's
 single-consumer form for many producers or the lock-free queue for one
 producer: 1.3× (0.98–2.08) and 4.6× (1.9–14) the general-purpose queue,
-and 2.3× and 4.5× moodycamel's ConcurrentQueue; the queue for one producer
-scales with its consumers, 2.1× the general queue with one, 5.0× with
-four, 14× with eight
+and 2.3× and 4.5× moodycamel's ConcurrentQueue. The first is mostly the 1:1
+shape, where the compiler would pick the ring: 1.15× without it. The second
+grows with the consumers, 2.1× with one, 5.0× with four and 14× with eight,
+mostly because the general queue falls, from 14.9 to 2.1 M elements a second
+under glibc (0.66× moodycamel's at eight); the queue for one producer itself
+runs at 28.7 with one consumer, 45.4 with four and 29.1 with eight
 ([`2026-10-27-eval-w9`](benchmarks/results/2026-10-27-eval-w9/NOTE.md),
 on the runtime with the single consumer's pop of 26 October and the
 lock-free queue for one producer; the 26 October leg, on the ring whose

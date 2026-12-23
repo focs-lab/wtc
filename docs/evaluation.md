@@ -299,8 +299,12 @@ these supersede its ratios.
   once per element, the shim on the consumer's side, which favours it (by
   1.37× with one producer and one consumer, in the ablation; not measured
   at other shapes). The substitutes for a single side gain 1.3×
-  (mpsc, unchanged by the new pop) and 4.6× (spmc, 2.1× with one consumer
-  to 14× with eight) over it, 2.3× and 4.5× over moodycamel. The leg
+  (mpsc, unchanged by the new pop; 1.15× without 1:1, where the compiler
+  would pick the ring) and 4.6× (spmc, 2.1× with one consumer to 14× with
+  eight) over it, 2.3× and 4.5× over moodycamel. The 14× is the general
+  queue's fall, from 14.9 to 2.1 M/s under glibc, more than the
+  substitute's rise: 28.7, 32.6, 45.4 and 29.1 M/s with 1, 2, 4 and 8
+  consumers. The leg
   before (`2026-10-26-eval-w9`) had the turn-taking ring at 2.2×.
 - A thread pool (`2026-10-27-eval-pool`, RQ2 and RQ3): the lock-free queue
   for one producer with the task by value in its cell is 5.5× the pool as
