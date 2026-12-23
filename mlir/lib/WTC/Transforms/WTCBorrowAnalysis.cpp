@@ -163,6 +163,24 @@ private:
     bool holdsQueue(Type t, bool throughPointers) const;
     bool destroysQueue(cir::CallOp call);
     std::optional<Refusal> checkScope(Region *scope, QueuePopOp pop);
+    // Destruction of the queue on another thread than the pop's.
+    std::optional<Refusal> checkOtherThreads(QueuePopOp pop);
+    bool joins(cir::FuncOp f);
+    // Whether a join comes before the operation in its function, and one
+    // after it.
+    std::pair<bool, bool> joinsAround(Operation *op);
+    bool joinFollows(cir::FuncOp f);
+    bool afterJoin(Operation *op);
+    // Where the queue is given to be destroyed at the program's end, if a
+    // thread may still run then.
+    Operation *destroyedAtExit();
+    llvm::DenseMap<Operation *, bool> afterJoinMemo, joinsMemo, joinFollowsMemo;
+    // What the threads a program starts may run, and who calls what.
+    void readThreads();
+    std::optional<llvm::DenseSet<Operation *>> onThreads;
+    llvm::DenseSet<Operation *> named;   // by anything but a call
+    llvm::DenseMap<Operation *, llvm::SmallVector<cir::CallOp>> callers;
+    bool letGo = false;   // whether the program detaches a thread
 };
 
 bool BorrowChecker::popsSameQueue(QueuePopOp other) const {
@@ -385,6 +403,181 @@ std::optional<Refusal> BorrowChecker::checkScope(Region *scope, QueuePopOp pop) 
     return out;
 }
 
+bool BorrowChecker::joins(cir::FuncOp f) {
+    if (!f) return false;
+    const llvm::StringRef n = f.getSymName();
+    if (n == "pthread_join" || n == "thrd_join" || n.ends_with("4joinEv")) return true;
+    if (f.getBody().empty()) return false;
+    auto [it, fresh] = joinsMemo.try_emplace(f, false);
+    if (!fresh) return it->second;
+    const bool found = f.walk([&](cir::CallOp c) {
+                            return joins(lookupCallee(c)) ? WalkResult::interrupt() : WalkResult::advance();
+                        }).wasInterrupted();
+    return joinsMemo[f] = found;
+}
+
+std::pair<bool, bool> BorrowChecker::joinsAround(Operation *op) {
+    auto f = op->getParentOfType<cir::FuncOp>();
+    bool first = false, later = false;
+    f.walk([&](cir::CallOp j) {
+        if (j.getOperation() == op || !joins(lookupCallee(j))) return;
+        bool before = false;
+        for (Operation *p = op; p && p != f.getOperation(); p = p->getParentOp()) {
+            Operation *q = p->getBlock()->findAncestorOpInBlock(*j);
+            if (!q) continue;
+            auto scope = dyn_cast<cir::CleanupScopeOp>(p);
+            before = q != p ? q->isBeforeInBlock(p)
+                            : scope && scope.getBodyRegion().isAncestor(j->getParentRegion()) &&
+                                  scope.getCleanupRegion().isAncestor(op->getParentRegion());
+            // The next round of a loop around both.
+            for (Operation *l = p->getParentOp(); before && l && l != f.getOperation(); l = l->getParentOp())
+                if (isa<cir::LoopOpInterface>(l)) later = true;
+            break;
+        }
+        (before ? first : later) = true;
+    });
+    return {first, later};
+}
+
+bool BorrowChecker::joinFollows(cir::FuncOp f) {
+    auto [it, fresh] = joinFollowsMemo.try_emplace(f, false);
+    if (!fresh) return it->second;
+    // Called from out of sight: any join but its own may follow.
+    bool follows = false;
+    if (named.contains(f)) {
+        llvm::SetVector<Operation *> own;
+        own.insert(f);
+        for (size_t i = 0; i < own.size(); ++i)
+            own[i]->walk([&](cir::CallOp c) {
+                if (cir::FuncOp g = lookupCallee(c)) own.insert(g);
+            });
+        module.walk([&](cir::CallOp c) {
+            cir::FuncOp g = lookupCallee(c);
+            if (g && g.getBody().empty() && joins(g) && !own.contains(c->getParentOfType<cir::FuncOp>()))
+                follows = true;
+        });
+    }
+    for (cir::CallOp c : callers[f.getOperation()]) {
+        if (follows) break;
+        auto in = c->getParentOfType<cir::FuncOp>();
+        follows = in && in != f && (joinsAround(c).second || joinFollows(in));
+    }
+    return joinFollowsMemo[f] = follows;
+}
+
+bool BorrowChecker::afterJoin(Operation *op) {
+    auto f = op->getParentOfType<cir::FuncOp>();
+    if (!f) return true;   // a global's destructor, when main has returned
+    // A thread still running when the queue goes is joined later: so where a
+    // join comes first, none may follow, there or in a caller.
+    auto [first, later] = joinsAround(op);
+    if (first) return !later && !joinFollows(f);
+    auto [it, fresh] = afterJoinMemo.try_emplace(f, false);
+    if (!fresh) return it->second;
+    const auto &from = callers[f.getOperation()];
+    const bool all = !named.contains(f) && !from.empty() &&
+                     llvm::all_of(from, [&](cir::CallOp c) { return afterJoin(c); });
+    return afterJoinMemo[f] = all;
+}
+
+void BorrowChecker::readThreads() {
+    if (onThreads) return;
+    onThreads.emplace();
+    llvm::SetVector<Operation *> destructors;
+    if (auto uses = SymbolTable::getSymbolUses(&module.getBodyRegion()))
+        for (const SymbolTable::SymbolUse &u : *uses) {
+            auto address = dyn_cast<cir::GetGlobalOp>(u.getUser());
+            if (isa<cir::CallOp, cir::FuncOp>(u.getUser()) || (address && address.getResult().use_empty())) continue;
+            auto f = throughAliases(module, module.lookupSymbol<cir::FuncOp>(u.getSymbolRef().getRootReference()));
+            if (!f) continue;
+            named.insert(f);
+            if (f.isCxxDestructor() && !address) destructors.insert(f);
+        }
+    for (cir::FuncOp f : module.getOps<cir::FuncOp>())
+        if (calledElsewhere(f)) named.insert(f);
+    module.walk([&](cir::CallOp c) {
+        cir::FuncOp f = lookupCallee(c);
+        if (!f) return;
+        callers[f.getOperation()].push_back(c);
+        const llvm::StringRef n = f.getSymName();
+        letGo |= n == "pthread_detach" || n == "thrd_detach" || n.ends_with("6detachEv");
+    });
+    // A virtual destructor is run by who destroys, through its table; one of
+    // an object with static storage, whose address the program's end is
+    // given, by main's thread.
+    llvm::SmallVector<Operation *> work;
+    for (Operation *f : named)
+        if (!cast<cir::FuncOp>(f).isCxxDestructor()) work.push_back(f);
+    while (!work.empty()) {
+        Operation *f = work.pop_back_val();
+        if (!onThreads->insert(f).second) continue;
+        f->walk([&](cir::CallOp c) {
+            if (cir::FuncOp g = lookupCallee(c)) work.push_back(g);
+            else if (!runtime.contains(cast<cir::FuncOp>(f))) llvm::append_range(work, destructors);
+        });
+    }
+}
+
+// The element is the program's own once it is popped: the consumer may
+// acknowledge it and go on reading, and the thread that waits for that
+// destroy the queue. Lent, the element goes with it. So a queue is destroyed
+// by the function that pops, or on the one thread that is not started, main's,
+// if the pop is there too, or after a join and before no other.
+std::optional<Refusal> BorrowChecker::checkOtherThreads(QueuePopOp pop) {
+    readThreads();
+    auto in = pop->getParentOfType<cir::FuncOp>();
+    if (!in) return std::nullopt;
+    const bool started = onThreads->contains(in);
+    std::optional<Refusal> out;
+    module.walk([&](cir::CallOp c) {
+        cir::FuncOp f = lookupCallee(c);
+        if (!f || !f.isCxxDestructor() || !destroysQueue(c)) return WalkResult::advance();
+        auto by = c->getParentOfType<cir::FuncOp>();
+        if (by == in) return WalkResult::advance();
+        if (!by || (!started && !onThreads->contains(by))) return WalkResult::advance();
+        if (started && !letGo && afterJoin(c)) return WalkResult::advance();
+        // A constructor that throws destroys the members it had built. A
+        // thread it had started and kept ends the program there.
+        if (auto scope = c->getParentOfType<cir::CleanupScopeOp>();
+            scope && scope.getCleanupKind() == cir::CleanupKind::EH && by && by.isCxxConstructor() &&
+            scope.getCleanupRegion().isAncestor(c->getParentRegion()))
+            return WalkResult::advance();
+        out = Refusal{c, "the queue may be destroyed by another thread while the element is borrowed (in " +
+                             llvm::demangle(by.getSymName().str()) + ")"};
+        return WalkResult::interrupt();
+    });
+    if (!out && started)
+        if (Operation *at = destroyedAtExit())
+            out = Refusal{at, "the queue may be destroyed at the program's end while the element is borrowed"};
+    return out;
+}
+
+Operation *BorrowChecker::destroyedAtExit() {
+    // Objects with static storage are destroyed last built first, when main
+    // has returned: a thread let go still runs, and so may one that an object
+    // built before the queue joins in its destructor.
+    bool joinedLater = false;
+    Operation *at = nullptr;
+    module.walk([&](cir::CallOp c) {
+        cir::FuncOp f = lookupCallee(c);
+        if (at || !f || f.getSymName() != "__cxa_atexit" || c.getNumOperands() < 2) return;
+        auto named = [&](Value v) {
+            while (auto cast = v.getDefiningOp<cir::CastOp>()) v = cast.getSrc();
+            auto g = traceToRoot(v).getDefiningOp<cir::GetGlobalOp>();
+            return g ? module.lookupSymbol(g.getName()) : nullptr;
+        };
+        Operation *object = named(c.getOperand(1));
+        auto id = object ? object->getAttrOfType<IntegerAttr>(kQueueIdAttrName) : IntegerAttr();
+        if (id && id.getInt() == curId) {
+            if (letGo || joinedLater) at = c;
+            return;
+        }
+        auto dtor = dyn_cast_or_null<cir::FuncOp>(named(c.getOperand(0)));
+        joinedLater |= dtor && joins(throughAliases(module, dtor));
+    });
+    return at;
+}
+
 std::optional<Refusal> BorrowChecker::checkSlotUses(Value v, QueuePopOp pop) {
     for (OpOperand &use : v.getUses()) {
         Operation *user = use.getOwner();
@@ -517,7 +710,8 @@ std::optional<Refusal> BorrowChecker::checkPop(QueuePopOp pop, int64_t id, Type 
     if (!slot->getParentRegion()->isAncestor(pop->getParentRegion()))
         return Refusal{pop, "the pop is outside the scope of its slot"};
     if (auto r = checkSlotUses(slot.getResult(), pop)) return r;
-    return checkScope(slot->getParentRegion(), pop);
+    if (auto r = checkScope(slot->getParentRegion(), pop)) return r;
+    return checkOtherThreads(pop);
 }
 
 class WTCBorrowAnalysisPass
