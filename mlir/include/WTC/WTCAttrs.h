@@ -62,6 +62,8 @@ inline constexpr llvm::StringLiteral kConsumersCountAttrName = "wtc.consumers_co
 // that builds the queue in an object its caller hands it. What is done to
 // this copy is done to the queues of the others.
 inline constexpr llvm::StringLiteral kSharedCopyAttrName = "wtc.shared_copy";
+// On a function of the program's that another file may call by its name.
+inline constexpr llvm::StringLiteral kCalledElsewhereAttrName = "wtc.called_elsewhere";
 
 } // namespace mlir::wtc
 

@@ -397,6 +397,10 @@ public:
     // once on exactly one thread. A slot of such a function is one object.
     bool runsOnce(cir::FuncOp f) const;
 
+    // Whether a function's address goes anywhere but to a call of it or to a
+    // spawn as the thread's entry, so that it may run where no call shows.
+    bool isAddressTaken(cir::FuncOp f);
+
     bool capExceeded() const { return capExceeded_; }
     unsigned cap() const { return cap_; }
     unsigned remarks() const { return remarks_; }
@@ -563,7 +567,6 @@ private:
     // the whole module each time, and on a 1,200-function module with the
     // standard headers that was nine seconds of eleven.
     std::optional<llvm::DenseSet<Operation *>> addressTaken_;
-    bool isAddressTaken(cir::FuncOp f);
     // std::thread state record type -> its _M_run, over the module once.
     llvm::DenseMap<Type, Operation *> stateRun_;
     bool stateRunComputed_ = false;

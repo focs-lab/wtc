@@ -1846,6 +1846,7 @@ bool QueueOwnershipAnalysisPass::namedByAnotherName(Operation *symbol) {
 }
 
 void QueueOwnershipAnalysisPass::markSharedCopies() {
+    RuntimeFiles runtime;
     // Of an inline function or a template instance the linker keeps one copy
     // for all files, and what it builds, a local variable included, may be
     // filled by whatever its caller hands it. One only this file defines is
@@ -1866,6 +1867,8 @@ void QueueOwnershipAnalysisPass::markSharedCopies() {
         Builder &b = all[f.getOperation()];
         b.visible = visibleElsewhere(f);
         b.weak = cir::isWeakForLinker(f.getLinkage());
+        if (b.visible && f.getSymName() != "main" && !systemCode(f.getLoc()) && !runtime.contains(f))
+            f->setAttr(kCalledElsewhereAttrName, UnitAttr::get(&getContext()));
     }
     if (auto uses = SymbolTable::getSymbolUses(&module.getBodyRegion()))
         for (const SymbolTable::SymbolUse &u : *uses) {

@@ -1,5 +1,7 @@
 #include "WTC/Transforms/LibraryModels.h"
+#include "WTC/Transforms/LibraryModels.h"
 #include "WTC/Transforms/Passes.h"
+#include "WTC/Transforms/ThreadInstances.h"
 #include "WTC/Transforms/Utils.h"
 #include "WTC/WTCAttrs.h"
 #include "WTC/WTCOps.h"
@@ -11,12 +13,15 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/StringSet.h"
 #include "llvm/Demangle/Demangle.h"
 
 #include <cstdlib>
 #include <optional>
 #include <string>
+#include <vector>
 
 using namespace mlir;
 using namespace mlir::wtc;
@@ -63,7 +68,8 @@ using namespace mlir::wtc;
 //
 // Assumes the module is the program, as the ownership analysis does (a
 // translation unit, or several linked into one by wtc-link): a function
-// without a body here cannot pop a queue this module defines.
+// without a body here cannot pop a queue this module defines, or destroy
+// it, but may run a function of the module's that does.
 
 namespace {
 
@@ -141,9 +147,21 @@ private:
     bool paramOnlyBorrows(cir::FuncOp f, unsigned idx, unsigned depth);
     bool popsSameQueue(QueuePopOp other) const;
     bool mayPop(cir::FuncOp f);
+    bool mayPop(cir::CallOp call);
+    // The functions with a body here that a call may run, added to `bodies`;
+    // false when it may run anything.
+    bool runs(cir::CallOp call, llvm::SetVector<Operation *> &bodies);
+    // The functions code out of sight may run: those whose address goes
+    // anywhere but to the start of a thread, and those it may call by name.
+    std::optional<std::vector<cir::FuncOp>> taken;
+    static bool calledElsewhere(cir::FuncOp f);
+    static bool streamCalls(cir::FuncOp f);
+    // The destructors of what the module throws.
+    std::optional<std::vector<cir::FuncOp>> thrown;
+    void endsCatch(Operation *op, llvm::SetVector<Operation *> &bodies);
+    RuntimeFiles runtime;
     bool holdsQueue(Type t, bool throughPointers) const;
     bool destroysQueue(cir::CallOp call);
-    RuntimeFiles runtime;
     std::optional<Refusal> checkScope(Region *scope, QueuePopOp pop);
 };
 
@@ -211,31 +229,120 @@ bool BorrowChecker::destroysQueue(cir::CallOp call) {
     return holdsQueue(p.getPointee(), false);
 }
 
-bool BorrowChecker::mayPop(cir::FuncOp f) {
-    if (!f || f.getBody().empty()) return false;  // the module is the program
-    if (auto it = popMemo.find(f); it != popMemo.end()) return it->second;
-    popMemo[f] = false;  // a cycle adds nothing the other paths do not
-    bool result = false;
-    f.walk([&](Operation *op) {
-        if (result) return WalkResult::interrupt();
-        if (auto pop = dyn_cast<QueuePopOp>(op)) {
-            if (popsSameQueue(pop)) result = true;
-        } else if (auto call = dyn_cast<cir::CallOp>(op)) {
-            if (destroysQueue(call)) {
-                result = true;
-            } else if (cir::FuncOp callee = lookupCallee(call)) {
-                if (mayPop(callee)) result = true;
-            } else {
-                auto targets = indirectCallees(call);
-                if (targets.empty()) result = true;  // could be anything
-                for (cir::FuncOp t : targets)
-                    if (mayPop(t)) result = true;
-            }
+bool BorrowChecker::runs(cir::CallOp call, llvm::SetVector<Operation *> &bodies) {
+    auto enter = [&](cir::FuncOp f) {
+        if (f && !f.getBody().empty()) bodies.insert(f.getOperation());
+    };
+    cir::FuncOp callee = lookupCallee(call);
+    if (callee && !callee.getBody().empty()) {
+        enter(callee);
+        return true;
+    }
+    // The runtime calls the system, and through a pointer functions of its
+    // own.
+    if (runtime.contains(call->getParentOfType<cir::FuncOp>())) return true;
+    if (!callee) {
+        auto targets = indirectCallees(call);
+        for (cir::FuncOp t : targets) enter(t);
+        return !targets.empty();  // could be anything
+    }
+    // A function of a library, or of another file. Those the library models
+    // know run nothing of this module's, or the one function they are
+    // handed for it (pthread_create, atexit). Any other -- qsort, raise, a
+    // function nobody knows -- may run a function of the program's whose
+    // address is taken.
+    const LibModel m = libraryModel(callee);
+    if (m.kind == Lib::ThreadStart) {
+        for (cir::FuncOp f : module.getOps<cir::FuncOp>())
+            if (f.getSymName().ends_with("6_M_runEv")) enter(f);
+        return true;
+    }
+    // A stream calls the program's own buffer and facets.
+    const bool stream = m.kind == Lib::Insert ||
+                        llvm::any_of(llvm::ArrayRef<llvm::StringRef>{"_ZNSo", "_ZNSi", "_ZNSt9basic_ios",
+                                                                     "_ZSt16__ostream_insert"},
+                                     [&](llvm::StringRef p) { return callee.getSymName().starts_with(p); });
+    const bool callback = m.kind == Lib::Callback;
+    if (callback) {
+        cir::FuncOp handed = m.fn < call.getNumOperands() ? resolveFunctionOperand(traceToRoot(call.getOperand(m.fn)))
+                                                          : cir::FuncOp();
+        if (handed && !handed.getBody().empty()) {
+            enter(handed);
+            return true;
         }
-        return result ? WalkResult::interrupt() : WalkResult::advance();
-    });
-    popMemo[f] = result;
-    return result;
+    } else if (!stream && (m.kind != Lib::Unknown || systemCode(call.getLoc()))) {
+        return true;  // what a library's own code calls, it hands no function
+    }
+    if (!taken) {
+        taken.emplace();
+        auto all = [](cir::FuncOp) { return true; };
+        ThreadInstanceWalk walk(module, all);
+        for (cir::FuncOp f : module.getOps<cir::FuncOp>())
+            if (!f.getBody().empty() && getSemanticKind(f) == SemanticOpKind::Unknown && !runtime.contains(f) &&
+                (walk.isAddressTaken(f) || calledElsewhere(f)))
+                taken->push_back(f);
+    }
+    // A callback nobody can name, std::call_once's, is a library's own
+    // function that runs the program's.
+    for (cir::FuncOp f : *taken)
+        if (stream ? streamCalls(f) : callback || !systemCode(f.getLoc())) enter(f);
+    return true;
+}
+
+bool BorrowChecker::calledElsewhere(cir::FuncOp f) {
+    // Another file may call it by name. A constructor or destructor it can
+    // call only on an object it has, and one that holds the queue escapes.
+    return f->hasAttr(kCalledElsewhereAttrName) && !f.isCxxConstructor() && !f.isCxxDestructor();
+}
+
+bool BorrowChecker::streamCalls(cir::FuncOp f) {
+    // The virtual functions of std::basic_streambuf and of the facets.
+    static const llvm::StringSet<> names = {"overflow", "underflow", "uflow", "xsputn", "xsgetn", "sync", "seekoff",
+                                            "seekpos", "setbuf", "showmanyc", "pbackfail", "imbue"};
+    llvm::ItaniumPartialDemangler d;
+    const std::string mangled = f.getSymName().str();
+    if (systemCode(f.getLoc()) || d.partialDemangle(mangled.c_str())) return false;
+    char *base = d.getFunctionBaseName(nullptr, nullptr);
+    const std::string name = base ? base : "";
+    std::free(base);
+    return names.contains(name) || llvm::StringRef(name).starts_with("do_");
+}
+
+void BorrowChecker::endsCatch(Operation *op, llvm::SetVector<Operation *> &bodies) {
+    // The end of a catch destroys what was thrown, there or in a function
+    // called from here.
+    if (!isa<cir::TryOp>(op)) return;
+    if (!thrown) {
+        thrown.emplace();
+        module.walk([&](cir::ThrowOp t) {
+            if (auto dtor = t->getAttrOfType<FlatSymbolRefAttr>("dtor"))
+                if (cir::FuncOp f = throughAliases(module, module.lookupSymbol<cir::FuncOp>(dtor.getValue())))
+                    if (!f.getBody().empty()) thrown->push_back(f);
+        });
+    }
+    for (cir::FuncOp f : *thrown) bodies.insert(f.getOperation());
+}
+
+bool BorrowChecker::mayPop(cir::CallOp call) {
+    llvm::SetVector<Operation *> bodies;
+    if (!runs(call, bodies)) return true;
+    return llvm::any_of(bodies, [&](Operation *f) { return mayPop(cast<cir::FuncOp>(f)); });
+}
+
+bool BorrowChecker::mayPop(cir::FuncOp f) {
+    if (auto it = popMemo.find(f); it != popMemo.end()) return it->second;
+    // Everything the function may run, itself included, looked at once.
+    llvm::SetVector<Operation *> bodies;
+    bodies.insert(f.getOperation());
+    bool result = false;
+    for (size_t i = 0; i < bodies.size() && !result; ++i)
+        bodies[i]->walk([&](Operation *op) {
+            if (auto pop = dyn_cast<QueuePopOp>(op)) result |= popsSameQueue(pop);
+            else if (auto call = dyn_cast<cir::CallOp>(op)) result |= destroysQueue(call) || !runs(call, bodies);
+            else endsCatch(op, bodies);
+            return result ? WalkResult::interrupt() : WalkResult::advance();
+        });
+    return popMemo[f] = result;
 }
 
 std::optional<Refusal> BorrowChecker::checkScope(Region *scope, QueuePopOp pop) {
@@ -245,6 +352,11 @@ std::optional<Refusal> BorrowChecker::checkScope(Region *scope, QueuePopOp pop) 
         if (auto other = dyn_cast<QueuePopOp>(op)) {
             if (other != pop && popsSameQueue(other))
                 out = Refusal{op, "the same queue is popped again while the element is borrowed"};
+        } else if (isa<cir::TryOp>(op)) {
+            llvm::SetVector<Operation *> bodies;
+            endsCatch(op, bodies);
+            if (llvm::any_of(bodies, [&](Operation *f) { return mayPop(cast<cir::FuncOp>(f)); }))
+                out = Refusal{op, "the end of a catch may destroy the queue while the element is borrowed"};
         } else if (auto call = dyn_cast<cir::CallOp>(op)) {
             // The cleanup of a scope the pop is in runs after the slot's
             // own, which is nested inside it: the borrow is over.
@@ -264,15 +376,7 @@ std::optional<Refusal> BorrowChecker::checkScope(Region *scope, QueuePopOp pop) 
                 out = Refusal{op, "the queue may be destroyed while the element is borrowed"};
                 return WalkResult::interrupt();
             }
-            bool may = false;
-            if (callee) {
-                may = mayPop(callee);
-            } else {
-                auto targets = indirectCallees(call);
-                may = targets.empty();
-                for (cir::FuncOp t : targets) may |= mayPop(t);
-            }
-            if (may)
+            if (mayPop(call))
                 out = Refusal{op, "a call to " + calleeName(call) +
                                       " may pop the same queue while the element is borrowed"};
         }

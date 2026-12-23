@@ -801,7 +801,7 @@ public:
             copy.setLinkage(cir::GlobalLinkageKind::InternalLinkage);
             copy.setComdat(false);
             for (llvm::StringRef a : {llvm::StringRef("func_info"), llvm::StringRef("sym_visibility"),
-                                      llvm::StringRef(kSharedCopyAttrName)})
+                                      llvm::StringRef(kSharedCopyAttrName), llvm::StringRef(kCalledElsewhereAttrName)})
                 copy->removeAttr(a);
             f.walk([](Operation *in) {
                 for (llvm::StringRef a : {kTopologyAttrName, kQueueIdAttrName, kQueueNameAttrName, kBorrowedAttrName,
