@@ -57,7 +57,7 @@ a count (section 5). The destructor is ordered after every operation: a
 queue is destroyed by its owner after the threads that use it have been
 joined, or it is a global destroyed after `main`. The analysis lends
 only where it sees one of these, but for the thread `docs/audit.md` names
-("Known wrong").
+("A thread nobody joins may read what is gone").
 
 **Fact O (ownership).** For a queue proved single-consumer, the borrow
 analysis (`WTCBorrowAnalysis.cpp`) proves, for every pop of the object,

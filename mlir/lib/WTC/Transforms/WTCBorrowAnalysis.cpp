@@ -180,7 +180,9 @@ private:
     std::optional<llvm::DenseSet<Operation *>> onThreads;
     llvm::DenseSet<Operation *> named;   // by anything but a call
     llvm::DenseMap<Operation *, llvm::SmallVector<cir::CallOp>> callers;
-    bool letGo = false;   // whether the program detaches a thread
+    // Whether the program starts a thread and keeps no handle to join it by.
+    bool forgetsAThread();
+    bool letGo = false;   // whether the program detaches a thread, or forgets one
 };
 
 bool BorrowChecker::popsSameQueue(QueuePopOp other) const {
@@ -480,6 +482,79 @@ bool BorrowChecker::afterJoin(Operation *op) {
     return afterJoinMemo[f] = all;
 }
 
+// The place a thread's handle is kept in: a slot or a global, or a member of
+// a class, whichever object's. Null where it is not seen.
+static std::pair<Operation *, std::pair<Type, unsigned>> handlePlace(Value v) {
+    for (unsigned i = 0; i < 12 && v; ++i) {
+        Operation *d = v.getDefiningOp();
+        if (!d) return {};
+        if (isa<cir::AllocaOp>(d)) return {d, {}};
+        if (auto gg = dyn_cast<cir::GetGlobalOp>(d)) return {SymbolTable::lookupNearestSymbolFrom(gg, gg.getNameAttr()), {}};
+        if (auto gm = dyn_cast<cir::GetMemberOp>(d))
+            return {nullptr, {cast<cir::PointerType>(gm.getAddr().getType()).getPointee(), static_cast<unsigned>(gm.getIndex())}};
+        if (!isa<cir::CastOp, cir::GetElementOp, cir::PtrStrideOp>(d)) return {};
+        v = d->getOperand(0);
+    }
+    return {};
+}
+
+// A pthread_t that nothing reads after pthread_create wrote it joins nobody,
+// nor does any where the program has no pthread_join. A std::thread that is
+// destroyed was joined or detached, or the program ended there; one made by
+// `new` may never be: something must join through a pointer.
+bool BorrowChecker::forgetsAThread() {
+    llvm::SmallVector<cir::CallOp> starts;
+    bool joinsHandle = false, joinsPointer = false, madeByNew = false;
+    module.walk([&](cir::CallOp c) {
+        cir::FuncOp f = lookupCallee(c);
+        if (!f) return;
+        const llvm::StringRef n = f.getSymName();
+        if (n == "pthread_create" || n == "thrd_create") starts.push_back(c);
+        joinsHandle |= n == "pthread_join" || n == "thrd_join" || n == "pthread_timedjoin_np" || n == "pthread_tryjoin_np";
+        if (n == "_ZNSt6thread4joinEv" && c.getNumOperands())
+            joinsPointer |= !traceToRoot(c.getOperand(0)).getDefiningOp<cir::AllocaOp>() ||
+                            isa<cir::PointerType>(cast<cir::PointerType>(traceToRoot(c.getOperand(0)).getType()).getPointee());
+        auto by = c->getParentOfType<cir::FuncOp>();
+        if (by && !by.getSymName().starts_with("_ZNSt") && !by.getSymName().starts_with("_ZSt") && n.starts_with("_ZNSt6threadC") &&
+            c.getNumOperands()) {
+            Value at = c.getOperand(0);
+            while (auto cast = at.getDefiningOp<cir::CastOp>()) at = cast.getSrc();
+            if (auto ld = at.getDefiningOp<cir::LoadOp>())
+                for (Operation *u : ld.getAddr().getUsers())
+                    if (auto st = dyn_cast<cir::StoreOp>(u); st && st.getAddr() == ld.getAddr()) {
+                        at = st.getValue();
+                        while (auto cast = at.getDefiningOp<cir::CastOp>()) at = cast.getSrc();
+                    }
+            auto made = at.getDefiningOp<cir::CallOp>();
+            cir::FuncOp maker = made ? lookupCallee(made) : cir::FuncOp();
+            madeByNew |= maker && maker.getSymName().starts_with("_Znw");
+        }
+    });
+    if (madeByNew && !joinsPointer) return true;
+    if (starts.empty()) return false;
+    if (!joinsHandle) return true;
+    // Read somewhere, or handed on: it may be joined there.
+    llvm::DenseSet<Operation *> readPlaces;
+    llvm::DenseSet<std::pair<Type, unsigned>> readMembers;
+    module.walk([&](Operation *op) {
+        auto note = [&](Value v) {
+            const auto [place, member] = handlePlace(v);
+            if (place) readPlaces.insert(place);
+            if (member.first) readMembers.insert(member);
+        };
+        if (auto ld = dyn_cast<cir::LoadOp>(op)) return note(ld.getAddr());
+        if (auto cp = dyn_cast<cir::CopyOp>(op)) return note(cp.getSrc());
+        if (auto st = dyn_cast<cir::StoreOp>(op)) return note(st.getValue());
+        if (auto c = dyn_cast<cir::CallOp>(op); c && !llvm::is_contained(starts, c))
+            for (Value v : c.getArgOperands()) note(v);
+    });
+    return llvm::any_of(starts, [&](cir::CallOp c) {
+        const auto [place, member] = handlePlace(c.getOperand(0));
+        if (place) return !readPlaces.contains(place);
+        return member.first && !readMembers.contains(member);
+    });
+}
+
 void BorrowChecker::readThreads() {
     if (onThreads) return;
     onThreads.emplace();
@@ -500,8 +575,10 @@ void BorrowChecker::readThreads() {
         if (!f) return;
         callers[f.getOperation()].push_back(c);
         const llvm::StringRef n = f.getSymName();
-        letGo |= n == "pthread_detach" || n == "thrd_detach" || n.ends_with("6detachEv");
+        letGo |= n == "pthread_detach" || n == "thrd_detach" || n.ends_with("6detachEv") ||
+                 n == "pthread_attr_setdetachstate";
     });
+    letGo |= forgetsAThread();
     // A virtual destructor is run by who destroys, through its table; one of
     // an object with static storage, whose address the program's end is
     // given, by main's thread.

@@ -2,10 +2,6 @@
 # takes its lines out; the sweep fails while a line names a program that is
 # right. Checked with the compiler of the commit that last changed this file.
 
-# An element is lent although a thread nobody joins may read it after another
-# has deleted the queue (docs/audit.md, "Known wrong").
-ordinary/answered-unjoined
-
 # With WTC_CHECK a queue holds a shared_ptr to itself, whose control block
 # the points-to sets take for the program's when the queue's address is a key
 # of a std::map: refused among several files, for nothing.

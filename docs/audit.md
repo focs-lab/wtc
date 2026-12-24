@@ -93,20 +93,21 @@ service, knows of none. And the program has no undefined behaviour of its
 own, a data race included. What a later search finds outside these is a
 defect; what it finds inside them is this paragraph's price.
 
-**Known wrong: a thread nobody joins may read what is gone (24 Dec).** An
-element is lent where each destruction of the queue is on the thread that
-pops, or comes after a join and before no other join, in its function and
-in the callers, and the program detaches no thread. A queue with static
-storage is destroyed when main has returned, so for it no thread may be
-detached, nor joined by the destructor of a static object defined before
-it. A legal program may also start a thread and neither join nor detach it,
-as `pthread_create` and a `std::thread` that is never destroyed allow,
-learn by a flag that it is done with the queue, and delete the queue, or
-return from main when the queue has static storage. That thread may still
-be reading the element it popped last. The element is the
-program's own by then; lent, it is gone. So it is in a constructor that
-throws after it has started such a thread. The verdict sweep keeps a
-program for it (`tools/verdict-sweep`, `ordinary/answered-unjoined`).
+**A thread nobody joins may read what is gone (24 Dec; closed but for one
+case, 25 Dec).** An element is lent where each destruction of the queue is on
+the thread that pops, or comes after a join and before no other join, in its
+function and in the callers, and the program lets no thread go. A queue with
+static storage is destroyed when main has returned, so for it no thread may
+be let go either, nor joined by the destructor of a static object defined
+before it. A thread that is neither joined nor detached may learn by a flag
+that it is done with the queue, and still be reading the element it popped
+last when another deletes the queue. The element is the program's own by
+then; lent, it is gone. So a program that forgets a thread lends nothing: one
+where the `pthread_t` that `pthread_create` wrote is read nowhere, or that
+has no `pthread_join`, or makes a `std::thread` by `new` and joins none
+through a pointer. A handle that is read and then not joined is not seen for
+what it is, nor is a thread kept by a constructor that throws after it has
+started it.
 
 **One module is seen; the rest of the program is assumed, and partly
 checked (29 Oct; several files in main since 23 Nov).** The analysis sees one
