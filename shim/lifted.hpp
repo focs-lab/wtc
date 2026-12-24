@@ -107,13 +107,18 @@ struct lifted {
     static void inline_ok() {}
 
     [[clang::annotate("wtc_queue_construction"), clang::annotate("wtc_lifted_construct")]]
-    static void construct(C* at, topology tag) {
+    static void construct(C* at, topology tag, bool waits) {
         if constexpr (std::is_trivially_destructible_v<T>) inline_ok();
-        ::new (static_cast<void*>(at)) Q*(new Q(tag, wait_policy::spin_then_park));
+        ::new (static_cast<void*>(at)) Q*(new Q(tag, waits ? wait_policy::spin_then_park : wait_policy::spin));
     }
 
     [[clang::annotate("wtc_lifted_destroy")]]
-    static void destroy(C* at) { delete get(at); }
+    static void destroy(C* at) {
+        // A pop that waited may still be on its way out; one that did not
+        // reads nothing of the queue but its segment (hazard::dispose).
+        rt::hazard::wait_until_left(get(at));
+        delete get(at);
+    }
 
     [[clang::annotate("wtc_queue_push"), clang::annotate("wtc_lifted_push_move")]]
     static void push(C* at, T&& v) { get(at)->push(std::move(v)); }
@@ -138,7 +143,14 @@ struct lifted {
     // flag never makes it, and which is the original's "if empty, return
     // false" after a wait for "not empty or stopped".
     [[clang::annotate("wtc_queue_pop_wait"), clang::annotate("wtc_lifted_pop_wait_move")]]
-    static bool pop_wait(C* at, T& out) { return pop_then_assign(out, [&](T& o) { return get(at)->pop_wait(o); }); }
+    static bool pop_wait(C* at, T& out) {
+        return pop_then_assign(out, [&](T& o) {
+            Q* q = get(at);
+            if (q->try_pop(o)) return true;
+            const rt::hazard::inside popping(q);
+            return q->pop_wait(o);
+        });
+    }
 
     // The original's "set the stop flag under the mutex, wake every waiter".
     [[clang::annotate("wtc_lifted_close")]]
@@ -196,7 +208,10 @@ struct lifted_bounded {
     }
 
     [[clang::annotate("wtc_lifted_destroy")]]
-    static void destroy(C* at) { delete get(at); }
+    static void destroy(C* at) {
+        rt::hazard::wait_until_left(get(at));
+        delete get(at);
+    }
 
     [[clang::annotate("wtc_queue_push_wait"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_push_wait_move")]]
@@ -238,28 +253,46 @@ struct lifted_bounded {
 
     [[clang::annotate("wtc_queue_try_pop_into"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_try_pop_move")]]
-    static bool try_pop(C* at, T& out) { return get(at)->try_pop(out); }
+    static bool try_pop(C* at, T& out) {
+        const rt::hazard::inside popping(get(at));
+        return get(at)->try_pop(out);
+    }
 
     [[clang::annotate("wtc_queue_pop_wait"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_pop_wait_move")]]
-    static bool pop_wait(C* at, T& out) { return get(at)->pop_wait(out); }
+    static bool pop_wait(C* at, T& out) {
+        const rt::hazard::inside popping(get(at));
+        return get(at)->pop_wait(out);
+    }
 
     // The original's timed wait, by the unit of its duration.
     [[clang::annotate("wtc_queue_pop_wait_for"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_pop_wait_for_ns")]]
-    static bool pop_wait_for_ns(C* at, T& out, std::chrono::nanoseconds d) { return get(at)->pop_wait_for(out, d); }
+    static bool pop_wait_for_ns(C* at, T& out, std::chrono::nanoseconds d) {
+        const rt::hazard::inside popping(get(at));
+        return get(at)->pop_wait_for(out, d);
+    }
 
     [[clang::annotate("wtc_queue_pop_wait_for"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_pop_wait_for_us")]]
-    static bool pop_wait_for_us(C* at, T& out, std::chrono::microseconds d) { return get(at)->pop_wait_for(out, d); }
+    static bool pop_wait_for_us(C* at, T& out, std::chrono::microseconds d) {
+        const rt::hazard::inside popping(get(at));
+        return get(at)->pop_wait_for(out, d);
+    }
 
     [[clang::annotate("wtc_queue_pop_wait_for"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_pop_wait_for_ms")]]
-    static bool pop_wait_for_ms(C* at, T& out, std::chrono::milliseconds d) { return get(at)->pop_wait_for(out, d); }
+    static bool pop_wait_for_ms(C* at, T& out, std::chrono::milliseconds d) {
+        const rt::hazard::inside popping(get(at));
+        return get(at)->pop_wait_for(out, d);
+    }
 
     [[clang::annotate("wtc_queue_pop_wait_for"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_pop_wait_for_s")]]
-    static bool pop_wait_for_s(C* at, T& out, std::chrono::seconds d) { return get(at)->pop_wait_for(out, d); }
+    static bool pop_wait_for_s(C* at, T& out, std::chrono::seconds d) {
+        const rt::hazard::inside popping(get(at));
+        return get(at)->pop_wait_for(out, d);
+    }
 
     [[clang::annotate("wtc_lifted_close")]]
     static void close(C* at) { get(at)->close(); }

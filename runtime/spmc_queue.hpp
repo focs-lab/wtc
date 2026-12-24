@@ -138,7 +138,7 @@ class spmc_queue {
             // push_deferred and never published; they hold elements too.
             const std::uint64_t to = s == tail_ ? filled_ : s->enq.load(std::memory_order_relaxed);
             for (std::uint64_t i = from; i < to; ++i) s->cells[i].slot()->~Slot();
-            delete s;
+            hazard::dispose(s);  // a pop may still be moving an element out
             s = next;
             from = 0;
         }
@@ -219,7 +219,8 @@ class spmc_queue {
     [[gnu::always_inline]] bool pop(hazard::record& hp, F& f) {
         for (;;) {
             segment* h = held_head(hp);
-            std::uint64_t d = h->deq.load(std::memory_order_relaxed);
+            // Acquire here and at the claim, and release there: hazard::inside.
+            std::uint64_t d = h->deq.load(std::memory_order_acquire);
             std::uint64_t e = h->seen.load(std::memory_order_acquire);
             for (;;) {
                 if (d >= e) {
@@ -233,8 +234,8 @@ class spmc_queue {
                 }
                 // A failed claim leaves d at the index another consumer
                 // took, and the published count read above still holds.
-                if (h->deq.compare_exchange_weak(d, d + 1, std::memory_order_relaxed,
-                                                 std::memory_order_relaxed)) {
+                if (h->deq.compare_exchange_weak(d, d + 1, std::memory_order_acq_rel,
+                                                 std::memory_order_acquire)) {
                     cell& c = h->cells[d];
                     f(std::move(*c.slot()));
                     c.slot()->~Slot();

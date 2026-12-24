@@ -273,7 +273,8 @@ class segment_queue {
                 if (B(s).state[i].load(std::memory_order_relaxed) == kFull) B(s).cells[i].slot()->~Slot();
             }
             segment* next = s->next.load(std::memory_order_relaxed);
-            delete s;
+            if constexpr (kManyConsumers) hazard::dispose(s);  // a pop may still be moving an element out
+            else delete s;
             s = next;
             from = 0;
         }
@@ -632,7 +633,9 @@ class segment_queue {
                 !h->next.load(std::memory_order_acquire))
                 return false;
             Hooks::pop_stage(0);
-            std::uint64_t i = h->deq.fetch_add(1, std::memory_order_relaxed);
+            // Acquire and release, for hazard::inside: what a pop stored
+            // before it, the pops after it see.
+            std::uint64_t i = h->deq.fetch_add(1, std::memory_order_acq_rel);
             if (i >= kSegment) {
                 segment* next = h->next.load(std::memory_order_acquire);
                 if (!next) return false;

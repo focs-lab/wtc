@@ -302,6 +302,7 @@ private:
     // the same pushes made one by one would give.
     void publish(typename batch::state& st) {
         const unsigned n = st.pending;
+        const bool sleeps = wait_.can_sleep();
         st.pending = 0;
         switch (tag_) {
         case topology::spsc_inline:
@@ -323,7 +324,7 @@ private:
             for (unsigned i = 0; i < n; ++i) st.run_at(i)->~T();
             break;
         }
-        wait_.notify(n);
+        if (sleeps) wait_.notify(n);
     }
 
     // The oldest element to f, whichever implementation holds it.
@@ -476,6 +477,7 @@ public:
     // sleep and one is announced (runtime/waiter.hpp).
     [[clang::annotate("wtc_queue_push")]]
     void push(const T& new_value) {
+        const bool sleeps = wait_.can_sleep();
         switch (tag_) {
         case topology::spsc_inline:
         case topology::spsc:
@@ -492,11 +494,12 @@ public:
             else impl_.generic.push(new_value);
             break;
         }
-        wait_.notify(1);
+        if (sleeps) wait_.notify(1);
     }
 
     [[clang::annotate("wtc_queue_push")]]
     void push(T&& new_value) {
+        const bool sleeps = wait_.can_sleep();
         switch (tag_) {
         case topology::spsc_inline:
         case topology::spsc:
@@ -513,7 +516,7 @@ public:
             else impl_.generic.push(std::move(new_value));
             break;
         }
-        wait_.notify(1);
+        if (sleeps) wait_.notify(1);
     }
 
 private:
@@ -560,8 +563,9 @@ private:
                     return push(new_value);
                 }
             }
+            const bool sleeps = wait_.can_sleep();
             impl_.ring.push(new_value);
-            wait_.notify_one();
+            if (__builtin_expect(sleeps, 0)) wait_.notify_one();
         } else {
             (void)new_value;
             std::abort();
@@ -579,8 +583,9 @@ private:
                 return push(std::move(new_value));
             }
         }
+        const bool sleeps = wait_.can_sleep();
         impl_.ring.push(std::move(new_value));
-        wait_.notify_one();
+        if (__builtin_expect(sleeps, 0)) wait_.notify_one();
     }
 
     // Borrow. The share form has no entry here: it allocates the element it

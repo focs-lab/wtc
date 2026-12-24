@@ -93,6 +93,7 @@
 #pragma once
 
 #include <pthread.h>
+#include <thread>
 
 #include <algorithm>
 #include <atomic>
@@ -136,6 +137,9 @@ constexpr unsigned kNestedPushes = 4;
 constexpr unsigned kPushSlots = 1 + kNestedPushes;
 constexpr unsigned kLeafPushSlot = 1 + kPushSlots;
 constexpr unsigned kSlots = 2 + kPushSlots;
+// Pops of queues a program did not write as wtc::queue (inside), one inside
+// the element's code another runs: a wait's predicate, a move.
+constexpr unsigned kInside = 4;
 
 struct record;
 inline void clear(record& r, unsigned i);
@@ -238,6 +242,11 @@ struct alignas(64) record {
     std::atomic<std::uint64_t> token{0};
     // The record's index over all chunks.
     unsigned id = 0;
+    // The queues its holder is popping from, one inside another's code
+    // (inside, below), on a line of its own: a thread about to free one of
+    // them reads it.
+    alignas(64) std::atomic<const void*> popping[kInside];
+    unsigned popping_depth = 0;
     // Its holder's only: the nodes it retired and has not freed.
     node* retired = nullptr;
     std::size_t retired_count = 0;
@@ -245,6 +254,7 @@ struct alignas(64) record {
     record() {
         for (auto& s : slot) s.store(nullptr, std::memory_order_relaxed);
         for (auto& m : mark_seq) m.store(0, std::memory_order_relaxed);
+        for (auto& p : popping) p.store(nullptr, std::memory_order_relaxed);
     }
 };
 
@@ -433,6 +443,8 @@ inline void after_fork() {
         if (&r == t_record || &r == t_untied || !r.active.load(std::memory_order_relaxed)) return;
         for (auto& s : r.slot) s.store(nullptr, std::memory_order_relaxed);
         r.push_depth = 0;  // its holder may have been inside a push
+        for (auto& p : r.popping) p.store(nullptr, std::memory_order_relaxed);
+        r.popping_depth = 0;
         r.token.store(0, std::memory_order_release);
         r.active.store(false, std::memory_order_release);
     });
@@ -527,6 +539,46 @@ private:
 // two other code layouts, so the code, not its placement; out of line it
 // runs at 0.983.
 inline record* own() { return t_record; }
+
+// A pop in progress on a queue, for as long as this lives. Under a mutex a
+// pop is over when the next one begins, so the thread that took the last
+// element may free the queue. Here the pop before it may still be moving
+// its element out of the cell. Its segment is safe from the destructor
+// (dispose); what a pop that waits, or one of a bounded ring, reads of the
+// queue itself after that is not, and the thread that frees the queue waits
+// for it (wait_until_left).
+//
+// The order. The mark is stored before the pop takes its element, by a
+// read-modify-write of the queue's count of pops, a release; whoever takes a
+// later element, or finds the room this pop made, reads that count or a
+// later one, an acquire, so its look at the marks sees this one, or that it
+// is gone. A thread that learned of the pop in no such way has no claim that
+// it is over, under the mutex either.
+class inside {
+public:
+    explicit inside(const void* queue) : r_(rec_) {
+        if (__builtin_expect(r_.popping_depth == kInside, 0)) {
+            std::fprintf(stderr, "wtc: a pop nested more than %u deep in elements' code run by pops\n", kInside);
+            std::abort();
+        }
+        r_.popping[r_.popping_depth++].store(queue, std::memory_order_relaxed);
+    }
+    ~inside() { r_.popping[--r_.popping_depth].store(nullptr, std::memory_order_release); }
+    inside(const inside&) = delete;
+    inside& operator=(const inside&) = delete;
+
+private:
+    const use rec_;
+    record& r_;
+};
+
+// Until no thread is popping from the queue.
+inline void wait_until_left(const void* queue) {
+    for_each_record([&](record& r) {
+        for (auto& p : r.popping)
+            while (p.load(std::memory_order_acquire) == queue) std::this_thread::yield();
+    });
+}
 
 // Records handed out at least once, over all chunks; for tests.
 inline unsigned records_made() {
@@ -652,6 +704,24 @@ void retire(record& r, T* p, const void* domain = nullptr, std::uint64_t seq = 0
     n->hp_next = r.retired;
     r.retired = n;
     if (++r.retired_count >= kScanAt) scan(r);
+}
+
+// Frees a node of a queue being destroyed: at once, unless a pop holds it,
+// one that took its element before the destroying thread took a later one
+// and is still moving it out (the order: inside). Then it is retired, and
+// freed when no slot has it. The caller's own slot may still name it from a
+// pop that is over (spmc_queue::held_head).
+template <class T>
+void dispose(T* p) {
+    const use rec;
+    record& mine = rec;
+    if (mine.slot[kPopSlot].load(std::memory_order_relaxed) == p) clear(mine, kPopSlot);
+    bool held = false;
+    for_each_record([&](record& r) {
+        for (auto& s : r.slot) held |= s.load(std::memory_order_seq_cst) == p;
+    });
+    if (held) retire(mine, p);
+    else delete p;
 }
 
 }  // namespace wtc::rt::hazard

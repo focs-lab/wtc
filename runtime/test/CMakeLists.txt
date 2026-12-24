@@ -328,6 +328,12 @@ set_tests_properties(waiter_loop_interleave waiter_loop_stress waiter_loop_stop 
 
 # The policy rule of a lifted wait (shim/lifted.hpp), on affinity masks
 # the test sets: counts not known never spin, whatever the mask.
+# A queue freed by the thread that took its last element.
+add_executable(destroy_test destroy_test.cpp)
+target_link_libraries(destroy_test PRIVATE wtc_rt_flags)
+target_compile_options(destroy_test PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-attributes>)
+add_test(NAME destroy_test COMMAND destroy_test)
+
 add_executable(lifted_policy_test lifted_policy_test.cpp)
 target_link_libraries(lifted_policy_test PRIVATE wtc_rt_flags)
 target_compile_options(lifted_policy_test PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-attributes>)

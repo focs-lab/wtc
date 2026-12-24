@@ -428,6 +428,27 @@ writes, and the calls made in it one level down, so that a member function
 called only with the mutex held, such as BS::thread_pool's `pop_task`, is
 seen under it (`wtc-opt --wtc-critical-sections` prints them).
 
+### Who may free the queue
+
+Under the mutex an operation is over when the next one begins, so the
+thread that takes the last element, or finds the one just pushed, may
+destroy the object at once. The substitute's operations overlap, and:
+
+- a pop that took an earlier element may still be moving it out of its
+  cell. Its hazard pointer holds the segment, and the destructor leaves
+  such a segment to be freed when the pop lets go (`hazard::dispose`);
+- a pop that waited, and every pop of a bounded ring, reads the queue after
+  it has its element. It is marked while it is inside, and `destroy`
+  waits until nobody is (`hazard::inside`);
+- a push reads nothing of the queue once its element is visible, where the
+  class has no condition variable. Where it has one, the original's push
+  notifies it after the unlock, and a program that destroys the object
+  before that is undefined as written.
+
+A queue a program writes as `wtc::queue` keeps the first and the last of
+these; what a waiting pop needs is in `shim/lifted.hpp` alone
+(`runtime/test/destroy_test.cpp`).
+
 ### Where a pop puts the element
 
 `bool try_pop(T& out)` writes the caller's object. In the original it did

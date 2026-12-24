@@ -2467,7 +2467,12 @@ void LiftLockedQueuesPass::lift(Candidate &c, llvm::StringMap<cir::FuncOp> &rt) 
                 cir::FuncOp ctor = rt.lookup("construct");
                 Type tagTy = ctor.getArgumentTypes()[1];
                 auto tag = cir::ConstantOp::create(b, op.getLoc(), tagTy, cir::IntAttr::get(tagTy, 0));
-                call(b, op.getLoc(), "construct", {op.getOperand(0), tag.getResult()});
+                // Without a condition variable nobody sleeps, and a push has
+                // nobody to wake: it is then done with the queue once its
+                // element is visible, as the original is once it unlocks.
+                auto boolTy = cir::BoolType::get(ctx);
+                auto waits = cir::ConstantOp::create(b, op.getLoc(), boolTy, cir::BoolAttr::get(ctx, boolTy, !c.cvs.empty()));
+                call(b, op.getLoc(), "construct", {op.getOperand(0), tag.getResult(), waits.getResult()});
             } else {
                 call(b, op.getLoc(), "destroy", {op.getOperand(0)});
             }

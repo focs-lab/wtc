@@ -20,7 +20,7 @@
 // CHECK-LABEL: cir.func {{.*}}@_ZN3BoxC2Ev(
 // CHECK: %[[Q:.*]] = cir.get_member %{{.*}}[0] {name = "q_"}
 // CHECK: %[[TAG:.*]] = cir.const #cir.int<0>
-// CHECK: cir.call @{{.*}}6lifted{{.*}}9construct{{.*}}(%[[Q]], %[[TAG]])
+// CHECK: cir.call @{{.*}}6lifted{{.*}}9construct{{.*}}(%[[Q]], %[[TAG]], %{{[0-9]+}})
 // CHECK-LABEL: cir.func {{.*}}@_ZN3Box4pushEl(
 // CHECK-NEXT: %[[AT:.*]] = cir.get_member %arg0[0] {name = "q_"}
 // CHECK-NEXT: %[[SLOT:.*]] = cir.alloca "lifted.value"

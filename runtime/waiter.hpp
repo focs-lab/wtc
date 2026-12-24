@@ -219,6 +219,10 @@ public:
     waiter& operator=(const waiter&) = delete;
 
     wait_policy policy() const { return policy_; }
+    // Whether a waiter may sleep, and a publish owes it a wake-up. Asked
+    // before the publish: with none to wake, nothing of the queue is read
+    // after it, when a consumer that took the element may have freed it.
+    bool can_sleep() const noexcept { return policy_ != wait_policy::spin; }
 
     // Waits until try_pop() returns true, and returns true; or returns false
     // once the waiter is closed and try_pop() still finds nothing. try_pop
