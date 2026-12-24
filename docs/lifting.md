@@ -1343,7 +1343,8 @@ to have one consumer.
 
 `wtc::lifted<C>` is a template the program never names. `tools/wtc-cc`
 runs the pass once with `rewrite=false instantiations=FILE`, which lists
-`template struct wtc::lifted<C>;` (`wtc::lifted_bounded<C>` for a ring,
+`template struct wtc::lifted<C>;`, once for each container type however
+many classes have it (`wtc::lifted_bounded<C>` for a ring,
 `wtc::lifted_wait<P>` for a class whose wait lifts) for each class that
 would lift, and, when
 the list is not empty, compiles a unit of the runtime's: `lifted.hpp`,
@@ -1352,7 +1353,14 @@ itself is compiled as written, and `wtc-link` keeps of the runtime's unit
 only what the program's files do not define, runs none of its
 initialisers, and stops if the unit means one of the program's types
 otherwise than the files do (a `#pragma` or a macro of the file's), in
-which case `wtc-cc` builds the program as written and says so. The functions of `wtc::lifted<C>` carry
+which case `wtc-cc` builds the program as written and says so. Where the
+unit does not compile, each line is tried alone: a type the runtime cannot
+be built for costs its own queue the lifting, with the compiler's reason,
+and the others lift. `, false` in a line says that no class copies the
+element when it pushes; the copying push is then not made, nor, for a type
+that needs it, the copying functions kept for the compiler
+(`wtc::never_copied`): a struct with a `std::vector<std::unique_ptr<T>>`
+says it can be copied, and does not compile when it is. The functions of `wtc::lifted<C>` carry
 both the shim's annotations (`wtc_queue_push`, `wtc_queue_try_pop_into`,
 `wtc_queue_construction`) and their own (`wtc_lifted_*`), by which the pass
 finds them; the `wtc::queue` calls inside them are their implementation and

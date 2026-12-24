@@ -20,6 +20,14 @@
 
 namespace wtc {
 
+// Whether no push of a T copies it, though the type says it can be copied: a
+// struct with a vector of unique_ptr says so and does not compile when it
+// is. The functions kept for the compiler, called or not, then do not copy
+// either. wtc-cc specialises it for such an element of a queue it lifts,
+// whose class only moves (tools/wtc-cc, --lift).
+template <class T>
+struct never_copied : std::false_type {};
+
 // How pop_wait waits: spinning, sleeping in the kernel, or spinning for a
 // while and then sleeping (runtime/waiter.hpp). Chosen when the queue is
 // built.
@@ -403,6 +411,8 @@ public:
     void close() { wait_.close(); }
     bool closed() const { return wait_.closed(); }
 
+    static constexpr bool kCopied = std::is_copy_constructible_v<T> && !never_copied<T>::value;
+
     // gnu::used: the compiler calls these where the program allows it, so
     // they must be in every module that uses the queue, called or not.
     [[gnu::used, clang::annotate("wtc_queue_batch_begin")]]
@@ -412,7 +422,7 @@ public:
     void push_deferred(batch& b, const T& new_value) {
         // A type that cannot be copied is only ever pushed by moving, which
         // the overload below batches; this body exists for the symbol.
-        if constexpr (std::is_copy_constructible_v<T>) {
+        if constexpr (kCopied) {
             typename batch::state& st = b.get();
             switch (tag_) {
             case topology::spsc_inline:
@@ -541,7 +551,7 @@ private:
     [[gnu::used, gnu::always_inline, clang::annotate("wtc_impl_spsc_push"),
       clang::annotate("wtc_impl_spsc_inline_push")]]
     void push_ring(const T& new_value) {
-        if constexpr (std::is_copy_constructible_v<T>) {
+        if constexpr (kCopied) {
             if (!runs_ring()) {
                 if constexpr (kCopyUnseen) {
                     const T copy(new_value);

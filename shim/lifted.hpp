@@ -76,7 +76,11 @@ template <class T, class Pop>
 // wakes a sleeper only when one is registered. The class's stop flag, set
 // under its mutex together with a broadcast and never cleared, is the
 // queue's close(). No wait is ever turned into spinning without end.
-template <class C>
+//
+// Copies: some class pushes by copying. A type may say it can be copied
+// and not compile when it is (a struct with a vector of unique_ptr), so the
+// copying push is there only for a class that uses it.
+template <class C, bool Copies = true>
 struct lifted {
     using T = typename C::value_type;
     using Q = queue<T>;
@@ -119,7 +123,7 @@ struct lifted {
     // never copies it in and never calls this.
     [[clang::annotate("wtc_queue_push"), clang::annotate("wtc_lifted_push_copy")]]
     static void push_copy(C* at, const T& v) {
-        if constexpr (std::is_copy_constructible_v<T>) get(at)->push(v);
+        if constexpr (Copies && std::is_copy_constructible_v<T>) get(at)->push(v);
         else std::abort();
     }
 
@@ -161,7 +165,7 @@ struct lifted {
 // The counters: size() is exact. overrun_counter() is approximate while an
 // overrun is in flight (runtime/bounded_ring.hpp), and the pass lifts it
 // only where its value is returned to the caller and nothing else.
-template <class C>
+template <class C, bool Copies = true>
 struct lifted_bounded {
     using T = typename C::value_type;
     using Q = bounded<T>;
@@ -176,7 +180,7 @@ struct lifted_bounded {
     // pass never calls them (the class pushed by moving).
     template <class F>
     static void copy(C* at, const T& v, F&& f) {
-        if constexpr (std::is_copy_constructible_v<T>) f(get(at), v);
+        if constexpr (Copies && std::is_copy_constructible_v<T>) f(get(at), v);
         else (void)at, (void)v, (void)f, std::abort();
     }
 

@@ -1544,6 +1544,10 @@ void LiftLockedQueuesPass::runOnOperation() {
         if (u.put && u.take && u.locked) found.insert({key, u.loc});
 
     std::string lines;
+    // The runtime to instantiate, by template and container type, with the
+    // element's; and the elements some class pushes by copying.
+    std::map<std::string, Type> wanted;
+    llvm::DenseSet<Type> copied;
     std::vector<QueueClassForWaits> forWaits;
     for (auto &[key, loc] : found) {
         Candidate c(loc);
@@ -1617,9 +1621,12 @@ void LiftLockedQueuesPass::runOnOperation() {
                 c.v.emitRefusal(c.loc, "its container type cannot be named outside the file");
                 continue;
             }
-            lines += ("template struct wtc::lifted" + Twine(c.kind == Kind::Ring ? "_bounded" : "") + "<" + ty +
-                      ">;\n")
-                         .str();
+            wanted[("wtc::lifted" + Twine(c.kind == Kind::Ring ? "_bounded" : "") + "<" + ty).str()] = element;
+            if (!element || llvm::any_of(c.methods, [](const Method &m) {
+                    return !m.move && (m.role == Role::Push || m.role == Role::PushWait || m.role == Role::TryPush ||
+                                       m.role == Role::PushOverrun);
+                }))
+                copied.insert(element);
             if (rewrite)
                 c.v.emitRefusal(c.loc, "wtc::lifted<" + ty + "> is not instantiated in this module (wtc-cc instantiates it)");
             else
@@ -1629,6 +1636,8 @@ void LiftLockedQueuesPass::runOnOperation() {
         if (rewrite) lift(c, rt);
         else c.v.emitLifts(c.loc);
     }
+    for (auto &[type, element] : wanted)
+        lines += "template struct " + type + (copied.contains(element) ? ">;\n" : ", false>;\n");
     // A class's own wait, lifted off its condition variable.
     lines += liftWaits(module, world, forWaits, rewrite);
     if (rewrite) eraseUnusedRuntime();

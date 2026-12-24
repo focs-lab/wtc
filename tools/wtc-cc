@@ -438,13 +438,45 @@ elif (( LIFT )); then
     if emit_cir 2>"$WORK/$base.rt.err"; then
       cat "$WORK/$base.rt.err" >&2
     else
-      # The runtime cannot be built with the program's types as its files
-      # mean them: build the program as written.
-      cat "$WORK/$base.rt.err" >&2
-      echo "wtc-cc: --lift: the lifted runtime cannot be built with the program's types; nothing lifts" >&2
-      for i in "${!EXTRA[@]}"; do EXTRA[$i]=""; done
-      emit_cir
-      LIFT_FAILED=1
+      # The runtime cannot be built with some of the program's types as its
+      # files mean them. Each is tried alone, those that cannot are left
+      # out, and their classes stay as written.
+      kept=0
+      for i in "${!UNITS[@]}"; do
+        [ -n "${EXTRA[$i]}" ] || continue
+        all=${EXTRA[$i]}; EXTRA[$i]=""
+        while IFS= read -r line; do
+          [ -n "$line" ] || continue
+          builds() {
+            printf '#include "lifted.hpp"\n#include "%s"\n%s\n' "${UNITS[$i]}" "$1" |
+              "$CLANGXX" -std=c++17 -I"$ROOT/shim" -I"$(dirname "${UNITS[$i]}")" "${PASSTHRU[@]}" -fsyntax-only -w \
+                -x c++ - 2>"$WORK/$base.one.err"
+          }
+          # An element no class copies, by the pass (", false>"), which may
+          # say it can be copied and not compile (shim/queue.hpp, never_copied).
+          moved=""
+          if [[ $line == *", false>;" ]]; then
+            type=${line#*<}; type=${type%, false>;}
+            moved="template <> struct wtc::never_copied<$type::value_type> : std::true_type {}; $line"
+          fi
+          if builds "$line"; then EXTRA[$i]+="$line"$'\n'; kept=1
+          elif [ -n "$moved" ] && builds "$moved"; then EXTRA[$i]+="$moved"$'\n'; kept=1
+          else
+            what=${line#template struct wtc::}; what=${what%;}
+            echo "wtc-cc: --lift: the runtime cannot be built for ${what%, false>}; its queue stays as written: $(grep -m1 'error:' "$WORK/$base.one.err" | sed 's/.*error: //')" >&2
+          fi
+        done <<< "$all"
+      done
+      if (( kept )) && emit_cir 2>"$WORK/$base.rt2.err"; then
+        cat "$WORK/$base.rt2.err" >&2
+      else
+        # Not one of them alone: build the program as written.
+        cat "$WORK/$base.rt.err" >&2
+        echo "wtc-cc: --lift: the lifted runtime cannot be built with the program's types; nothing lifts" >&2
+        for i in "${!EXTRA[@]}"; do EXTRA[$i]=""; done
+        emit_cir
+        LIFT_FAILED=1
+      fi
     fi
   fi
   PRE=("--wtc-lift-locked-queues${LIFTPASSOPTS:+=$LIFTPASSOPTS}")
