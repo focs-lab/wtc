@@ -96,10 +96,13 @@ struct own_ring {
     int* out;
     unsigned long slots;
 
+    // A ring of no slots is empty, and full: the original compares its
+    // indices, and divides by the slot count only to move one.
     unsigned long count() const {
+        if (slots == 0) return 0;
         return (static_cast<unsigned long>(*in) + slots - static_cast<unsigned long>(*out)) % slots;
     }
-    unsigned long room() const { return slots - 1 - count(); }
+    unsigned long room() const { return slots == 0 ? 0 : slots - 1 - count(); }
     void insert(void* v) {
         data[*in] = v;
         *in = static_cast<int>((static_cast<unsigned long>(*in) + 1) % slots);
