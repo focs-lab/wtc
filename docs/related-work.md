@@ -6,7 +6,7 @@ against the paper's own page, its publisher's record or the project's
 repository on 23 Oct 2026, those of sections 8 and 9 on 28 Nov 2026, and
 those the list at the end dates 23 Dec 2026 on that day; the list carries
 the links, and says which works were read only as abstracts. Papers
-collected earlier are under `related-works/` and are not listed here
+collected earlier are linked from `related-works/` and are not listed here
 unless one of the sections needs them.
 
 The scheme itself is not new. The compiler of HACL inferred which channels
