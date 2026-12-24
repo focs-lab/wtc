@@ -64,6 +64,18 @@ private:
         for (Operation *op : a.chain) fs.push_back(op->getParentOfType<cir::FuncOp>());
         return fs;
     }
+    // All the consumer's thread may run: what the functions the pops are
+    // reached through call too, for a call through a pointer to a member
+    // function is not followed (PathFields.h).
+    llvm::DenseSet<Operation *> consumers() const {
+        llvm::DenseSet<Operation *> all;
+        for (const FusionAccess &a : q.pops) {
+            for (Operation *f : pf.from(a.entry)) all.insert(f);
+            for (cir::FuncOp f : through(a))
+                for (Operation *g : pf.from(f)) all.insert(g);
+        }
+        return all;
+    }
     // Its thread, by the first function of the program's own it runs.
     std::string threadOf(const FusionAccess &a) const {
         const auto fs = through(a);
@@ -352,9 +364,7 @@ void Report::thirdThreads() {
 }
 
 void Report::identity() {
-    llvm::DenseSet<Operation *> all;
-    for (const FusionAccess &a : q.pops)
-        for (Operation *f : pf.from(a.entry)) all.insert(f);
+    const llvm::DenseSet<Operation *> all = consumers();
     Item it{false, "the consumer's thread asks or says which thread it is", {}};
     for (cir::FuncOp f : pf.live) {
         if (!all.contains(f)) continue;

@@ -17,6 +17,9 @@ public:
         h_.store(h + 1, std::memory_order_release);
         return true;
     }
+    bool empty() const {
+        return t_.load(std::memory_order_acquire) == h_.load(std::memory_order_acquire);
+    }
     bool pop(T& x) {
         const unsigned t = t_.load(std::memory_order_relaxed);
         if (t == h_.load(std::memory_order_acquire)) return false;

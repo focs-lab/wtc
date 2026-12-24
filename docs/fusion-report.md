@@ -101,6 +101,6 @@ be empty before it stops the program no longer waits for the work; locals of
 the consumer's loop have to outlive one call; `exit()` called from the work
 now runs on the producer's thread.
 
-Sixteen small programs, each with a reason not to merge or none, are in
+Seventeen small programs, each with a reason not to merge or none, are in
 `test/Transforms/FusionReport`. Four of them the first version passed as
 clean.
