@@ -786,6 +786,7 @@ private:
     // walk never sees. A queue that cannot be shown to stay inside is
     // taken to leave.
     void poisonEscapes();
+    void giveEachMakerItsOwn();
     // Why one side of a queue counts many, in the program's own terms.
     std::string whyMany(const SideInfo &side);
     // The arrays whose elements a constructor call builds one per run of a
@@ -2527,8 +2528,69 @@ void QueueOwnershipAnalysisPass::writeVerdicts(bool capExceeded) {
     });
 }
 
+// Whether a function allocates an object of one of these types, or one that
+// holds one: what its allocation is taken for says.
+static bool makesOneOf(cir::FuncOp f, const llvm::DenseSet<Type> &types) {
+    return f.walk([&](cir::CastOp c) {
+                auto from = c.getSrc().getDefiningOp<cir::CallOp>();
+                auto to = dyn_cast<cir::PointerType>(c.getResult().getType());
+                if (!from || !to || !isAllocator(lookupCallee(from))) return WalkResult::advance();
+                return llvm::any_of(types, [&](Type q) { return holdsByValue(to.getPointee(), q); })
+                           ? WalkResult::interrupt()
+                           : WalkResult::advance();
+            }).wasInterrupted();
+}
+
+// std::make_unique<T> is one function whichever call of it runs, with one
+// allocation and one constructor call in it: two queues it makes were one
+// object to the analysis, and had one tag. Where it makes a queue, or what
+// holds one, each call beyond the first gets a copy of its own, so that the
+// two are told apart, and named by where they are made.
+void QueueOwnershipAnalysisPass::giveEachMakerItsOwn() {
+    llvm::DenseSet<Type> queues;
+    llvm::MapVector<Operation *, llvm::SmallVector<cir::CallOp, 2>> calls;
+    llvm::SmallVector<cir::FuncOp, 4> making;
+    {
+        const SymbolNames symbols(module);   // until a copy is added
+        module.walk([&](Operation *op) {
+            if (isQueueOp(op))
+                if (Type t = queueObjectTypeOfOp(op)) queues.insert(t);
+            auto call = dyn_cast<cir::CallOp>(op);
+            if (!call || !call.getCallee() || !call.getCallee()->starts_with("_ZSt11make_uniqueI")) return;
+            if (cir::FuncOp f = lookupCallee(call); f && !f.getBody().empty()) calls[f].push_back(call);
+        });
+        if (queues.empty()) return;
+        for (auto &[op, sites] : calls)
+            // Past this many, a program makes them in bulk, and a copy each
+            // buys nothing.
+            if (sites.size() <= 16 && makesOneOf(cast<cir::FuncOp>(op), queues)) making.push_back(cast<cir::FuncOp>(op));
+    }
+    for (cir::FuncOp f : making) {
+        for (auto [i, call] : llvm::enumerate(calls[f])) {
+            cir::FuncOp mine = f;
+            if (i) {
+                mine = cast<cir::FuncOp>(f->clone());
+                mine.setSymName((f.getSymName() + ".wtc_made" + std::to_string(i)).str());
+                mine.setLinkage(cir::GlobalLinkageKind::InternalLinkage);
+                mine.setComdat(false);
+                mine->removeAttr("sym_visibility");
+                f->getBlock()->getOperations().insertAfter(Block::iterator(f.getOperation()), mine);
+                call.setCalleeAttr(FlatSymbolRefAttr::get(mine.getSymNameAttr()));
+            }
+            mine.walk([&](cir::CallOp inner) { inner->setLoc(call.getLoc()); });
+        }
+    }
+}
+
 void QueueOwnershipAnalysisPass::runOnOperation() {
     module = getOperation();
+    namedQueues.clear();
+    if (auto wrong = parseNamedQueues(namedQueueList, namedQueues)) {
+        module.emitError() << "wtc: named-queues: " << *wrong;
+        return signalPassFailure();
+    }
+    libraryFunctions.clear();
+    giveEachMakerItsOwn();
     const SymbolNames symbols(module);
     roots.clear(); poisonedTypes.clear(); poisonWhy.clear(); opRoots.clear();
     ctorKeys.clear(); keyCtors.clear(); ctorUnplaced.clear(); keyType.clear();
@@ -2538,11 +2600,6 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
     libraryFunctions.clear(); unresolvedPuts.clear(); mbufPoolKeys.clear(); mbufLink.reset();
     defaultOpsSet.reset(); objectPools.clear(); singleForm.clear();
     globalPoison = false; remarks = 0; sets.reset(); sections.reset();
-    namedQueues.clear();
-    if (auto wrong = parseNamedQueues(namedQueueList, namedQueues)) {
-        module.emitError() << "wtc: named-queues: " << *wrong;
-        return signalPassFailure();
-    }
     namedElsewhere.clear();
     otherNamesRead = false;
     namedByOtherName.clear();

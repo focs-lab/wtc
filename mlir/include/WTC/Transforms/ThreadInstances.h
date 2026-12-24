@@ -614,7 +614,8 @@ private:
     Value threadArgument(Instance *inst, unsigned param, Instance *&at) const;
     Value threadPointer(BlockArgument arg, Instance *inst, Instance *&at) const;
     Value threadCapture(Value addr, Instance *inst, Instance *&at) const;
-    Value uniquePointee(cir::CallOp call, Instance *inst, unsigned depth) const;
+    cir::CallOp uniquePointee(cir::CallOp call, Instance *inst, unsigned depth) const;
+    llvm::ArrayRef<cir::GetMemberOp> membersOf(Type record) const;
     mutable llvm::DenseMap<Type, bool> reseated_;
     mutable bool membersBuilt_ = false;
     mutable llvm::DenseMap<Type, llvm::SmallVector<cir::GetMemberOp, 2>> members_;

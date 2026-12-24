@@ -1911,6 +1911,18 @@ static Value valueHeld(cir::AllocaOp slot) {
     return held;
 }
 
+// Every step to a member of a record of this type, in the whole module.
+llvm::ArrayRef<cir::GetMemberOp> ThreadInstanceWalk::membersOf(Type record) const {
+    if (!membersBuilt_) {
+        membersBuilt_ = true;
+        ModuleOp(module_).walk([&](cir::GetMemberOp g) {
+            if (auto pt = dyn_cast<cir::PointerType>(g.getAddr().getType())) members_[pt.getPointee()].push_back(g);
+        });
+    }
+    auto it = members_.find(record);
+    return it == members_.end() ? llvm::ArrayRef<cir::GetMemberOp>() : llvm::ArrayRef<cir::GetMemberOp>(it->second);
+}
+
 // The argument of the std::thread's constructor that parameter `param` of
 // the callable `inst` runs is made from: its address in the function that
 // starts the thread, or a function that hands it on, whose instance is put
@@ -2001,14 +2013,8 @@ Value ThreadInstanceWalk::threadCapture(Value addr, Instance *inst, Instance *&a
     Value from = threadArgument(inst, 0, at);
     auto slot = from ? from.getDefiningOp<cir::AllocaOp>() : cir::AllocaOp();
     if (!slot || slot.getResult().getType() != self.getType()) return Value();
-    if (!membersBuilt_) {
-        membersBuilt_ = true;
-        ModuleOp(module_).walk([&](cir::GetMemberOp g) {
-            if (auto pt = dyn_cast<cir::PointerType>(g.getAddr().getType())) members_[pt.getPointee()].push_back(g);
-        });
-    }
     Value held;
-    for (cir::GetMemberOp g : members_.lookup(slot.getAllocaType())) {
+    for (cir::GetMemberOp g : membersOf(slot.getAllocaType())) {
         if (g.getIndex() != gm.getIndex()) continue;
         for (Operation *u : g.getResult().getUsers()) {
             if (isa<cir::LoadOp>(u)) continue;
@@ -2051,13 +2057,12 @@ static bool everReseated(ModuleOp module, Type pointer) {
     return found;
 }
 
-// The pointer the constructor of a unique_ptr at `object` is given, by the
-// one call in `f` that makes it: that constructor, or a function that
-// returns the unique_ptr, as make_unique does.
-static Value pointerMadeWith(Value object, unsigned depth) {
-    if (depth > 4) return Value();
-    Value pointer;
-    unsigned makers = 0;
+// The pointers the constructors of a unique_ptr at `object` are given, by
+// every call in the function that makes it: that constructor, or a function
+// that returns the unique_ptr, as make_unique does. False where one of them
+// cannot be read.
+static bool pointersMadeWith(Value object, unsigned depth, llvm::SmallVectorImpl<Value> &pointers) {
+    if (depth > 4) return false;
     llvm::SmallVector<Value, 4> names{object};
     while (!names.empty())
         for (OpOperand &use : names.pop_back_val().getUses()) {
@@ -2073,36 +2078,57 @@ static Value pointerMadeWith(Value object, unsigned depth) {
             cir::FuncOp f = call ? lookupCallee(call) : cir::FuncOp();
             if (!f || use.getOperandNumber() != 0) continue;
             const StringRef n = f.getSymName();
-            if (n.starts_with("_ZNSt10unique_ptrI") && (n.contains("EC2I") || n.contains("EC1I")) &&
-                call.getNumOperands() == 2) {
-                ++makers;
-                pointer = call.getOperand(1);
-            } else if (!f.getBody().empty() && f.getArgAttr(0, "llvm.sret")) {
-                ++makers;
-                pointer = pointerMadeWith(f.getArgument(0), depth + 1);
+            if (n.starts_with("_ZNSt10unique_ptrI") && (n.contains("EC2I") || n.contains("EC1I"))) {
+                // One made with no pointer owns nothing until it is given
+                // one, which everReseated sees.
+                if (call.getNumOperands() == 2) pointers.push_back(call.getOperand(1));
+            } else if (f.getArgAttr(0, "llvm.sret")) {
+                const size_t before = pointers.size();
+                if (f.getBody().empty() || !pointersMadeWith(f.getArgument(0), depth + 1, pointers) ||
+                    pointers.size() == before)
+                    return false;
             }
         }
-    return makers == 1 ? pointer : Value();
+    return true;
 }
 
-// The object `*p`, `p->` or `p.get()` gives, as the value the unique_ptr was
-// made with; null where p is not one local to a function, or may be given
-// another object.
-Value ThreadInstanceWalk::uniquePointee(cir::CallOp call, Instance *inst, unsigned depth) const {
+// The object `*p`, `p->` or `p.get()` gives, as the allocation the
+// unique_ptr was made with; null where p is neither local to a function nor
+// a member, or may be given another object, or is made with several.
+cir::CallOp ThreadInstanceWalk::uniquePointee(cir::CallOp call, Instance *inst, unsigned depth) const {
     cir::FuncOp f = lookupCallee(call);
     const StringRef n = f ? f.getSymName() : StringRef();
     if (!n.starts_with("_ZNKSt10unique_ptrI") || n.starts_with("_ZNKSt10unique_ptrIA") || call.getNumOperands() != 1 ||
         !(n.ends_with("EdeEv") || n.ends_with("EptEv") || n.ends_with("E3getEv")))
-        return Value();
+        return nullptr;
     const Type pointer = call.getOperand(0).getType();
     auto [known, isNew] = reseated_.try_emplace(pointer, false);
     if (isNew) known->second = everReseated(module_, pointer);
-    if (known->second) return Value();
-    Place at;
-    auto slot = dyn_cast_or_null<cir::AllocaOp>(
-        resolveRootImpl(call.getOperand(0), inst, depth + 1, cir::CallOp(), &at, nullptr));
-    if (!slot || slot.getResult().getType() != pointer || at.offset || at.unknownIndex || at.loop) return Value();
-    return pointerMadeWith(slot.getResult(), 0);
+    if (known->second) return nullptr;
+    llvm::SmallVector<Value, 2> made;
+    Value at = traceToRoot(call.getOperand(0));
+    if (auto gm = at.getDefiningOp<cir::GetMemberOp>()) {
+        // A member: that of any object of the class, each made where a
+        // constructor makes it. No other object's is told apart from it.
+        const Type rec = cast<cir::PointerType>(gm.getAddr().getType()).getPointee();
+        for (cir::GetMemberOp g : membersOf(rec))
+            if (g.getIndex() == gm.getIndex() && !pointersMadeWith(g.getResult(), 0, made)) return nullptr;
+    } else {
+        Place place;
+        auto slot = dyn_cast_or_null<cir::AllocaOp>(
+            resolveRootImpl(call.getOperand(0), inst, depth + 1, cir::CallOp(), &place, nullptr));
+        if (!slot || slot.getResult().getType() != pointer || place.offset || place.unknownIndex || place.loop ||
+            !pointersMadeWith(slot.getResult(), 0, made) || made.size() != 1)
+            return nullptr;
+    }
+    cir::CallOp site;
+    for (Value v : made) {
+        auto from = traceToRoot(v).getDefiningOp<cir::CallOp>();
+        cir::CallOp one = from ? allocationBehind(from) : cir::CallOp();
+        if (!one || (site && site != one)) return nullptr;
+        site = one;
+    }
+    return site;
 }
 
 Operation *ThreadInstanceWalk::resolveRootImpl(Value v, Instance *inst, unsigned depth, cir::CallOp via,
@@ -2187,8 +2213,7 @@ Operation *ThreadInstanceWalk::resolveRootImpl(Value v, Instance *inst, unsigned
         return nullptr;
     };
     if (auto call = t.getDefiningOp<cir::CallOp>()) {
-        if (Value made = uniquePointee(call, inst, depth))
-            if (auto from = traceToRoot(made).getDefiningOp<cir::CallOp>()) call = from;
+        if (cir::CallOp made = uniquePointee(call, inst, depth)) call = made;
         return oneOfSites(allocationsBehind(call));
     }
     // A pointer loaded from a global the module writes exactly once: the
