@@ -164,6 +164,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -507,6 +508,18 @@ private:
 #endif
     }
 
+    // The other operation at the cell is between two stores, or has lost its
+    // processor there, and with more threads than processors it needs this
+    // one: six producers and six consumers on four processors made 0.4 M
+    // operations a second when they only spun, and make 24 M. A longer spin
+    // than this falls back into it now and then (1024 did, at a few threads
+    // more than processors), and with a processor for each thread the turn is
+    // seldom given up.
+    static void waitAt(unsigned spin) {
+        if (spin < 64) relax();
+        else std::this_thread::yield();
+    }
+
     // The push of ticket t: waits for the previous lap's pop to have emptied
     // the cell, then fills it. Built settled, with one consumer, in the split
     // layout, the cell is always empty already (see "The sides").
@@ -514,7 +527,7 @@ private:
     void fill(std::uint64_t ticket, V&& v) noexcept {
         const std::uint32_t t = static_cast<std::uint32_t>(ticket);
         cell& c = cells_[t & mask_];
-        while (c.seq.load(std::memory_order_acquire) != t) relax();
+        for (unsigned spin = 0; c.seq.load(std::memory_order_acquire) != t; ++spin) waitAt(spin);
         wtc::rt::make_at<T>(static_cast<void*>(c.raw), std::forward<V>(v));
         c.seq.store(t + 1, std::memory_order_release);
     }
@@ -527,7 +540,7 @@ private:
     void take(std::uint64_t ticket, F&& f) noexcept {
         const std::uint32_t h = static_cast<std::uint32_t>(ticket);
         cell& c = cells_[h & mask_];
-        while (c.seq.load(std::memory_order_acquire) != h + 1) relax();
+        for (unsigned spin = 0; c.seq.load(std::memory_order_acquire) != h + 1; ++spin) waitAt(spin);
         T* e = c.elem();
         f(std::move(*e));
         e->~T();
