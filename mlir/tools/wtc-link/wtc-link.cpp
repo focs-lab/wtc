@@ -32,6 +32,7 @@
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 
 #include "mlir/IR/AsmState.h"
+#include "mlir/IR/AttrTypeSubElements.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/MLIRContext.h"
@@ -53,10 +54,12 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <map>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace mlir;
@@ -128,7 +131,9 @@ std::string structureOf(cir::RecordType r, unsigned depth) {
 // The complete records a module defines, by name, with their structure.
 std::map<std::string, std::string> recordsOf(ModuleOp m) {
     std::map<std::string, std::string> out;
+    llvm::DenseSet<Type> seen;  // each type read once, however many values have it
     auto note = [&](Type t) {
+        if (!seen.insert(t).second) return;
         t.walk([&](cir::RecordType r) {
             if (!r.getName() || r.isIncomplete()) return;
             out.emplace(r.getName().getValue().str(), structureOf(r));
@@ -156,8 +161,14 @@ std::string renameRecords(StringRef text, const std::map<std::string, std::strin
     std::string out;
     out.reserve(text.size());
     size_t at = 0;
+    // The next of each, looked for again only once it is passed: unions are
+    // rare, and one search for the next may read the rest of the text.
+    size_t s1 = 0, s2 = 0;
+    bool first = true;
     while (true) {
-        size_t s1 = text.find("!cir.struct<", at), s2 = text.find("!cir.union<", at);
+        if (first || (s1 != StringRef::npos && s1 < at)) s1 = text.find("!cir.struct<", at);
+        if (first || (s2 != StringRef::npos && s2 < at)) s2 = text.find("!cir.union<", at);
+        first = false;
         size_t s = std::min(s1, s2);
         if (s == StringRef::npos) break;
         size_t q = s + (s == s1 ? strlen("!cir.struct<") : strlen("!cir.union<"));
@@ -228,6 +239,21 @@ uint64_t sizeOf(cir::GlobalOp g) {
     return n;
 }
 
+// A module's symbols by name, the first of each, as SymbolTable::
+// lookupSymbolIn finds it by reading the whole module each time.
+class Names {
+public:
+    explicit Names(ModuleOp m) {
+        for (Operation &op : *m.getBody())
+            if (auto s = SymbolTable::getSymbolName(&op)) ops.try_emplace(s, &op);
+    }
+    Operation *operator[](StringAttr n) const { return ops.lookup(n); }
+    Operation *operator[](SymbolRefAttr r) const { return ops.lookup(r.getRootReference()); }
+
+private:
+    llvm::DenseMap<StringAttr, Operation *> ops;
+};
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -253,15 +279,34 @@ int main(int argc, char **argv) {
         std::map<std::string, std::string> first;       // name -> structure, as the first unit to define it has it
         std::map<std::string, std::string> anonByShape;  // structure -> the name an anonymous record has in the link
         std::set<std::string> used;                      // record names taken in the link
+        // Each unit is read in a context of its own, several at a time: up
+        // to eight, since each holds its unit whole.
+        std::vector<std::map<std::string, std::string>> records(files.size());
+        std::vector<char> parsed(files.size(), 0);
+        {
+            std::atomic<size_t> next{0};
+            auto read = [&] {
+                for (size_t i; (i = next.fetch_add(1)) < files.size();) {
+                    DialectRegistry registry;
+                    registerDialects(registry);
+                    MLIRContext ctx(registry, MLIRContext::Threading::DISABLED);
+                    ctx.loadAllAvailableDialects();
+                    ParserConfig config(&ctx);
+                    OwningOpRef<ModuleOp> m = parseSourceString<ModuleOp>(texts[i], config, files[i]);
+                    if (!m) continue;
+                    records[i] = recordsOf(*m);
+                    parsed[i] = 1;
+                }
+            };
+            std::vector<std::thread> readers;
+            const size_t many = std::min<size_t>({files.size(), 8, std::max(1u, std::thread::hardware_concurrency())});
+            for (size_t t = 1; t < many; ++t) readers.emplace_back(read);
+            read();
+            for (std::thread &t : readers) t.join();
+        }
         for (size_t i = 0; i < files.size(); ++i) {
-            DialectRegistry registry;
-            registerDialects(registry);
-            MLIRContext ctx(registry);
-            ctx.loadAllAvailableDialects();
-            ParserConfig config(&ctx);
-            OwningOpRef<ModuleOp> m = parseSourceString<ModuleOp>(texts[i], config, files[i]);
-            if (!m) return fail("cannot parse " + files[i]);
-            std::map<std::string, std::string> recs = recordsOf(*m);
+            if (!parsed[i]) return fail("cannot parse " + files[i]);
+            const std::map<std::string, std::string> &recs = records[i];
             // A named record another unit defines otherwise is this unit's
             // own, and so is a record that holds one.
             std::set<std::string> apart;
@@ -340,14 +385,15 @@ int main(int argc, char **argv) {
     // A name a unit uses and does not define (an alias of a static the
     // front end did not emit) is external too: it is never bound to
     // another unit's own symbol.
-    for (auto &m : units)
+    for (auto &m : units) {
+        const Names names(*m);
         m->walk([&](Operation *op) {
             for (NamedAttribute a : op->getAttrs())
                 a.getValue().walk([&](SymbolRefAttr r) {
-                    StringRef n = r.getRootReference().getValue();
-                    if (!SymbolTable::lookupSymbolIn(*m, r.getRootReference())) external.insert(n);
+                    if (!names[r]) external.insert(r.getRootReference().getValue());
                 });
         });
+    }
     for (size_t i = 0; i < units.size(); ++i) {
         ModuleOp m = *units[i];
         llvm::SmallVector<Operation *, 16> own;
@@ -362,34 +408,46 @@ int main(int argc, char **argv) {
         if (auto ma = m->getAttrOfType<ArrayAttr>("cir.module_asm"))
             for (Attribute x : ma)
                 if (auto str = dyn_cast<StringAttr>(x)) asmText += str.getValue().str() + "\n";
+        // All of the unit's at once: one pass over it.
+        llvm::DenseMap<StringAttr, StringAttr> fresh;
         for (Operation *op : own) {
-            StringRef name = SymbolTable::getSymbolName(op).getValue();
+            const StringAttr old = SymbolTable::getSymbolName(op);
+            StringRef name = old.getValue();
             if (!external.contains(name) && kept.insert(name).second) continue;
             if (mlir::wtc::assemblyNames(asmText, name))
                 return fail(name + ", a static of " + files[i] + " that its assembly names, has the name of another "
                             "file's symbol; rename one of them");
-            std::string fresh = (name + ".u" + llvm::Twine(i)).str();
-            for (unsigned k = 2; taken.contains(fresh); ++k) fresh = (name + ".u" + llvm::Twine(i) + "." + llvm::Twine(k)).str();
-            taken.insert(fresh);
-            kept.insert(fresh);
-            auto newName = StringAttr::get(&ctx, fresh);
-            if (failed(SymbolTable::replaceAllSymbolUses(op, newName, m))) return fail("cannot rename " + name);
-            // The module's own attributes name its constructors and
-            // destructors by their names.
-            for (const char *list : {"cir.global_ctors", "cir.global_dtors"})
-                if (auto a = m->getAttrOfType<ArrayAttr>(list)) {
-                    llvm::SmallVector<Attribute, 4> out;
-                    for (Attribute e : a) {
-                        if (auto c = dyn_cast<cir::GlobalCtorAttr>(e); c && c.getName().getValue() == name)
-                            e = cir::GlobalCtorAttr::get(newName, c.getPriority());
-                        else if (auto d = dyn_cast<cir::GlobalDtorAttr>(e); d && d.getName().getValue() == name)
-                            e = cir::GlobalDtorAttr::get(newName, d.getPriority());
-                        out.push_back(e);
-                    }
-                    m->setAttr(list, ArrayAttr::get(&ctx, out));
-                }
-            SymbolTable::setSymbolName(op, newName);
+            std::string free = (name + ".u" + llvm::Twine(i)).str();
+            for (unsigned k = 2; taken.contains(free); ++k) free = (name + ".u" + llvm::Twine(i) + "." + llvm::Twine(k)).str();
+            taken.insert(free);
+            kept.insert(free);
+            fresh[old] = StringAttr::get(&ctx, free);
+            SymbolTable::setSymbolName(op, fresh[old]);
         }
+        if (fresh.empty()) continue;
+        AttrTypeReplacer uses;
+        uses.addReplacement([&](SymbolRefAttr r) -> std::optional<std::pair<Attribute, WalkResult>> {
+            if (StringAttr to = fresh.lookup(r.getRootReference()))
+                return std::make_pair(Attribute(SymbolRefAttr::get(to, r.getNestedReferences())), WalkResult::skip());
+            return std::make_pair(Attribute(r), WalkResult::skip());
+        });
+        for (Operation &op : *m.getBody()) uses.recursivelyReplaceElementsIn(&op, /*replaceAttrs=*/true, /*replaceLocs=*/false,
+                                                                             /*replaceTypes=*/false);
+        // The module's own attributes name its constructors and destructors
+        // by their names.
+        for (const char *list : {"cir.global_ctors", "cir.global_dtors"})
+            if (auto a = m->getAttrOfType<ArrayAttr>(list)) {
+                llvm::SmallVector<Attribute, 4> out;
+                for (Attribute e : a) {
+                    if (auto c = dyn_cast<cir::GlobalCtorAttr>(e)) {
+                        if (StringAttr to = fresh.lookup(c.getName())) e = cir::GlobalCtorAttr::get(to, c.getPriority());
+                    } else if (auto d = dyn_cast<cir::GlobalDtorAttr>(e)) {
+                        if (StringAttr to = fresh.lookup(d.getName())) e = cir::GlobalDtorAttr::get(to, d.getPriority());
+                    }
+                    out.push_back(e);
+                }
+                m->setAttr(list, ArrayAttr::get(&ctx, out));
+            }
     }
 
     // A global of appending linkage (llvm.used, llvm.compiler.used: what
@@ -450,17 +508,16 @@ int main(int argc, char **argv) {
     // with no guard variable, and each unit's would run once more.
     for (size_t ui = 0; ui < units.size(); ++ui) {
         auto &m = units[ui];
+        const Names names(*m);
         llvm::SmallPtrSet<Operation *, 4> dropped;
         for (cir::FuncOp f : m->getOps<cir::FuncOp>()) {
             if (!f.getSymName().starts_with("__cxx_global_var_init") || f.getBody().empty()) continue;
             cir::GetGlobalOp first;
             f.walk([&](cir::GetGlobalOp g) {
-                if (!first && SymbolTable::lookupSymbolIn(*m, g.getNameAttr()) &&
-                    isa<cir::GlobalOp>(SymbolTable::lookupSymbolIn(*m, g.getNameAttr())))
-                    first = g;
+                if (!first && isa_and_nonnull<cir::GlobalOp>(names[g.getNameAttr()])) first = g;
             });
             if (!first) continue;
-            Operation *target = SymbolTable::lookupSymbolIn(*m, first.getNameAttr());
+            Operation *target = names[first.getNameAttr()];
             // The runtime's unit initialises nothing of the program's: its
             // copies of the program's globals are not the ones kept.
             if (isRuntime[ui]) {
@@ -474,7 +531,7 @@ int main(int argc, char **argv) {
         llvm::SmallVector<Operation *, 4> calls;
         m->walk([&](cir::CallOp c) {
             if (auto callee = c.getCalleeAttr())
-                if (Operation *g = SymbolTable::lookupSymbolIn(*m, callee); g && dropped.contains(g)) calls.push_back(c);
+                if (Operation *g = names[callee]; g && dropped.contains(g)) calls.push_back(c);
         });
         for (Operation *c : calls) c->erase();
         for (const char *list : {"cir.global_ctors"})
@@ -482,7 +539,7 @@ int main(int argc, char **argv) {
                 llvm::SmallVector<Attribute, 4> out;
                 for (Attribute e : a) {
                     auto c = dyn_cast<cir::GlobalCtorAttr>(e);
-                    Operation *g = c ? SymbolTable::lookupSymbolIn(*m, c.getName()) : nullptr;
+                    Operation *g = c ? names[c.getName()] : nullptr;
                     if (!g || !dropped.contains(g)) out.push_back(e);
                 }
                 (*m)->setAttr(list, ArrayAttr::get(&ctx, out));
@@ -533,6 +590,7 @@ int main(int argc, char **argv) {
     // shim annotates, wtc_*) and what it uses: the rest is the program
     // file's code compiled again, which the program's own unit has.
     if (!fromRuntime.empty()) {
+        const Names names(into);
         llvm::DenseSet<Operation *> runtimeOps(fromRuntime.begin(), fromRuntime.end()), live;
         llvm::SmallVector<Operation *, 64> work;
         auto annotated = [](Operation *op) {
@@ -551,7 +609,7 @@ int main(int argc, char **argv) {
             op->walk([&](Operation *inner) {
                 for (NamedAttribute a : inner->getAttrs())
                     a.getValue().walk([&](SymbolRefAttr r) {
-                        if (Operation *t = SymbolTable::lookupSymbolIn(into, r.getRootReference()))
+                        if (Operation *t = names[r])
                             if (live.insert(t).second) work.push_back(t);
                     });
             });
@@ -566,8 +624,9 @@ int main(int argc, char **argv) {
     // An alias whose aliasee its file did not emit (the front end drops an
     // unused static an alias names) names nothing the link can bind: no
     // other file's symbol of that name is the one meant.
+    const Names linked(into);
     for (cir::FuncOp f : into.getOps<cir::FuncOp>())
-        if (auto a = f.getAliaseeAttr(); a && !SymbolTable::lookupSymbolIn(into, a))
+        if (auto a = f.getAliaseeAttr(); a && !linked[a])
             return fail(f.getSymName() + " is an alias of " + a.getValue() +
                         ", which its file does not define; compile that file with the definition kept");
     // A unit that declared a global with another type than the one kept
@@ -579,7 +638,7 @@ int main(int argc, char **argv) {
         // call through a declaration without a prototype, in C, names the
         // function as one taking anything).
         auto typeOf = [&](cir::GetGlobalOp g) -> Type {
-            Operation *def = SymbolTable::lookupSymbolIn(into, g.getNameAttr());
+            Operation *def = linked[g.getNameAttr()];
             if (auto gl = dyn_cast_or_null<cir::GlobalOp>(def)) return gl.getSymType();
             if (auto f = dyn_cast_or_null<cir::FuncOp>(def)) return f.getFunctionType();
             return Type();
