@@ -617,6 +617,16 @@ private:
     cir::CallOp uniquePointee(cir::CallOp call, Instance *inst, unsigned depth) const;
     llvm::ArrayRef<cir::GetMemberOp> membersOf(Type record) const;
     mutable llvm::DenseMap<Type, bool> reseated_;
+    bool everyArgument(BlockArgument arg, llvm::function_ref<bool(Value, Instance *)> each) const;
+    bool throughReference(Value at, Instance *inst, unsigned depth,
+                          llvm::SmallVectorImpl<std::pair<Value, Instance *>> &out) const;
+    Operation *resolveEach(llvm::ArrayRef<std::pair<Value, Instance *>> values, unsigned depth, Place *place,
+                           llvm::SmallVectorImpl<Place> *many) const;
+    static constexpr unsigned kMaxArgumentsRead = 200000;
+    mutable unsigned argumentsRead_ = 0;
+    mutable llvm::DenseSet<Value> argumentsOpen_;
+    mutable bool sitesBuilt_ = false;
+    mutable llvm::DenseMap<Operation *, llvm::SmallVector<cir::CallOp, 2>> sites_;
     mutable bool membersBuilt_ = false;
     mutable llvm::DenseMap<Type, llvm::SmallVector<cir::GetMemberOp, 2>> members_;
     llvm::DenseSet<Operation *> resolvedRuns_;

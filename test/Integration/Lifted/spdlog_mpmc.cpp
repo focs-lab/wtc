@@ -63,7 +63,7 @@
 // CHECK-SAME: enqueue: push that waits while full
 // CHECK-SAME: enqueue_nowait: push that overruns the oldest when full
 // CHECK-SAME: enqueue_if_have_room: push that discards when full
-// CHECK: queue q_ in any spdlog::details::mpmc_blocking_queue<async_msg>: mpmc (producers: many, consumers: many)
+// CHECK: queue %pool.q_: mpmc (producers: many, consumers: many)
 // BLOCK: specialised at run time: mpsc when the loop at {{.*}} (consumers) runs at most once, else generic; chosen at the call at {{.*}}, which builds it
 // TIMED: specialised at run time: mpsc when the loop at {{.*}} (consumers) runs at most once, else generic; chosen at the call at {{.*}}, which builds it
 // RUNTIME-NOT: specialised at run time

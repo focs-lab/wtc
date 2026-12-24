@@ -7,6 +7,7 @@
 
 #include "mlir/IR/SymbolTable.h"
 
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 
@@ -1346,6 +1347,8 @@ static bool harmlessCallee(cir::FuncOp f) {
         return true;
     const StringRef n = f.getSymName();
     if (n == "memcpy" || n == "memmove") return false;
+    // What is deleted has no values any more, as what is freed.
+    if (n.starts_with("_ZdlPv") || n.starts_with("_ZdaPv")) return true;
     return touchesOnlyItsArguments(f) || n == "free" || n == "rte_free" || n == "puts" || n == "printf" || n == "fprintf";
 }
 
@@ -1465,6 +1468,16 @@ void ThreadInstanceWalk::computeFieldStores() const {
         return FieldKey{rec, gm.getIndex()};
     };
     auto harmless = [](cir::FuncOp f) { return harmlessCallee(f); };
+    // Whether an operation is in a std::thread's invoker, every callable of
+    // which is known and has a body here.
+    auto runsKnownCallable = [&](Operation *op) {
+        const_cast<ThreadInstanceWalk *>(this)->computeInvokeTargets();
+        auto f = op->getParentOfType<cir::FuncOp>();
+        auto known = f ? invokeTargets_.find(f.getOperation()) : invokeTargets_.end();
+        return known != invokeTargets_.end() && !known->second.unresolved && !known->second.funcs.empty() &&
+               llvm::none_of(known->second.funcs,
+                             [](Operation *t) { return cast<cir::FuncOp>(t).getBody().empty(); });
+    };
     // A constant of type t, written where an object of type t lives: each
     // pointer member it names becomes a value its field takes, in records
     // nested in it and in every element of an array of them. False when the
@@ -1588,6 +1601,9 @@ void ThreadInstanceWalk::computeFieldStores() const {
             if (c.getKind() != cir::CastKind::bitcast) return;
             Type rec = recordBehind(c.getSrc().getType());
             if (!rec || recordBehind(c.getResult().getType()) == rec) return;
+            // There, too, the object is a void * on its way to its member
+            // function.
+            if (runsKnownCallable(c)) return;
             llvm::DenseSet<Value> seen;
             if (viewWritten(c.getResult(), rec, 0, seen)) whole.insert(rec);
             return;
@@ -1647,6 +1663,10 @@ void ThreadInstanceWalk::computeFieldStores() const {
         // come back with any of its fields rewritten.
         if (auto call = dyn_cast<cir::CallOp>(op)) {
             if (!calleesWithBodies(call).empty()) return;
+            // What a std::thread's invoker calls through a pointer is the
+            // callable its constructor was handed, whose body is read like
+            // any other.
+            if (call.isIndirect() && runsKnownCallable(call)) return;
             cir::FuncOp callee = call.isIndirect() ? cir::FuncOp() : lookupCallee(call);
             const unsigned first = firstRealOperand(call);
             for (auto [i, arg] : llvm::enumerate(call.getOperands())) {
@@ -1880,35 +1900,71 @@ static bool readsForThread(cir::FuncOp f) {
     return isStdThreadCtor(f) || (f && f.getSymName().starts_with("_ZNSt6vectorISt6threadSaIS0_EE12emplace_backI"));
 }
 
-// The one value a local slot is given, where nothing but loads, lifetime
-// markers and calls as above has its address otherwise; null if not so.
-static Value valueHeld(cir::AllocaOp slot) {
-    Value held;
-    llvm::SmallVector<Value, 4> names{slot.getResult()};
-    while (!names.empty()) {
-        Value name = names.pop_back_val();
-        for (Operation *u : name.getUsers()) {
-            if (isa<cir::LoadOp, cir::LifetimeStartOp, cir::LifetimeEndOp>(u)) continue;
-            if (auto st = dyn_cast<cir::StoreOp>(u)) {
-                if (st.getAddr() != slot.getResult() || held) return Value();
-                held = st.getValue();
-                continue;
+// Whether what holds this address only reads through it: here, and in
+// every function with a body here that is handed it, as std::make_unique
+// hands a constructor the arguments it was given by reference.
+static bool onlyRead(Value address, unsigned depth = 0) {
+    if (depth > 10) return false;
+    for (OpOperand &use : address.getUses()) {
+        Operation *u = use.getOwner();
+        if (isa<cir::LoadOp, cir::LifetimeStartOp, cir::LifetimeEndOp>(u)) continue;
+        if (auto st = dyn_cast<cir::StoreOp>(u)) {
+            // Kept in a local reference, it is used where that is.
+            auto slot = st.getAddr().getDefiningOp<cir::AllocaOp>();
+            if (st.getAddr() == address || !slot) return false;
+            for (Operation *of : slot->getUsers()) {
+                if (of == u || isa<cir::LifetimeStartOp, cir::LifetimeEndOp>(of)) continue;
+                auto ld = dyn_cast<cir::LoadOp>(of);
+                if (!ld || !onlyRead(ld.getResult(), depth + 1)) return false;
             }
-            if (auto c = dyn_cast<cir::CastOp>(u); c && c.getKind() == cir::CastKind::bitcast) {
-                // Read under another type, as a coerced result is.
-                if (!llvm::all_of(c->getUsers(), [](Operation *o) { return isa<cir::LoadOp>(o); })) return Value();
-                continue;
-            }
-            auto call = dyn_cast<cir::CallOp>(u);
-            cir::FuncOp to = call ? lookupCallee(call) : cir::FuncOp();
-            if (passesOn(to)) {
-                names.push_back(call.getResult());
-                continue;
-            }
-            if (!readsForThread(to)) return Value();
+            continue;
         }
+        if (auto c = dyn_cast<cir::CastOp>(u); c && c.getKind() == cir::CastKind::bitcast) {
+            if (!onlyRead(c.getResult(), depth + 1)) return false;
+            continue;
+        }
+        auto call = dyn_cast<cir::CallOp>(u);
+        cir::FuncOp to = call ? lookupCallee(call) : cir::FuncOp();
+        if (readsForThread(to)) continue;
+        if (passesOn(to)) {
+            if (!onlyRead(call.getResult(), depth + 1)) return false;
+            continue;
+        }
+        const unsigned i = use.getOperandNumber();
+        if (!to || to.getBody().empty() || i >= to.getNumArguments() || !onlyRead(to.getArgument(i), depth + 1))
+            return false;
     }
-    return held;
+    return true;
+}
+
+// The one value a local slot is given, where nothing else writes it, here
+// or through its address elsewhere; null if not so.
+static Value valueHeld(cir::AllocaOp slot) {
+    cir::StoreOp only;
+    for (Operation *u : slot->getUsers())
+        if (auto st = dyn_cast<cir::StoreOp>(u); st && st.getAddr() == slot.getResult()) {
+            if (only) return Value();
+            only = st;
+        }
+    if (!only) return Value();
+    // Every use but that store.
+    const Value address = slot.getResult();
+    for (OpOperand &use : address.getUses()) {
+        if (use.getOwner() == only.getOperation()) continue;
+        Operation *u = use.getOwner();
+        if (isa<cir::LoadOp, cir::LifetimeStartOp, cir::LifetimeEndOp>(u)) continue;
+        if (auto c = dyn_cast<cir::CastOp>(u); c && c.getKind() == cir::CastKind::bitcast && onlyRead(c.getResult()))
+            continue;
+        auto call = dyn_cast<cir::CallOp>(u);
+        cir::FuncOp to = call ? lookupCallee(call) : cir::FuncOp();
+        if (readsForThread(to)) continue;
+        const unsigned i = use.getOperandNumber();
+        if (passesOn(to) ? onlyRead(call.getResult())
+                         : to && !to.getBody().empty() && i < to.getNumArguments() && onlyRead(to.getArgument(i)))
+            continue;
+        return Value();
+    }
+    return only.getValue();
 }
 
 // Every step to a member of a record of this type, in the whole module.
@@ -2131,6 +2187,103 @@ cir::CallOp ThreadInstanceWalk::uniquePointee(cir::CallOp call, Instance *inst, 
     return site;
 }
 
+// What a parameter is where no call string says: the operand of every call
+// of its function, each read in every run of the function it is in, or by
+// the same rule where the walk entered none (a constructor that only keeps
+// a pointer reaches no queue, and is not entered). False where a call may
+// not be seen, where the function hands its own parameter back to itself,
+// and once the module's share of this work is done: the paths through a
+// chain of such functions multiply.
+bool ThreadInstanceWalk::everyArgument(
+    BlockArgument arg, llvm::function_ref<bool(Value, Instance *)> each) const {
+    auto f = dyn_cast<cir::FuncOp>(arg.getOwner()->getParentOp());
+    if (!f || arg.getOwner() != &f.getBody().front()) return false;
+    if (!sitesBuilt_) {
+        sitesBuilt_ = true;
+        ModuleOp(module_).walk([&](Operation *op) {
+            if (auto call = dyn_cast<cir::CallOp>(op))
+                if (cir::FuncOp g = lookupCallee(call)) sites_[g].push_back(call);
+        });
+    }
+    if (const_cast<ThreadInstanceWalk *>(this)->isAddressTaken(f) || (callableElsewhere_ && callableElsewhere_(f)))
+        return false;
+    auto it = sites_.find(f);
+    if (it == sites_.end() || it->second.size() > kMaxStoreInstances) return false;
+    if (!argumentsOpen_.insert(arg).second) return false;
+    llvm::scope_exit close([&] { argumentsOpen_.erase(arg); });
+    for (cir::CallOp call : it->second) {
+        if (arg.getArgNumber() >= call.getNumOperands()) return false;
+        llvm::ArrayRef<Instance *> runs = instancesOf(call->getParentOfType<cir::FuncOp>());
+        if (runs.size() > kMaxStoreInstances) return false;
+        // Copied: what is asked of each may grow the index.
+        llvm::SmallVector<Instance *, 4> in(runs.begin(), runs.end());
+        if (in.empty()) in.push_back(nullptr);
+        for (Instance *i : in)
+            if (++argumentsRead_ > kMaxArgumentsRead || !each(call.getOperand(arg.getArgNumber()), i)) return false;
+    }
+    return true;
+}
+
+// The values a load through `at` may give where that is a reference handed
+// down: the one value of the local slot it names, wherever that is.
+bool ThreadInstanceWalk::throughReference(Value at, Instance *inst, unsigned depth,
+                                          llvm::SmallVectorImpl<std::pair<Value, Instance *>> &out) const {
+    if (depth > 16) return false;
+    Value t = traceToRoot(at);
+    if (auto call = t.getDefiningOp<cir::CallOp>())
+        return passesOn(lookupCallee(call)) && throughReference(call.getOperand(0), inst, depth + 1, out);
+    if (auto slot = t.getDefiningOp<cir::AllocaOp>()) {
+        Value held = valueHeld(slot);
+        if (held) out.push_back({held, inst});
+        return static_cast<bool>(held);
+    }
+    auto arg = dyn_cast<BlockArgument>(t);
+    if (!arg) return false;
+    if (!inst)
+        return everyArgument(arg, [&](Value v, Instance *i) { return throughReference(v, i, depth + 1, out); });
+    if (!inst->site || arg.getOwner() != &inst->func.getBody().front() ||
+        getSemanticKind(lookupCallee(inst->site)) == SemanticOpKind::ThreadSpawn)
+        return false;
+    cir::CallOp site = inst->site;
+    return arg.getArgNumber() < site.getNumOperands() &&
+           throughReference(site.getOperand(arg.getArgNumber()), inst->parent, depth + 1, out);
+}
+
+// The place every one of these values names, or, where several may be, all
+// of them in `many`, with the steps taken so far.
+Operation *ThreadInstanceWalk::resolveEach(llvm::ArrayRef<std::pair<Value, Instance *>> values, unsigned depth,
+                                           Place *place, llvm::SmallVectorImpl<Place> *many) const {
+    llvm::SmallVector<Place, 4> places;
+    for (auto [v, in] : values) {
+        Place sub;
+        llvm::SmallVector<Place, 4> several;
+        if (Operation *root = resolveRootImpl(v, in, depth + 1, cir::CallOp(), &sub, &several)) {
+            sub.root = root;
+            addPlace(places, sub);
+        } else if (!several.empty()) {
+            for (const Place &p : several) addPlace(places, p);
+        } else {
+            return nullptr;
+        }
+        if (places.size() > kMaxSources) return nullptr;
+    }
+    if (places.empty() || !place) return nullptr;
+    for (Place &p : places) {
+        p.offset += place->offset;
+        p.handed |= place->handed;
+        if (place->unknownIndex || place->loop || p.loop) p.unknownIndex = true;
+        p.owner = false;
+    }
+    if (places.size() == 1 && !places.front().oneOf) {
+        *place = places.front();
+        return place->root;
+    }
+    if (!many) return nullptr;
+    for (Place &p : places) p.oneOf = true;
+    many->append(places.begin(), places.end());
+    return nullptr;
+}
+
 Operation *ThreadInstanceWalk::resolveRootImpl(Value v, Instance *inst, unsigned depth, cir::CallOp via,
                                                Place *place, llvm::SmallVectorImpl<Place> *many) const {
     auto fail = [&](Unplaced why) -> Operation * {
@@ -2227,6 +2380,15 @@ Operation *ThreadInstanceWalk::resolveRootImpl(Value v, Instance *inst, unsigned
             if (place) place->handed = true;
             return resolveRootImpl(held, maker, depth + 1, cir::CallOp(), place, many);
         }
+        // Read through a reference that was handed down.
+        if (isa<BlockArgument>(at) || (at.getDefiningOp<cir::CallOp>() && !isa<cir::LoadOp>(at.getDefiningOp()))) {
+            llvm::SmallVector<std::pair<Value, Instance *>, 4> values;
+            if (throughReference(at, inst, 0, values)) {
+                const size_t before = many ? many->size() : 0;
+                if (Operation *root = resolveEach(values, depth, place, many)) return root;
+                if (many && many->size() > before) return nullptr;
+            }
+        }
         Unplaced why = Unplaced::Other;
         if (auto gg = at.getDefiningOp<cir::GetGlobalOp>()) {
             why = Unplaced::LoadedGlobal;
@@ -2294,7 +2456,17 @@ Operation *ThreadInstanceWalk::resolveRootImpl(Value v, Instance *inst, unsigned
             if (c.getKind() == cir::CastKind::int_to_ptr) return fail(Unplaced::Integer);
         return fail(Unplaced::Other);
     }
-    if (!inst || !inst->site) return fail(Unplaced::RootParameter);   // a root: nobody passed it
+    if (!inst) {
+        // No call string: every call of the function there is.
+        llvm::SmallVector<std::pair<Value, Instance *>, 4> values;
+        if (everyArgument(arg, [&](Value w, Instance *i) { values.push_back({w, i}); return values.size() <= 64; })) {
+            const size_t before = many ? many->size() : 0;
+            if (Operation *root = resolveEach(values, depth, place, many)) return root;
+            if (many && many->size() > before) return nullptr;
+        }
+        return fail(Unplaced::RootParameter);
+    }
+    if (!inst->site) return fail(Unplaced::RootParameter);   // a root: nobody passed it
     if (arg.getOwner() != &inst->func.getBody().front()) return fail(Unplaced::Other);
     const unsigned i = arg.getArgNumber();
     Instance *maker = nullptr;
