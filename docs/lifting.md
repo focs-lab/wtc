@@ -258,7 +258,8 @@ predicates are the same when their truth tables over "the container is
 empty" and "the stop flag is set" are: `!q.empty() || stop`, `stop ||
 !q.empty()` and the loop `while (q.empty() && !stop)` are one predicate,
 and after it the test `q.empty()` and the test `stop && q.empty()` are one
-test.
+test. `size()` compared with nothing (`size() == 0`, `size() > 0`,
+`!size()`) is `empty()`; a count used for anything else refuses.
 
 Constructors may build the container with its default constructor, and
 must set the flag false, by a constant (a flag that starts true, is

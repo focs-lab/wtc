@@ -828,6 +828,9 @@ private:
             return;
         }
         if (b == "empty") return;  // judged where the answer is used
+        if (c.kind != Kind::Ring && b == "size" && call.getNumResults() == 1 &&
+            llvm::all_of(call.getResult().getUsers(), [&](Operation *u) { return asksEmpty(u).has_value(); }))
+            return;  // likewise
         if (c.kind == Kind::Ring) {
             if (b == "full") return;  // judged where the answer is used
             if (b == "size" || b == "overrun_counter") {
@@ -1343,12 +1346,56 @@ private:
                 cir::FuncOp callee = lookupCallee(call);
                 auto m = call.getNumOperands() ? member(call.getOperand(0)) : std::nullopt;
                 if (callee && m && *m == c.q && (opName(callee) == "empty" || opName(callee) == "full")) return;
+                if (callee && m && *m == c.q && call.getNumResults() == 1 && isCount(call.getResult())) return;
                 if (callee && m && c.stop && *m == *c.stop) return;  // std::atomic<bool>'s load
                 if (callee && m && isStopType(c.rec.getElementType(*m))) return;
             }
             ok = false;
         });
         return ok;
+    }
+
+    // The container's size(), whole: a count cut to fewer bits may be zero
+    // for a queue that is not empty.
+    bool isCount(Value v) {
+        auto call = v.getDefiningOp<cir::CallOp>();
+        cir::FuncOp callee = call ? lookupCallee(call) : cir::FuncOp();
+        auto m = call && call.getNumOperands() == 1 ? member(call.getOperand(0)) : std::nullopt;
+        return callee && m && *m == c.q && c.kind != Kind::Ring && opName(callee) == "size";
+    }
+
+    // Whether an operation asks of the container's size() only if it is
+    // zero, and its answer (when it is, when it is not): a comparison with
+    // 0 or 1 that comes out the same for every size but zero, or the size
+    // taken for a bool.
+    std::optional<std::pair<bool, bool>> asksEmpty(Operation *op) {
+        if (auto cast = dyn_cast<cir::CastOp>(op)) {
+            if (cast.getKind() != cir::CastKind::int_to_bool || !isCount(cast.getSrc())) return std::nullopt;
+            return std::pair(false, true);
+        }
+        auto cmp = dyn_cast<cir::CmpOp>(op);
+        if (!cmp) return std::nullopt;
+        const bool left = isCount(cmp.getLhs());
+        if (left == isCount(cmp.getRhs())) return std::nullopt;
+        auto k = (left ? cmp.getRhs() : cmp.getLhs()).getDefiningOp<cir::ConstantOp>();
+        auto n = k ? dyn_cast<cir::IntAttr>(k.getValue()) : cir::IntAttr();
+        if (!n || n.getValue().ugt(1)) return std::nullopt;
+        auto answer = [&](uint64_t size) -> std::optional<bool> {
+            const uint64_t with = n.getValue().getZExtValue();
+            const uint64_t l = left ? size : with, r = left ? with : size;
+            switch (cmp.getKind()) {
+            case cir::CmpOpKind::eq: return l == r;
+            case cir::CmpOpKind::ne: return l != r;
+            case cir::CmpOpKind::lt: return l < r;
+            case cir::CmpOpKind::le: return l <= r;
+            case cir::CmpOpKind::gt: return l > r;
+            case cir::CmpOpKind::ge: return l >= r;
+            default: return std::nullopt;
+            }
+        };
+        // With 0 or 1 no answer changes past 2.
+        if (!answer(0) || *answer(1) != *answer(2)) return std::nullopt;
+        return std::pair(*answer(0), *answer(1));
     }
 
     // The truth table of a boolean over (empty, stopped), or none with the
@@ -1377,6 +1424,8 @@ private:
             auto r = eval(n.getInput(), e, s, full, depth + 1);
             return r ? std::optional<bool>(!*r) : std::nullopt;
         }
+        if (isa<cir::CmpOp, cir::CastOp>(d))
+            if (auto a = asksEmpty(d)) return e ? a->first : a->second;
         if (auto cast = dyn_cast<cir::CastOp>(d)) {
             if (cast.getKind() == cir::CastKind::int_to_bool || cast.getKind() == cir::CastKind::bool_to_int)
                 return eval(cast.getSrc(), e, s, full, depth + 1);
