@@ -159,9 +159,10 @@ probe_result probe(const char* what, F&& f) {
   return r;
 }
 
-// Under the 200 µs a measurement takes by a factor of twenty, and above
-// what a preempted catch-up on a busy host is likely to take.
-constexpr double kFirstCatchUpUs = 10.0;
+// Half of the 200 µs a measurement of the rate takes, which is what this must
+// catch, and far above what a catch-up held up on a shared host takes: 10 was
+// not (11.7 on a CI runner, with no measurement in it).
+constexpr double kFirstCatchUpUs = 100.0;
 
 void tick_rate() {
   // The queues are built here, which measures the rate; their first
