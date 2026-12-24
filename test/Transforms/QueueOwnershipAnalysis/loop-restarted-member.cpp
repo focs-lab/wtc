@@ -15,7 +15,7 @@
 // RUN: %clangxx -std=c++17 -I%shim -fclangir -emit-cir -DONCE %s -o %t.once.cir
 // RUN: wtc-opt %t.once.cir --mlir-print-op-on-diagnostic=false --lift-cir-to-wtc --queue-ownership-analysis --wtc-borrow-analysis --wtc-specialize -o /dev/null 2>&1 | FileCheck %s --check-prefix=NONE
 //
-// NONE: queue q_ in any box: spmc (producers: 1, consumers: many)
+// NONE: queue %p.q_: spmc (producers: 1, consumers: many)
 // NONE-NOT: one thread per iteration
 // NONE-NOT: specialised at run time
 

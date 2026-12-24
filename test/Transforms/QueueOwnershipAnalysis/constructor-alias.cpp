@@ -22,7 +22,7 @@
 // RUN: wtc-opt %t.taken.cir --mlir-print-op-on-diagnostic=false --lift-cir-to-wtc --queue-ownership-analysis -o /dev/null 2>&1 | FileCheck %s --check-prefix=TAKEN
 //
 // CHECK-NOT: escapes
-// CHECK: queue q in any worker: spsc (producers: 1, consumers: 1)
+// CHECK: queue %w.q: spsc (producers: 1, consumers: 1)
 // CHECK-NOT: escapes
 //
 // WEAK: a queue escapes this translation unit ({{.*}} hands a value that may point to it to take, which has no body here

@@ -2862,6 +2862,15 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
                 continue;
             }
             rs.push_back(k);
+            // One constructor call that builds this member of several
+            // objects has one tag for all, so they are counted together, as
+            // the member of any of them; told apart, none would be
+            // specialised. A program's own queue has no tag, and what is
+            // asked of it is asked of each.
+            if (!pl.handed || libraryOp(op)) continue;
+            if (auto kc = keyCtors.find(k); kc != keyCtors.end() && kc->second.size() == 1)
+                if (Operation *ctor = kc->second.front(); ctorKeys.lookup(ctor).size() > 1)
+                    if (std::optional<Key> a = abstractKey(op, inst); a && a->first == ctor) abstractUsed.insert(ctor);
         }
         if (why) { poison(op, why); continue; }
         resolved.push_back({op, inst, std::move(rs)});

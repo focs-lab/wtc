@@ -42,7 +42,7 @@
 // CHECK: } else {
 // CHECK: atomic_base{{.*}}pp
 //
-// SPEC: queue q_ in any Box: mpsc (producers: many, consumers: 1)
+// SPEC: queue %b.q_: mpsc (producers: many, consumers: 1)
 // SPEC: specialised: constructor tag rewritten to mpsc
 //
 // OPS: "wtc.queue_push"({{.*}}) <{bounded, {{.*}}wait}>

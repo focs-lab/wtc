@@ -1855,6 +1855,256 @@ bool ThreadInstanceWalk::placesOfLoad(Value at, Instance *inst, unsigned depth,
     return true;
 }
 
+// ---- What a std::thread hands its callable ---------------------------------
+//
+// std::thread(f, a, b) runs f(a', b'), a' and b' its own copies of the
+// arguments ([thread.thread.constr]). Between the two libstdc++ has a tuple
+// in an object on the heap, some ten functions deep; the walk reads the rule
+// instead: a parameter of the callable that is a pointer is the pointer the
+// constructor was handed, one made of a std::reference_wrapper the reference
+// in it, and a lambda's captures are those of the lambda it was handed.
+
+static bool isStdFunction(cir::FuncOp f) {
+    const StringRef n = f.getSymName();
+    return n.starts_with("_ZSt") || n.starts_with("_ZNSt") || n.starts_with("_ZNKSt");
+}
+
+// Whether a call only hands on what it is given by reference: std::forward
+// and std::move give it back, and the constructor of a std::thread, or of
+// one in a vector, reads it.
+static bool passesOn(cir::FuncOp f) {
+    const StringRef n = f ? f.getSymName() : StringRef();
+    return n.starts_with("_ZSt7forwardI") || n.starts_with("_ZSt4moveI");
+}
+static bool readsForThread(cir::FuncOp f) {
+    return isStdThreadCtor(f) || (f && f.getSymName().starts_with("_ZNSt6vectorISt6threadSaIS0_EE12emplace_backI"));
+}
+
+// The one value a local slot is given, where nothing but loads, lifetime
+// markers and calls as above has its address otherwise; null if not so.
+static Value valueHeld(cir::AllocaOp slot) {
+    Value held;
+    llvm::SmallVector<Value, 4> names{slot.getResult()};
+    while (!names.empty()) {
+        Value name = names.pop_back_val();
+        for (Operation *u : name.getUsers()) {
+            if (isa<cir::LoadOp, cir::LifetimeStartOp, cir::LifetimeEndOp>(u)) continue;
+            if (auto st = dyn_cast<cir::StoreOp>(u)) {
+                if (st.getAddr() != slot.getResult() || held) return Value();
+                held = st.getValue();
+                continue;
+            }
+            if (auto c = dyn_cast<cir::CastOp>(u); c && c.getKind() == cir::CastKind::bitcast) {
+                // Read under another type, as a coerced result is.
+                if (!llvm::all_of(c->getUsers(), [](Operation *o) { return isa<cir::LoadOp>(o); })) return Value();
+                continue;
+            }
+            auto call = dyn_cast<cir::CallOp>(u);
+            cir::FuncOp to = call ? lookupCallee(call) : cir::FuncOp();
+            if (passesOn(to)) {
+                names.push_back(call.getResult());
+                continue;
+            }
+            if (!readsForThread(to)) return Value();
+        }
+    }
+    return held;
+}
+
+// The argument of the std::thread's constructor that parameter `param` of
+// the callable `inst` runs is made from: its address in the function that
+// starts the thread, or a function that hands it on, whose instance is put
+// in `at`. Null where inst is not what a std::thread runs.
+Value ThreadInstanceWalk::threadArgument(Instance *inst, unsigned param, Instance *&at) const {
+    if (!inst || !inst->site || !inst->parent || inst->func.getBody().empty()) return Value();
+    auto invoker = cir::CallOp(inst->site)->getParentOfType<cir::FuncOp>();
+    if (!invoker || !invoker.getSymName().starts_with("_ZSt13__invoke_implI")) return Value();
+    // Up through the library to the thread's start, and no other way there.
+    Instance *run = inst->parent;
+    while (run->parent && run->parent->thread == run->thread) {
+        if (!isStdFunction(run->func)) return Value();
+        run = run->parent;
+    }
+    if (!run->site || !run->parent || !isStdThreadStart(lookupCallee(run->site))) return Value();
+    Instance *ctor = run->parent;
+    if (!isStdThreadCtor(ctor->func) || !ctor->site || !ctor->parent) return Value();
+    cir::CallOp made = ctor->site;
+    // The constructor's operands: the std::thread, the callable, the rest. A
+    // class's call operator has the callable itself for its `this`; a
+    // function, or a member function with its object, starts at the rest.
+    // Every one is one operand of one parameter, or the count differs (a
+    // struct in registers, a result returned through memory) and nothing is
+    // said.
+    auto callable = dyn_cast<cir::PointerType>(made.getOperand(1).getType());
+    const bool object = callable && isa<cir::RecordType>(callable.getPointee()) &&
+                        inst->func.getNumArguments() > 0 && inst->func.getArgument(0).getType() == callable;
+    const unsigned first = object ? 1 : 2;
+    if (inst->func.getNumArguments() + first != made.getNumOperands()) return Value();
+    for (unsigned i = 0; i < inst->func.getNumArguments(); ++i)
+        if (inst->func.getArgAttr(i, "llvm.sret") || inst->func.getArgAttr(i, "llvm.byval")) return Value();
+    // The address handed on by those that build the thread for another.
+    Value v = made.getOperand(first + param);
+    Instance *ctx = ctor->parent;
+    for (unsigned guard = 0; guard < 32; ++guard) {
+        Value t = traceToRoot(v);
+        if (auto call = t.getDefiningOp<cir::CallOp>(); call && passesOn(lookupCallee(call))) {
+            v = call.getOperand(0);
+            continue;
+        }
+        auto arg = dyn_cast<BlockArgument>(t);
+        if (!arg) {
+            at = ctx;
+            return t;
+        }
+        if (arg.getOwner() != &ctx->func.getBody().front() || !isStdFunction(ctx->func) || !ctx->site ||
+            !ctx->parent || getSemanticKind(lookupCallee(ctx->site)) == SemanticOpKind::ThreadSpawn)
+            return Value();
+        cir::CallOp site = ctx->site;
+        if (arg.getArgNumber() >= site.getNumOperands()) return Value();
+        v = site.getOperand(arg.getArgNumber());
+        ctx = ctx->parent;
+    }
+    return Value();
+}
+
+// The pointer parameter `arg` of what a std::thread runs holds, as a value
+// in the instance `at`: null where it is not one of the two forms.
+Value ThreadInstanceWalk::threadPointer(BlockArgument arg, Instance *inst, Instance *&at) const {
+    Value from = threadArgument(inst, arg.getArgNumber(), at);
+    auto slot = from ? from.getDefiningOp<cir::AllocaOp>() : cir::AllocaOp();
+    if (!slot) return Value();
+    // A pointer, of the same type: a base's may lie elsewhere in the object.
+    if (slot.getAllocaType() == arg.getType()) return valueHeld(slot);
+    auto rec = dyn_cast<cir::RecordType>(slot.getAllocaType());
+    if (!rec || !rec.getName() || !rec.getName().getValue().starts_with("std::reference_wrapper<")) return Value();
+    // The wrapper std::ref returned, in the slot its register went to.
+    auto whole = valueHeld(slot);
+    auto ld = whole ? whole.getDefiningOp<cir::LoadOp>() : cir::LoadOp();
+    auto reg = ld ? traceToLocalRoot(ld.getAddr()).getDefiningOp<cir::AllocaOp>() : cir::AllocaOp();
+    Value result = reg ? valueHeld(reg) : Value();
+    auto call = result ? traceToLocalRoot(result).getDefiningOp<cir::CallOp>() : cir::CallOp();
+    cir::FuncOp ref = call ? lookupCallee(call) : cir::FuncOp();
+    if (!ref || call.getNumOperands() != 1 ||
+        !(ref.getSymName().starts_with("_ZSt3refI") || ref.getSymName().starts_with("_ZSt4crefI")) ||
+        call.getOperand(0).getType() != arg.getType())
+        return Value();
+    return call.getOperand(0);
+}
+
+// What a load from a capture of the lambda a std::thread runs gives: the
+// one value stored in that capture where the lambda was made. The thread's
+// lambda is a copy, so nothing may store into the capture elsewhere.
+Value ThreadInstanceWalk::threadCapture(Value addr, Instance *inst, Instance *&at) const {
+    auto gm = addr.getDefiningOp<cir::GetMemberOp>();
+    auto self = gm ? dyn_cast<BlockArgument>(traceToRoot(gm.getAddr())) : BlockArgument();
+    if (!self || self.getArgNumber() != 0 || !inst || self.getOwner() != &inst->func.getBody().front()) return Value();
+    Value from = threadArgument(inst, 0, at);
+    auto slot = from ? from.getDefiningOp<cir::AllocaOp>() : cir::AllocaOp();
+    if (!slot || slot.getResult().getType() != self.getType()) return Value();
+    if (!membersBuilt_) {
+        membersBuilt_ = true;
+        ModuleOp(module_).walk([&](cir::GetMemberOp g) {
+            if (auto pt = dyn_cast<cir::PointerType>(g.getAddr().getType())) members_[pt.getPointee()].push_back(g);
+        });
+    }
+    Value held;
+    for (cir::GetMemberOp g : members_.lookup(slot.getAllocaType())) {
+        if (g.getIndex() != gm.getIndex()) continue;
+        for (Operation *u : g.getResult().getUsers()) {
+            if (isa<cir::LoadOp>(u)) continue;
+            auto st = dyn_cast<cir::StoreOp>(u);
+            if (!st || st.getAddr() != g.getResult() || g.getAddr() != slot.getResult() || held) return Value();
+            held = st.getValue();
+        }
+    }
+    // The lambda's own slot: its members stored, then handed on.
+    for (Operation *u : slot->getUsers()) {
+        if (isa<cir::GetMemberOp, cir::LifetimeStartOp, cir::LifetimeEndOp>(u)) continue;
+        auto call = dyn_cast<cir::CallOp>(u);
+        cir::FuncOp to = call ? lookupCallee(call) : cir::FuncOp();
+        if (!passesOn(to) && !readsForThread(to)) return Value();
+    }
+    return held;
+}
+
+// ---- What a std::unique_ptr points to ---------------------------------------
+
+// The functions that give a unique_ptr of this type another object, or
+// take the one it has: with none in the module, it has the one it was made
+// with. Told by what may be there, so that one not known here counts.
+static bool everReseated(ModuleOp module, Type pointer) {
+    bool found = false;
+    module.walk([&](cir::FuncOp f) {
+        const StringRef n = f.getSymName();
+        if (found || !n.starts_with("_ZNSt10unique_ptrI") || f.getNumArguments() == 0 ||
+            f.getFunctionType().getInput(0) != pointer)
+            return;
+        if (n.ends_with("D2Ev") || n.ends_with("D1Ev") || n.ends_with("11get_deleterEv")) return;
+        // From a plain pointer.
+        const bool ctor = n.contains("EC2I") || n.contains("EC1I");
+        auto from = f.getNumArguments() == 2 ? dyn_cast<cir::PointerType>(f.getFunctionType().getInput(1))
+                                             : cir::PointerType();
+        auto rec = from ? dyn_cast<cir::RecordType>(from.getPointee()) : cir::RecordType();
+        const bool other = rec && rec.getName() && rec.getName().getValue().starts_with("std::unique_ptr<");
+        if (!ctor || !from || other) found = true;
+    });
+    return found;
+}
+
+// The pointer the constructor of a unique_ptr at `object` is given, by the
+// one call in `f` that makes it: that constructor, or a function that
+// returns the unique_ptr, as make_unique does.
+static Value pointerMadeWith(Value object, unsigned depth) {
+    if (depth > 4) return Value();
+    Value pointer;
+    unsigned makers = 0;
+    llvm::SmallVector<Value, 4> names{object};
+    while (!names.empty())
+        for (OpOperand &use : names.pop_back_val().getUses()) {
+            if (auto st = dyn_cast<cir::StoreOp>(use.getOwner())) {
+                // Its address in a local slot, as a parameter's is.
+                auto slot = st.getAddr().getDefiningOp<cir::AllocaOp>();
+                if (slot && st.getValue() == use.get())
+                    for (Operation *u : slot->getUsers())
+                        if (auto ld = dyn_cast<cir::LoadOp>(u)) names.push_back(ld.getResult());
+                continue;
+            }
+            auto call = dyn_cast<cir::CallOp>(use.getOwner());
+            cir::FuncOp f = call ? lookupCallee(call) : cir::FuncOp();
+            if (!f || use.getOperandNumber() != 0) continue;
+            const StringRef n = f.getSymName();
+            if (n.starts_with("_ZNSt10unique_ptrI") && (n.contains("EC2I") || n.contains("EC1I")) &&
+                call.getNumOperands() == 2) {
+                ++makers;
+                pointer = call.getOperand(1);
+            } else if (!f.getBody().empty() && f.getArgAttr(0, "llvm.sret")) {
+                ++makers;
+                pointer = pointerMadeWith(f.getArgument(0), depth + 1);
+            }
+        }
+    return makers == 1 ? pointer : Value();
+}
+
+// The object `*p`, `p->` or `p.get()` gives, as the value the unique_ptr was
+// made with; null where p is not one local to a function, or may be given
+// another object.
+Value ThreadInstanceWalk::uniquePointee(cir::CallOp call, Instance *inst, unsigned depth) const {
+    cir::FuncOp f = lookupCallee(call);
+    const StringRef n = f ? f.getSymName() : StringRef();
+    if (!n.starts_with("_ZNKSt10unique_ptrI") || n.starts_with("_ZNKSt10unique_ptrIA") || call.getNumOperands() != 1 ||
+        !(n.ends_with("EdeEv") || n.ends_with("EptEv") || n.ends_with("E3getEv")))
+        return Value();
+    const Type pointer = call.getOperand(0).getType();
+    auto [known, isNew] = reseated_.try_emplace(pointer, false);
+    if (isNew) known->second = everReseated(module_, pointer);
+    if (known->second) return Value();
+    Place at;
+    auto slot = dyn_cast_or_null<cir::AllocaOp>(
+        resolveRootImpl(call.getOperand(0), inst, depth + 1, cir::CallOp(), &at, nullptr));
+    if (!slot || slot.getResult().getType() != pointer || at.offset || at.unknownIndex || at.loop) return Value();
+    return pointerMadeWith(slot.getResult(), 0);
+}
+
 Operation *ThreadInstanceWalk::resolveRootImpl(Value v, Instance *inst, unsigned depth, cir::CallOp via,
                                                Place *place, llvm::SmallVectorImpl<Place> *many) const {
     auto fail = [&](Unplaced why) -> Operation * {
@@ -1936,14 +2186,22 @@ Operation *ThreadInstanceWalk::resolveRootImpl(Value v, Instance *inst, unsigned
         }
         return nullptr;
     };
-    if (auto call = t.getDefiningOp<cir::CallOp>())
+    if (auto call = t.getDefiningOp<cir::CallOp>()) {
+        if (Value made = uniquePointee(call, inst, depth))
+            if (auto from = traceToRoot(made).getDefiningOp<cir::CallOp>()) call = from;
         return oneOfSites(allocationsBehind(call));
+    }
     // A pointer loaded from a global the module writes exactly once: the
     // loaded value is the one stored, wherever the load is. The stored
     // value is resolved without an instance, since the storing function's
     // instance is not this one: a global, an allocation, nothing else.
     if (auto ld = t.getDefiningOp<cir::LoadOp>()) {
         Value at = traceToLocalRoot(ld.getAddr());
+        Instance *maker = nullptr;
+        if (Value held = threadCapture(at, inst, maker)) {
+            if (place) place->handed = true;
+            return resolveRootImpl(held, maker, depth + 1, cir::CallOp(), place, many);
+        }
         Unplaced why = Unplaced::Other;
         if (auto gg = at.getDefiningOp<cir::GetGlobalOp>()) {
             why = Unplaced::LoadedGlobal;
@@ -1975,6 +2233,7 @@ Operation *ThreadInstanceWalk::resolveRootImpl(Value v, Instance *inst, unsigned
         if (!placesOfLoad(at, inst, depth, places, why)) return fail(why);
         for (Place &p : places) {
             p.offset += place->offset;
+            p.handed |= place->handed;
             if (place->unknownIndex) p.unknownIndex = true;
             if (place->loop) {
                 if (p.loop && p.loop != place->loop) p.unknownIndex = true;
@@ -2013,6 +2272,11 @@ Operation *ThreadInstanceWalk::resolveRootImpl(Value v, Instance *inst, unsigned
     if (!inst || !inst->site) return fail(Unplaced::RootParameter);   // a root: nobody passed it
     if (arg.getOwner() != &inst->func.getBody().front()) return fail(Unplaced::Other);
     const unsigned i = arg.getArgNumber();
+    Instance *maker = nullptr;
+    if (Value handed = threadPointer(arg, inst, maker)) {
+        if (place) place->handed = true;
+        return resolveRootImpl(handed, maker, depth + 1, cir::CallOp(), place, many);
+    }
     cir::CallOp site = inst->site;
     unsigned idx;
     if (getSemanticKind(lookupCallee(site)) == SemanticOpKind::ThreadSpawn) {

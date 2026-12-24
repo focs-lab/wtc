@@ -14,8 +14,8 @@
 // RUN: %if tsan %{ env TSAN_OPTIONS=halt_on_error=1:symbolize=0 %t.tsan.exe 4 2>&1 | FileCheck %s --check-prefixes=TSAN,OUT %}
 //
 // CHECK: locked queue q_ in TaskQueue lifted (TaskQueue::push: push, TaskQueue::close: close, TaskQueue::pop: closable blocking pop)
-// CHECK: queue q_ in any TaskQueue: spmc (producers: 1, consumers: many)
-// CHECK: specialised: constructor tag rewritten to spmc
+// CHECK: queue %tasks.q_: spmc (producers: 1, consumers: many)
+// CHECK: specialised at run time: spsc when the loop at {{.*}} (consumers) runs at most once, else spmc
 // TSAN-NOT: ThreadSanitizer
 // OUT: tasks 20000 sum 200010000
 

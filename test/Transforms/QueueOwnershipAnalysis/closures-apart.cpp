@@ -10,7 +10,7 @@
 // RUN: wtc-opt %t.cir --lift-cir-to-wtc --queue-ownership-analysis=open-world=true -o /dev/null 2>&1 | FileCheck %s
 //
 // CHECK-NOT: escapes
-// CHECK: remark: wtc: queue q in any app: spsc (producers: 1, consumers: 1)
+// CHECK: remark: wtc: queue %x.q: spsc (producers: 1, consumers: 1)
 
 #include "queue.hpp"
 

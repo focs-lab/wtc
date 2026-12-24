@@ -185,6 +185,8 @@ struct Place {
     // is one of the places it may name, and the others are reported
     // alongside. A statement about a set, so never a definite verdict.
     bool oneOf = false;
+    // Found through what a std::thread hands its callable.
+    bool handed = false;
 };
 
 class ThreadInstanceWalk {
@@ -608,6 +610,14 @@ private:
     // -- the library laid the state out some other way -- is still a
     // function whose address is taken, callable from anywhere, rather
     // than a thread silently dropped.
+    // What a std::thread hands the callable it runs (ThreadInstances.cpp).
+    Value threadArgument(Instance *inst, unsigned param, Instance *&at) const;
+    Value threadPointer(BlockArgument arg, Instance *inst, Instance *&at) const;
+    Value threadCapture(Value addr, Instance *inst, Instance *&at) const;
+    Value uniquePointee(cir::CallOp call, Instance *inst, unsigned depth) const;
+    mutable llvm::DenseMap<Type, bool> reseated_;
+    mutable bool membersBuilt_ = false;
+    mutable llvm::DenseMap<Type, llvm::SmallVector<cir::GetMemberOp, 2>> members_;
     llvm::DenseSet<Operation *> resolvedRuns_;
     llvm::DenseMap<Operation *, InvokeTargets> invokeTargets_;
     bool invokeTargetsComputed_ = false;
