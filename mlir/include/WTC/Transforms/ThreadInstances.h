@@ -212,6 +212,17 @@ public:
         callableElsewhere_ = std::move(calledElsewhere);
     }
 
+    // The functions only the module's own indirect calls call, by those calls
+    // (PointsTo::calledOnlyHere): each runs where they are, on their threads,
+    // and is no root for any thread. Set before run(); without it a function
+    // whose address is taken may run anywhere.
+    using CallTargets = llvm::DenseMap<Operation *, llvm::SmallVector<Operation *, 2>>;
+    void setIndirectCalls(CallTargets targets);
+    // After run(): the functions of that list some call of which the walk
+    // never entered, in the shim's bodies say, so that where they run is not
+    // known after all.
+    llvm::DenseSet<Operation *> calledOutOfSight();
+
     // A pointer read from a slot, a global or a field is resolved from a list
     // of the stores there. The list is made from the uses of the address the
     // walk can read, and memory may be written under other names: through
@@ -570,6 +581,8 @@ private:
     llvm::DenseMap<Operation *, llvm::DenseSet<Operation *>> preSpawnCache_;
     llvm::DenseMap<Operation *, bool> spawnsCache_;
     std::optional<bool> indirectSpawns_;
+    CallTargets indirectCalls_;
+    llvm::DenseSet<Operation *> calledIndirectly_;
     // The functions whose address is taken, from one pass over every
     // symbol use in the module: asked per function, the question walked
     // the whole module each time, and on a 1,200-function module with the

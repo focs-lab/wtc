@@ -2476,13 +2476,14 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
     // which escapes (poisonEscapes).
     // So may a library call one that takes the place of its own, operator new
     // say, whoever else the program is made of.
-    walk.setCallableElsewhere([this](cir::FuncOp f) {
+    auto callableElsewhere = [this](cir::FuncOp f) {
         const auto l = f.getLinkage();
         return f.getSymName() != "main" &&
                (l == cir::GlobalLinkageKind::ExternalLinkage || l == cir::GlobalLinkageKind::WeakAnyLinkage ||
                 l == cir::GlobalLinkageKind::WeakODRLinkage) &&
                (visibleElsewhere(f) || replacesLibrarys(f));
-    });
+    };
+    walk.setCallableElsewhere(callableElsewhere);
     // A pointer read from memory is one of those the walk saw stored there
     // only if the points-to sets know of no other.
     const std::optional<std::string> other = otherCode();
@@ -2497,6 +2498,37 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
     checkLoads(true);
     self = &walk;
     this->walk = &walk;
+
+    // A function whose address is taken runs on any thread, unless the sets
+    // know every call of it (a std::function a class keeps and calls). They
+    // are asked only where one reaches a queue. A trial walk finds the calls
+    // the walk does not enter; what they reach stays callable from anywhere.
+    bool callbacks = false;
+    if (wholeProgram)
+        module.walk([&](cir::FuncOp f) {
+            callbacks |= !f.getBody().empty() && getSemanticKind(f) == SemanticOpKind::Unknown &&
+                         walk.isAddressTaken(f) && relevant(f);
+        });
+    if (callbacks) {
+        PointsTo::CallTargets calls = pointsTo().calledOnlyHere();
+        while (!calls.empty()) {
+            ThreadInstanceWalk trial(module, relevant);
+            self = &trial;
+            trial.setCallableElsewhere(callableElsewhere);
+            trial.setIndirectCalls(calls);
+            trial.run([](Instance &) {}, [](cir::FuncOp) {});
+            const llvm::DenseSet<Operation *> lost = trial.calledOutOfSight();
+            if (trial.capExceeded()) calls.clear();
+            if (lost.empty() || calls.empty()) break;
+            PointsTo::CallTargets kept;
+            for (auto &[call, fns] : calls)
+                for (Operation *f : fns)
+                    if (!lost.contains(f)) kept[call].push_back(f);
+            calls = std::move(kept);
+        }
+        self = &walk;
+        walk.setIndirectCalls(std::move(calls));
+    }
 
     // Every queue operation under every instance, resolved once the walk
     // is over: a pointer loaded from a field is placed under each instance

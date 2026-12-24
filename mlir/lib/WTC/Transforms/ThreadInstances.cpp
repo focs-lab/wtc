@@ -35,9 +35,9 @@ Instance &ThreadInstanceWalk::addInstance(Instance inst) {
     return instances_.back();
 }
 
-// Whether f can reach itself by direct calls. Computed for every function
-// at once from the direct call graph; indirect recursion goes through an
-// address-taken root, which already stands for many executions.
+// Whether f can reach itself by calls the walk follows. Computed for every
+// function at once from the call graph; recursion through any other call goes
+// through an address-taken root, which already stands for many executions.
 bool ThreadInstanceWalk::isRecursive(cir::FuncOp f) {
     if (!recursiveComputed_) {
         recursiveComputed_ = true;
@@ -48,6 +48,8 @@ bool ThreadInstanceWalk::isRecursive(cir::FuncOp f) {
                 cir::FuncOp callee = lookupCallee(call);
                 if (callee && !callee.getBody().empty())
                     callees[fn.getOperation()].push_back(callee.getOperation());
+                if (auto it = indirectCalls_.find(call); it != indirectCalls_.end())
+                    llvm::append_range(callees[fn.getOperation()], it->second);
             });
         });
         for (auto &kv : callees) {
@@ -445,6 +447,28 @@ static bool callableSources(Value v, unsigned depth, llvm::SmallVectorImpl<cir::
 // recursive group was enough to make a function that does reach the
 // predicate answer that it does not, and a pair it touched was reported
 // cold.
+void ThreadInstanceWalk::setIndirectCalls(CallTargets targets) {
+    indirectCalls_ = std::move(targets);
+    calledIndirectly_.clear();
+    for (auto &[call, fns] : indirectCalls_) calledIndirectly_.insert(fns.begin(), fns.end());
+    // What was computed without these edges of the call graph.
+    reachesComputed_ = recursiveComputed_ = false;
+    reachesCache_.clear();
+    recursiveCache_.clear();
+}
+
+llvm::DenseSet<Operation *> ThreadInstanceWalk::calledOutOfSight() {
+    computeInvokeTargets();
+    llvm::DenseSet<Operation *> out;
+    for (auto &[call, fns] : indirectCalls_) {
+        Operation *in = call->getParentOfType<cir::FuncOp>();
+        // In a std::thread's invoker the walk takes the callable the
+        // constructor was handed, and no other.
+        if (!in || !reachedFuncs_.contains(in) || invokeTargets_.contains(in)) out.insert(fns.begin(), fns.end());
+    }
+    return out;
+}
+
 bool ThreadInstanceWalk::reachesOp(cir::FuncOp f, llvm::function_ref<bool(Operation *)> pred) {
     if (!reachesComputed_) {
         reachesComputed_ = true;
@@ -498,6 +522,8 @@ bool ThreadInstanceWalk::reachesOp(cir::FuncOp f, llvm::function_ref<bool(Operat
             reachesCache_[fn.getOperation()] = direct;
             if (direct) work.push_back(fn.getOperation());
         });
+        for (auto &[call, fns] : indirectCalls_)
+            for (Operation *c : fns) callers[c].push_back(call->getParentOfType<cir::FuncOp>());
         // The indirect call in a std::thread's invoker runs the callable
         // the constructor was handed.
         computeInvokeTargets();
@@ -2454,7 +2480,7 @@ void ThreadInstanceWalk::addRootsForModule() {
     module_.walk([&](cir::FuncOp f) {
         if (f.getBody().empty()) return;
         if (getSemanticKind(f) != SemanticOpKind::Unknown) return;   // shim bodies carry no wtc ops
-        if (isAddressTaken(f) && relevant_(f)) {
+        if (isAddressTaken(f) && !calledIndirectly_.contains(f) && relevant_(f)) {
             if (Instance *root = addIfRoom({f, nextThread_++, Mult::Many, Mult::Many, nullptr, nullptr, true, false})) {
                 root->manyRoot = "its address is taken, so it may run on any thread";
                 noteRemark(f, "wtc: address of this function is taken; it is treated as callable "
@@ -2491,7 +2517,10 @@ void ThreadInstanceWalk::expand(Instance &inst) {
     f.walk([&](cir::CallOp call) {
         cir::FuncOp callee = lookupCallee(call);
         if (!callee) {
-            // Indirect: its targets are roots, except inside a std::thread's
+            if (auto known = indirectCalls_.find(call); known != indirectCalls_.end())
+                for (Operation *t : known->second)
+                    if (relevant_(cast<cir::FuncOp>(t))) addCallee(call, cast<cir::FuncOp>(t));
+            // Indirect: its other targets are roots, except inside a std::thread's
             // invoker, where the call runs the callable the constructor was
             // handed -- read through this instance's own chain when it can
             // be, else every callable any site hands that constructor.

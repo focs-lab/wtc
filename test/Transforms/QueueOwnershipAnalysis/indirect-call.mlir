@@ -1,10 +1,11 @@
 // RUN: wtc-opt %s --queue-ownership-analysis 2>&1 >/dev/null | FileCheck %s
+// RUN: wtc-opt %s --queue-ownership-analysis=open-world=true 2>&1 >/dev/null | FileCheck %s --check-prefix=OPEN
 
-// A call through a function pointer. The call graph is built from symbol
-// references, so an indirect call is not an edge, and a producer reached
-// only that way would simply not be counted. It is counted instead by the
-// other rule: a function whose address is taken for anything but a spawn
-// may run on any thread, any number of times.
+// A call through a function pointer. In a whole program the points-to sets
+// know every call that may reach the producer, and it runs where they are.
+// Where other code may exist it is counted by the other rule: a function
+// whose address is taken for anything but a spawn may run on any thread, any
+// number of times.
 
 !s32i = !cir.int<s, 32>
 module {
@@ -39,5 +40,7 @@ module {
   }
 }
 
-// CHECK: address of this function is taken
-// CHECK: queue @q: mpsc (producers: many, consumers: 1)
+// CHECK-NOT: address of this function is taken
+// CHECK: queue @q: spsc (producers: 1, consumers: 1)
+// OPEN: address of this function is taken
+// OPEN: (producers: many

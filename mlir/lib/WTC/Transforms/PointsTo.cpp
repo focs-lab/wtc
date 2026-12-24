@@ -418,6 +418,8 @@ private:
     // `named`: why the outside may call it; empty, because its address
     // reaches the outside.
     void exposeFunction(cir::FuncOp g, const std::string &named = "");
+
+    PointsTo::CallTargets calledOnlyHere();
     // A call of code the pass does not see.
     void unknown(llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results, const std::string &at,
                  const std::string &target, Operation *site = nullptr);
@@ -3536,6 +3538,37 @@ bool PointsTo::Builder::holdsOnly(Value at, llvm::ArrayRef<Value> stored, llvm::
 
 PointsTo::PointsTo(std::unique_ptr<Builder> solved) : builder(std::move(solved)) {}
 
+PointsTo::CallTargets PointsTo::Builder::calledOnlyHere() {
+    CallTargets out;
+    const LocSet &named = s.pointsTo(outside);
+    if (s.stopped() || s.budgetSpent() || named.test(s.anything)) return out;
+    // A call through a pointer the sets lost may be a call of anything.
+    bool lost = false;
+    module.walk([&](cir::CIRCallOpInterface c) {
+        if (c.isIndirect()) lost |= s.pointsTo(node(c.getIndirectCall())).test(s.anything);
+    });
+    if (lost) return out;
+    llvm::DenseSet<Operation *> elsewhere;
+    llvm::MapVector<Operation *, llvm::SmallVector<Operation *, 2>> sites;
+    for (auto [site, fn] : linked) {
+        // Any other is a library's: pthread_create, atexit, a model's.
+        auto call = dyn_cast<cir::CallOp>(site);
+        if (call && call.isIndirect()) sites[fn].push_back(site);
+        else elsewhere.insert(fn);
+    }
+    for (auto &[fn, calls] : sites) {
+        auto f = cast<cir::FuncOp>(fn);
+        auto it = functions.find(fn);
+        if (f.getBody().empty() || elsewhere.contains(fn) || exposedFunctions.contains(fn) || it == functions.end())
+            continue;
+        const Loc at = s.firstLocation(it->second);
+        if (at == kNone || named.test(at)) continue;
+        for (Operation *c : calls) out[c].push_back(fn);
+    }
+    return out;
+}
+
+PointsTo::CallTargets PointsTo::calledOnlyHere() { return builder->calledOnlyHere(); }
 std::unique_ptr<PointsTo> PointsTo::forTopology(ModuleOp module, const ClosedWorld &world, bool wholeProgram) {
     Options o;
     o.workBudget = world.workBudget();

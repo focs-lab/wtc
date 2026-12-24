@@ -266,6 +266,13 @@ public:
     // not count: it has no address of an object it cannot name (named()).
     bool holdsOnly(Value at, llvm::ArrayRef<Value> stored, llvm::ArrayRef<Attribute> constants);
 
+    // The functions of the module that only its own indirect calls call, and
+    // which calls those are: no code outside may name the function, call it
+    // back or be handed it, and every call that may reach it is an indirect
+    // call here. Empty when the sets are incomplete.
+    using CallTargets = llvm::DenseMap<Operation *, llvm::SmallVector<Operation *, 2>>;
+    CallTargets calledOnlyHere();
+
     // Every location of every alloca and global that holds something, and
     // what; what the outside names; the operations not modelled; then the
     // counts. For the tests.
