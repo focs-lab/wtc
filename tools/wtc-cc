@@ -100,6 +100,10 @@
 #                      arguments; repeatable. One thread on each side unless
 #                      it says otherwise. A second one is an error; the code
 #                      does not change
+#   --report-path F    say what memory the path from the function F on touches
+#                      and which other threads' code touches it too
+#                      (--wtc-path-report, docs/path-report.md): F by its
+#                      qualified name, or its symbol; repeatable
 #   --census           call wtc_rc_note at the entry of shared_ptr's reference
 #                      counts (--wtc-census), for the thread census in
 #                      tools/census; the symbol is weak and left for the
@@ -137,7 +141,7 @@ ROOT=$(cd "$HERE/.." && pwd)
 
 SRCS=()
 KEEP=""; SPECIALIZE=1; LIFT=0; TSAN=0; CENSUS=0; COMPILE_ONLY=0; FORCE=""; FORCE_INLINE=""; TOOLCHAIN=""; OUT="a.out"; SRC=""
-CHECK_QUEUES=""; BATCH_COST=""; BATCH_HOST=""; BATCH_NS=""; DELEGATE=""; DELEGATE_UNIFORM=0; INFERRED_ERRORS=0
+REPORT_PATHS=(); CHECK_QUEUES=""; BATCH_COST=""; BATCH_HOST=""; BATCH_NS=""; DELEGATE=""; DELEGATE_UNIFORM=0; INFERRED_ERRORS=0
 PASSTHRU=(); LINKARGS=(); OPTARGS=(); UNREAD=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -157,6 +161,7 @@ while [ $# -gt 0 ]; do
     --delegate-assume-uniform-threads) DELEGATE_UNIFORM=1; shift ;;
     --check-queue) CHECK_QUEUES="${CHECK_QUEUES:+$CHECK_QUEUES;}${2// /}"; shift 2 ;;
     --census) CENSUS=1; shift ;;
+    --report-path) REPORT_PATHS+=("$2"); shift 2 ;;
     -c) COMPILE_ONLY=1; shift ;;
     --wtc-opt-arg) OPTARGS+=("$2"); shift 2 ;;
     --inferred-progress-errors) INFERRED_ERRORS=1; shift ;;
@@ -489,6 +494,8 @@ LOCKOPTS=""
 [ -n "$BATCH_COST" ] && LOCKOPTS="cost=$BATCH_COST"
 [ -n "$BATCH_HOST" ] && LOCKOPTS="${LOCKOPTS:+$LOCKOPTS }host=$BATCH_HOST"
 [ -n "$BATCH_NS" ] && LOCKOPTS="${LOCKOPTS:+$LOCKOPTS }ns-per-unit=$BATCH_NS"
+# On the program as written, before anything is replaced.
+for r in "${REPORT_PATHS[@]}"; do PRE=("--wtc-path-report=root=$r" "${PRE[@]}"); done
 PASSES=("${PRE[@]}" --lift-cir-to-wtc --wtc-batch-pushes "--wtc-batch-locks${LOCKOPTS:+=$LOCKOPTS}"
         "$QOA")
 PASSES+=(--wtc-borrow-analysis)
