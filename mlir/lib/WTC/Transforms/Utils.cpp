@@ -428,8 +428,94 @@ LibraryQueueFunction classify(StringRef n) {
 }
 } // namespace
 
-LibraryQueueFunction libraryQueueFunction(cir::FuncOp f) {
-    return f ? classify(f.getSymName()) : LibraryQueueFunction();
+std::optional<std::string> parseNamedQueues(StringRef text, std::vector<NamedQueue> &out) {
+    // `::` belongs to the class's name, a single `:` ends a field.
+    llvm::SmallVector<StringRef, 4> entries;
+    text.split(entries, ';', -1, /*KeepEmpty=*/false);
+    for (StringRef e : entries) {
+        llvm::SmallVector<StringRef, 4> fields;
+        size_t from = 0;
+        for (size_t i = 0; i < e.size(); ++i) {
+            if (e[i] != ':') continue;
+            if (i + 1 < e.size() && e[i + 1] == ':') {
+                ++i;
+                continue;
+            }
+            fields.push_back(e.slice(from, i).trim());
+            from = i + 1;
+        }
+        fields.push_back(e.drop_front(from).trim());
+        if (fields.size() < 3 || fields.size() > 4 || fields[0].empty() || fields[1].empty() || fields[2].empty())
+            return "'" + e.str() + "' is not Class:push[,push...]:pop[,pop...][:spsc|mpsc|spmc]";
+        NamedQueue q;
+        q.cls = fields[0].str();
+        auto names = [](StringRef list, std::vector<std::string> &to) {
+            llvm::SmallVector<StringRef, 4> parts;
+            list.split(parts, ',', -1, /*KeepEmpty=*/false);
+            for (StringRef p : parts) to.push_back(p.trim().str());
+        };
+        names(fields[1], q.pushes);
+        names(fields[2], q.pops);
+        if (fields.size() == 4) {
+            if (fields[3] != "spsc" && fields[3] != "mpsc" && fields[3] != "spmc")
+                return "'" + fields[3].str() + "' is none of spsc, mpsc and spmc";
+            q.oneProducer = fields[3] != "mpsc";
+            q.oneConsumer = fields[3] != "spmc";
+        }
+        out.push_back(std::move(q));
+    }
+    return std::nullopt;
+}
+
+// A member function of a class the user named.
+static LibraryQueueFunction namedQueueFunction(StringRef mangled, llvm::ArrayRef<NamedQueue> named) {
+    LibraryQueueFunction r;
+    if (named.empty() || !mangled.starts_with("_Z")) return r;
+    const std::string name = mangled.str();
+    llvm::ItaniumPartialDemangler d;
+    if (d.partialDemangle(name.c_str()) || !d.isFunction()) return r;
+    size_t n = 0;
+    char *c = d.getFunctionDeclContextName(nullptr, &n);
+    const std::string context = c ? c : "";
+    std::free(c);
+    for (const NamedQueue &q : named) {
+        if (context != q.cls && !StringRef(context).starts_with(q.cls + "<")) continue;
+        // The class itself, not one nested in it: nothing follows its
+        // template arguments.
+        unsigned depth = 0;
+        size_t end = context.size();
+        for (size_t i = q.cls.size(); i < context.size(); ++i) {
+            if (context[i] == '<') ++depth;
+            else if (context[i] == '>' && --depth == 0) {
+                end = i + 1;
+                break;
+            }
+        }
+        if (end != context.size()) continue;
+        n = 0;
+        char *b = d.getFunctionBaseName(nullptr, &n);
+        const std::string base = b ? b : "";
+        std::free(b);
+        r.member = true;
+        r.sync = LibraryQueueSync::ByType;
+        r.manyProducers = !q.oneProducer;
+        r.manyConsumers = !q.oneConsumer;
+        if (d.isCtorOrDtor() && !StringRef(base).starts_with("~")) {
+            r.role = LibraryQueueRole::Construct;
+        } else if (llvm::is_contained(q.pushes, base)) {
+            r.role = LibraryQueueRole::Push;
+        } else if (llvm::is_contained(q.pops, base)) {
+            r.role = LibraryQueueRole::Pop;
+        }
+        return r;
+    }
+    return r;
+}
+
+LibraryQueueFunction libraryQueueFunction(cir::FuncOp f, llvm::ArrayRef<NamedQueue> named) {
+    if (!f) return {};
+    if (LibraryQueueFunction r = namedQueueFunction(f.getSymName(), named); r.member) return r;
+    return classify(f.getSymName());
 }
 
 LibraryQueueCall libraryQueueCall(cir::CallOp call, const LibraryQueueFunction &f) {
@@ -444,6 +530,8 @@ LibraryQueueCall libraryQueueCall(cir::CallOp call, const LibraryQueueFunction &
     if (f.opsArg) r.opsOperand = k + *f.opsArg;
     r.viaMbuf = f.viaMbuf;
     r.returnsMbuf = f.returnsMbuf;
+    r.manyProducers = f.manyProducers;
+    r.manyConsumers = f.manyConsumers;
     if (r.role != LibraryQueueRole::Create && r.queueOperand >= call.getNumOperands()) return {};
     return r;
 }

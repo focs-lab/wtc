@@ -522,3 +522,36 @@ the paper's claim. The strongest argument the audit
 gives that section is the ten conventions: declarations hold because
 people read, and a compiler that proves the same two facts the
 declaration asserts is what lets them stop.
+
+## A queue class of your own
+
+The check knows the classes of four libraries by name. A program that has
+written its own names it to the driver (24 December 2026):
+
+```sh
+wtc-cc --check-queue 'hft::SPSCQueue:push:pop' engine.cpp gateway.cpp ... -o engine
+wtc-cc --check-queue 'Mailbox:post,post_all:take:mpsc' ...
+```
+
+The class is written as C++ names it, without template arguments; then the
+member functions that push, those that pop, and which side is one thread's
+(`spsc` when not said, `mpsc` or `spmc`). The code does not change. The
+verdicts are those above: verified, an error where two threads are certain,
+a warning where the module cannot account for one.
+
+**Threads that take turns.** Where every push, or every pop, holds one
+mutex, a member of the object the queue is in or a global, each comes after
+the one before, and the declaration holds: "verified in this translation
+unit: its producers take turns under the mutex push_mutex_". Before, this
+was an error for the known libraries too. The mutex is a `std::mutex` held
+by a `lock_guard`, a `unique_lock` or a `scoped_lock`, or a pthread mutex,
+in the function that makes the operation. A lock its caller holds is not
+seen.
+
+Where that fails, notes list the operations of the side, each with the
+mutex it holds or "no mutex held". One push past the lock that all the
+others take is what to look for
+(`test/Transforms/DeclaredTopology/named-queue-lock.cpp`).
+
+What the user names is trusted: an operation left out of the list is not
+counted.

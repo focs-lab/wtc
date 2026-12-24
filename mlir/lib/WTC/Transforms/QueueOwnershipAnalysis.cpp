@@ -1,4 +1,5 @@
 #include "WTC/Transforms/ClosedWorld.h"
+#include "WTC/Transforms/CriticalSections.h"
 #include "WTC/Transforms/LibraryModels.h"
 #include "WTC/Transforms/Passes.h"
 #include "WTC/Transforms/PointsTo.h"
@@ -314,7 +315,7 @@ private:
     LibraryQueueFunction libraryFunction(cir::FuncOp f) {
         if (!f) return {};
         auto [it, fresh] = libraryFunctions.try_emplace(f.getOperation());
-        if (fresh) it->second = libraryQueueFunction(f);
+        if (fresh) it->second = libraryQueueFunction(f, namedQueues);
         return it->second;
     }
     LibraryQueueCall libraryCall(cir::CallOp call) {
@@ -600,6 +601,17 @@ private:
         std::string unknown;  // why a side is not known
     };
     LibraryDeclaration libraryDeclared(llvm::ArrayRef<cir::CallOp> ctors, const RootInfo &info);
+    // The mutex each operation of a side of a library queue runs under, as
+    // the source names it, in the order of the operations; empty for none.
+    // `taken`: the one mutex, a member of the object that holds the queue
+    // or a global, that all of them hold, so that the threads of the side
+    // take turns; empty when there is none.
+    struct SideLocks {
+        llvm::MapVector<Operation *, std::string> held;
+        std::string taken;
+    };
+    SideLocks locksOf(const SideInfo &side);
+    std::unique_ptr<CriticalSections> sections;   // made when first asked
     // Why a library queue of this type may be used by code the module does
     // not show, or empty: verdicts on it hold in this translation unit only.
     std::string openWhy(Type t);
@@ -706,6 +718,12 @@ private:
         llvm::cl::desc("Libraries the program is linked with beyond those of C, C++ and the compiler: each may "
                        "load code of the program's, a plugin, and hand it a queue"),
         llvm::cl::init("")};
+    Option<std::string> namedQueueList{
+        *this, "named-queues",
+        llvm::cl::desc("Queue classes of the program's own whose threads to check, as the known libraries' are: "
+                       "Class:push[,push...]:pop[,pop...][:spsc|mpsc|spmc], several separated by ;"),
+        llvm::cl::init("")};
+    std::vector<NamedQueue> namedQueues;
     Option<unsigned long> workBudget{
         *this, "work-budget", llvm::cl::init(ClosedWorldOptions::kDefaultWorkBudget),
         llvm::cl::desc("The steps the points-to analysis may take to show that no queue escapes; spent, "
@@ -1530,6 +1548,16 @@ QueueOwnershipAnalysisPass::libraryDeclared(llvm::ArrayRef<cir::CallOp> ctors, c
     if (byType) {
         d.producers = d.consumers = Declared::One;
         d.how = "by its type";
+        // A class the user named may declare one side only.
+        auto sides = [&](Operation *op) {
+            auto call = dyn_cast<cir::CallOp>(op);
+            const LibraryQueueCall c = call ? libraryCall(call) : LibraryQueueCall();
+            if (c.manyProducers) d.producers = Declared::Many;
+            if (c.manyConsumers) d.consumers = Declared::Many;
+        };
+        for (cir::CallOp c : ctors) sides(c);
+        for (const Access &a : info.producers.accesses) sides(a.op);
+        for (const Access &a : info.consumers.accesses) sides(a.op);
         return d;
     }
     const WrittenDeclaration w = writtenDeclaration(ctors);
@@ -2068,6 +2096,53 @@ void QueueOwnershipAnalysisPass::poisonEscapes() {
     }
 }
 
+QueueOwnershipAnalysisPass::SideLocks QueueOwnershipAnalysisPass::locksOf(const SideInfo &side) {
+    SideLocks out;
+    if (!sections) sections = std::make_unique<CriticalSections>(module);
+    std::optional<std::string> all;   // the mutex, by its place in the object that holds the queue
+    bool one = true;
+    for (const Access &a : side.accesses) {
+        if (out.held.count(a.op)) continue;
+        std::string &name = out.held[a.op];
+        const CriticalSection *s = sections->enclosing(a.op);
+        auto call = dyn_cast<cir::CallOp>(a.op);
+        const LibraryQueueCall lib = call ? libraryCall(call) : LibraryQueueCall();
+        if (!s || !lib) {
+            one = false;
+            continue;
+        }
+        // The mutex by its member's name.
+        name = s->mutex.global.empty() ? std::string() : s->mutex.global;
+        cir::FuncOp holder = s->f;
+        holder.walk([&](cir::GetMemberOp gm) {
+            if (!name.empty()) return;
+            if (auto p = memberPathOf(gm.getResult()); p && *p == s->mutex) name = gm.getName().str();
+        });
+        if (name.empty()) name = s->mutex.str();
+        // The same mutex for every operation on one queue: a global one, or
+        // one at the same place in the object the queue is a member of.
+        std::string key = s->mutex.global;
+        if (key.empty()) {
+            auto q = memberPathOf(call.getOperand(lib.queueOperand));
+            if (!q || !q->sameRoot(s->mutex)) {
+                one = false;
+                continue;
+            }
+            // Of one class: places in two are not to be compared.
+            llvm::raw_string_ostream(key) << s->mutex.root.getType();
+            for (unsigned i : q->path) key += "." + std::to_string(i);
+            key += "/";
+            for (unsigned i : s->mutex.path) key += "." + std::to_string(i);
+        } else if (!s->mutex.path.empty()) {
+            for (unsigned i : s->mutex.path) key += "." + std::to_string(i);
+        }
+        if (all && *all != key) one = false;
+        all = key;
+    }
+    if (one && all && !out.held.empty()) out.taken = out.held.front().second;
+    return out;
+}
+
 bool QueueOwnershipAnalysisPass::checkDeclared(Operation *root, const RootInfo &info, Topology verdict,
                                                const std::string &label,
                                                llvm::ArrayRef<cir::CallOp> ctors, bool capExceeded,
@@ -2162,6 +2237,39 @@ bool QueueOwnershipAnalysisPass::checkDeclared(Operation *root, const RootInfo &
         ++remarks;
         return true;
     }
+    // Threads that take turns: every operation of a side with more than one
+    // thread holds one mutex, which orders each after the one before. One
+    // thread at a time is what the declaration asks.
+    llvm::SmallVector<std::pair<const SideInfo *, SideLocks>, 2> locked;
+    if (library && !capExceeded && !globalPoison && !poisonWhy.count(objTy)) {
+        bool turns = true;
+        std::string under;
+        for (const SideInfo *side : {&info.producers, &info.consumers}) {
+            const bool pushes = side == &info.producers;
+            if ((pushes && declaredMpsc) || (!pushes && declaredSpmc) || countOf(*side) < 2) continue;
+            locked.push_back({side, locksOf(*side)});
+            const std::string &m = locked.back().second.taken;
+            if (m.empty()) turns = false;
+            else under += (under.empty() ? "" : ", and ") + std::string(pushes ? "its producers" : "its consumers") +
+                          " take turns under the mutex " + m;
+        }
+        if (turns && !locked.empty()) {
+            at->emitRemark() << "wtc: queue " << label << ": declared " << declared << ", verified in this translation unit"
+                             << (open.empty() ? "" : "; " + open) << ": " << under;
+            ++remarks;
+            return true;
+        }
+    }
+    auto noteLocks = [&](InFlightDiagnostic &d) {
+        for (auto &[side, locks] : locked)
+            for (auto &[op, mutex] : locks.held) {
+                auto f = op->getParentOfType<cir::FuncOp>();
+                d.attachNote(op->getLoc())
+                    << (side == &info.producers ? "push" : "pop") << " in "
+                    << (f ? llvm::demangle(f.getSymName().str()) : std::string("?"))
+                    << (mutex.empty() ? ", no mutex held" : ", under the mutex " + mutex);
+            }
+    };
     // Certainly broken: on one side, two threads the module accounts for
     // that can both exist, or one that certainly stands for several.
     const char *exclusiveSide = nullptr, *conditionalSide = nullptr;
@@ -2213,6 +2321,11 @@ bool QueueOwnershipAnalysisPass::checkDeclared(Operation *root, const RootInfo &
             }
             else n << " (the program's own thread)";
         }
+        // Where some hold a mutex, those that do not are the likely fault.
+        if (llvm::any_of(locked, [](auto &l) {
+                return llvm::any_of(l.second.held, [](auto &h) { return !h.second.empty(); });
+            }))
+            noteLocks(d);
         return false;
     }
     // Not as declared, but nothing certain: say why it could not be checked.
@@ -2239,6 +2352,7 @@ bool QueueOwnershipAnalysisPass::checkDeclared(Operation *root, const RootInfo &
         w << "the threads that " << exclusiveSide << " are started on different arms of one branch, so "
           << "at most one of them exists, which the count does not tell";
     else w << "a thread that uses it is one the module cannot account for (its caller is not visible)";
+    noteLocks(w);
     return true;
 }
 
@@ -2418,7 +2532,12 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
     loopIds.clear(); viaIds.clear();
     libraryFunctions.clear(); unresolvedPuts.clear(); mbufPoolKeys.clear(); mbufLink.reset();
     defaultOpsSet.reset(); objectPools.clear(); singleForm.clear();
-    globalPoison = false; remarks = 0; sets.reset();
+    globalPoison = false; remarks = 0; sets.reset(); sections.reset();
+    namedQueues.clear();
+    if (auto wrong = parseNamedQueues(namedQueueList, namedQueues)) {
+        module.emitError() << "wtc: named-queues: " << *wrong;
+        return signalPassFailure();
+    }
     namedElsewhere.clear();
     otherNamesRead = false;
     namedByOtherName.clear();

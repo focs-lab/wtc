@@ -145,11 +145,24 @@ struct LibraryQueueFunction {
     // put or get, so every pool is unknown (QueueOwnershipAnalysis).
     bool unmodelled = false;
     bool member = false;
+    // A class whose type declares one side only (NamedQueue).
+    bool manyProducers = false, manyConsumers = false;
     explicit operator bool() const { return role != LibraryQueueRole::None; }
 };
+// A queue class of the program's own, that the user names: the class as
+// demangled, without template arguments, the member functions that push and
+// those that pop, and which side is one thread's.
+struct NamedQueue {
+    std::string cls;
+    std::vector<std::string> pushes, pops;
+    bool oneProducer = true, oneConsumer = true;
+};
+// Read from `Class:push[,push...]:pop[,pop...][:spsc|mpsc|spmc]`, several
+// separated by `;`. The error, or none.
+std::optional<std::string> parseNamedQueues(llvm::StringRef text, std::vector<NamedQueue> &out);
 // Read from the name each time it is asked; a pass that asks often keeps
 // its own answers (QueueOwnershipAnalysis does, per run).
-LibraryQueueFunction libraryQueueFunction(cir::FuncOp f);
+LibraryQueueFunction libraryQueueFunction(cir::FuncOp f, llvm::ArrayRef<NamedQueue> named = {});
 // The same for one call, with the operands counted over all of the call's.
 struct LibraryQueueCall {
     LibraryQueueRole role = LibraryQueueRole::None;
@@ -160,6 +173,7 @@ struct LibraryQueueCall {
     std::optional<unsigned> opsOperand;
     MbufFree viaMbuf = MbufFree::None;
     bool returnsMbuf = false;
+    bool manyProducers = false, manyConsumers = false;
     explicit operator bool() const { return role != LibraryQueueRole::None; }
 };
 LibraryQueueCall libraryQueueCall(cir::CallOp call, const LibraryQueueFunction &callee);
