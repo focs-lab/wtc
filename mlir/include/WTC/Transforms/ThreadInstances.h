@@ -621,6 +621,8 @@ private:
     cir::CallOp uniquePointee(cir::CallOp call, Instance *inst, unsigned depth) const;
     llvm::ArrayRef<cir::GetMemberOp> membersOf(Type record) const;
     mutable llvm::DenseMap<Type, bool> reseated_;
+    cir::CallOp onlyOwned(Type pointer) const;
+    mutable llvm::DenseMap<Type, cir::CallOp> owned_;
     bool capturedValue(Value addr, Instance *inst,
                        llvm::SmallVectorImpl<std::pair<Value, Instance *>> &out) const;
     bool everyArgument(BlockArgument arg, llvm::function_ref<bool(Value, Instance *)> each) const;

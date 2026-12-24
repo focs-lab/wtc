@@ -6,16 +6,19 @@
 // RUN: %wtc_cc -DWTC_CHECK -std=c++17 -O1 %s -o %t.exe 2>&1 | FileCheck %s
 // RUN: %t.exe | FileCheck %s --check-prefix=OUT
 //
-// CHECK-DAG: queue the heap object made at owned_queues.cpp:[[@LINE+31]]:{{[0-9]+}}: spsc (producers: 1, consumers: 1)
-// CHECK-DAG: queue the heap object made at owned_queues.cpp:[[@LINE+49]]:{{[0-9]+}}: spsc (producers: 1, consumers: 1)
-// CHECK-DAG: queue the heap object made at owned_queues.cpp:[[@LINE+49]]:{{[0-9]+}}: mpsc (producers: many, consumers: 1)
+// CHECK-DAG: queue the heap object made at owned_queues.cpp:[[@LINE+34]]:{{[0-9]+}}: spsc (producers: 1, consumers: 1)
+// CHECK-DAG: queue the heap object made at owned_queues.cpp:[[@LINE+68]]:{{[0-9]+}}: spsc (producers: 1, consumers: 1)
+// CHECK-DAG: queue the heap object made at owned_queues.cpp:[[@LINE+68]]:{{[0-9]+}}: mpsc (producers: many, consumers: 1)
 // CHECK-DAG: constructor tag rewritten to spsc
 // CHECK-DAG: constructor tag rewritten to mpsc
 //
-// A member set after its object is built may be given another queue later:
-// it is not known.
+// A member and a global set after they are made: whatever pointers of their
+// type the program moves about, there is one queue for them to own. Of a
+// type that is given two, which one a pointer has is not known.
+// CHECK-DAG: queue the heap object made at owned_queues.cpp:[[@LINE+36]]:{{[0-9]+}}: spsc (producers: 1, consumers: 1)
+// CHECK-DAG: queue the heap object made at owned_queues.cpp:[[@LINE+42]]:{{[0-9]+}}: mpsc (producers: many, consumers: 1)
 // CHECK-DAG: queue access is unresolvable
-// OUT: 5000
+// OUT: 9000
 
 #include <atomic>
 #include <cstdio>
@@ -51,7 +54,23 @@ public:
     void go() { in_ = std::make_unique<Q<2>>(); std::thread a(&Later::run, this); take(*in_, 1000); a.join(); }
 };
 
+std::unique_ptr<Q<3>> assigned;
+std::unique_ptr<Q<4>> either;
+
 int main() {
+    assigned = std::make_unique<Q<3>>();
+    std::thread g([] { put(*assigned); }), h([] { put(*assigned); });
+    take(*assigned, 2000);
+    either = std::make_unique<Q<4>>();
+    auto other = std::make_unique<Q<4>>();
+    Q<4>* raw = other.get();
+    std::swap(either, other);
+    std::thread i([] { put(*either); }), j(put<4>, std::ref(*raw));
+    take(*raw, 2000);
+    g.join();
+    h.join();
+    i.join();
+    j.join();
     Engine e;
     e.go();
     Later l;

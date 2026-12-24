@@ -2148,6 +2148,50 @@ static bool pointersMadeWith(Value object, unsigned depth, llvm::SmallVectorImpl
     return true;
 }
 
+// The one allocation any std::unique_ptr of this type may own, where some
+// are given another object after they are made. Whatever moves from one to
+// another, each object came to own what it does by a constructor or a
+// reset() that was handed a pointer: with the same allocation behind every
+// one in the module, there is one object to own. Null where there are
+// several, or one cannot be read, or one of another type may be moved in.
+cir::CallOp ThreadInstanceWalk::onlyOwned(Type pointer) const {
+    auto [known, isNew] = owned_.try_emplace(pointer, cir::CallOp());
+    if (!isNew) return known->second;
+    cir::CallOp site;
+    bool bad = false;
+    auto given = [&](Value v) {
+        if (isNullPointer(v)) return;
+        auto from = traceToRoot(v).getDefiningOp<cir::CallOp>();
+        cir::CallOp one = from ? allocationBehind(from) : cir::CallOp();
+        if (!one || (site && site != one)) bad = true;
+        else site = one;
+    };
+    ModuleOp(module_).walk([&](cir::CallOp call) {
+        cir::FuncOp f = lookupCallee(call);
+        if (bad || !f || call.getNumOperands() == 0 || call.getOperand(0).getType() != pointer) return;
+        const StringRef n = f.getSymName();
+        if (!n.starts_with("_ZNSt10unique_ptrI")) return;
+        const bool ctor = n.contains("EC2") || n.contains("EC1"), reset = n.contains("E5resetE");
+        if (call.getNumOperands() < 2) return;   // made empty, emptied, asked for its deleter
+        const Type with = call.getOperand(1).getType();
+        if (with == pointer) return;             // moved, assigned or swapped: of this type
+        auto pt = dyn_cast<cir::PointerType>(with);
+        auto rec = pt ? dyn_cast<cir::RecordType>(pt.getPointee()) : cir::RecordType();
+        const bool other = rec && rec.getName() && rec.getName().getValue().starts_with("std::unique_ptr<");
+        if (n.contains("EC2EDn") || n.contains("EC1EDn") || n.contains("aSEDn")) return;   // nullptr
+        // The move constructor and the assignment hand reset() what the
+        // other released: that is of this type again.
+        auto in = call->getParentOfType<cir::FuncOp>();
+        if (in && (in.getSymName().starts_with("_ZNSt10unique_ptrI") ||
+                   in.getSymName().starts_with("_ZNSt15__uniq_ptr_impl") ||
+                   in.getSymName().starts_with("_ZNSt15__uniq_ptr_data")))
+            return;
+        if (!pt || other || !(ctor || reset)) bad = true;
+        else given(call.getOperand(1));
+    });
+    return owned_[pointer] = bad ? cir::CallOp() : site;
+}
+
 // The object `*p`, `p->` or `p.get()` gives, as the allocation the
 // unique_ptr was made with; null where p is neither local to a function nor
 // a member, or may be given another object, or is made with several.
@@ -2160,7 +2204,7 @@ cir::CallOp ThreadInstanceWalk::uniquePointee(cir::CallOp call, Instance *inst, 
     const Type pointer = call.getOperand(0).getType();
     auto [known, isNew] = reseated_.try_emplace(pointer, false);
     if (isNew) known->second = everReseated(module_, pointer);
-    if (known->second) return nullptr;
+    if (known->second) return onlyOwned(pointer);
     llvm::SmallVector<Value, 2> made;
     Value at = traceToRoot(call.getOperand(0));
     if (auto gm = at.getDefiningOp<cir::GetMemberOp>()) {
