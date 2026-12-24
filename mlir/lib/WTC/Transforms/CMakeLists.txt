@@ -11,6 +11,7 @@ add_mlir_library(MLIRWTCTransforms
   LiftWaits.cpp
   LiftedBounded.cpp
   LowerWTCToCIR.cpp
+  PathFields.cpp
   PointsTo.cpp
   PointsToSolver.cpp
   LoopPaths.cpp
