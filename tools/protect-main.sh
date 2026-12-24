@@ -71,7 +71,7 @@ if ! fetch; then
   echo
 fi
 
-if [ "$CURRENT" = "{}" ] || [ "$(jq -r 'has("required_pull_request_reviews")' <<<"$CURRENT")" = "false" ]; then
+if [ "$CURRENT" = "{}" ]; then
   echo "the branch is not protected now"
 else
   # Only the fields the policy file governs. GitHub adds the rest on its
@@ -79,9 +79,8 @@ else
   NORM='{required_status_checks: {strict: .required_status_checks.strict,
                                   contexts: .required_status_checks.contexts},
          enforce_admins: .enforce_admins.enabled,
-         required_pull_request_reviews: {
-           required_approving_review_count: .required_pull_request_reviews.required_approving_review_count,
-           require_code_owner_reviews: .required_pull_request_reviews.require_code_owner_reviews}}'
+         required_pull_request_reviews: (.required_pull_request_reviews | if . == null then null else {
+           required_approving_review_count, require_code_owner_reviews} end)}'
   jq -S "$NORM" <<<"$CURRENT" > "$TMP/current.json"
   jq -S 'del(.restrictions)' "$POLICY"  > "$TMP/wanted.json"
   if diff -u "$TMP/current.json" "$TMP/wanted.json" > "$TMP/diff"; then
