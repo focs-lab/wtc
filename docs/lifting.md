@@ -131,6 +131,11 @@ version lifted unfaithfully:
 | (a) G is initialised statically, not by init | the same struct holding the queue, initialised statically (`= { 1, { 0, 0, buf, ... } }`) | init never built the queue inside it, and the lifted program crashed (31 Oct) |
 | none: the ring is built with no room | a C ring of zero slots, its count read at run time | the substitute, built with the slots minus one places, ended the program at init, where the original's pops answer "finished" (31 Oct) |
 | (d) F wakes one pop at the last termination, with a signal, where the substitute wakes them all | a C termination that signals the pops' variable | with two pops asleep and a pop that does not pass the wake-up on, the original leaves one asleep for ever; the substitute's close woke both, and the program finished (31 Oct) |
+| (c) F has an element put into V, which another thread may reach | a pop into a global, a member, an element of an array, a local captured by reference in two threads | consumers wrote one variable with no lock: a double free of a `shared_ptr`, a value older than the last (24 Dec 2026). With a bounded queue used as a channel, a push that waited for room returned before the pop that made it had written its element, and the producer read the old one |
+| (e) F assigns the element to an object of another type | a pop of a `shared_ptr<D>` into a `shared_ptr<B>`, of a string into a `std::optional` | the build failed on the runtime's call (24 Dec 2026) |
+| (d) the program may cancel a thread (pthread_cancel) | a consumer cancelled while it waits | the substitute's wait is no cancellation point, and the join after it waited for ever (24 Dec 2026) |
+| (e) init converts its slot count, parameter N, to M bits | a C ring whose `size` is an `unsigned char` or a `short` under an `int` parameter | 260 slots, 4 in the original, were 260 in the substitute, whose pushes did not wait (24 Dec 2026) |
+| (d) init takes the number of producers in a type that holds more than the substitute's int; init converts it; the end count is compared with it in a type that does not hold both | `UINT_MAX` or `SIZE_MAX` producers, for a queue that never finishes | the substitute's count was -1, and the queue finished from the start (24 Dec 2026) |
 | `wtc-cc --unity`: a file means something else in the unity than compiled apart | an earlier file that leaves `#pragma pack` open, has a static of a name a later file declares `extern`, or adds an overload a later file's call prefers | the unit was compiled as one, and printed another size, another variable, another overload's output (31 Oct; the build stopped. In main since 23 Nov 2026 (PR #67) the files are compiled apart and linked as CIR modules, "Several files", and each means what it means alone) |
 
 A move-only element (`std::unique_ptr<T>`, the common task) lifts: the
@@ -1809,14 +1814,21 @@ condition:
   null, a check of a parameter): the substitute does not make the check.
   The one allowed is init's on its allocation (dedup's
   `assert(!ringbuffer_init(...))`), which the substitute's own allocation
-  makes as well: it ends the program when it fails.
+  makes as well: it ends the program when it fails. The number of
+  producers is one the substitute's `int` holds, kept in the struct with
+  its value, and compared with an end count of 32 bits or more, signed if
+  it is: an `unsigned` or a `size_t`, whose largest value may mean a queue
+  that never finishes, refuses. A program that may cancel a thread
+  refuses, as for C++.
 - **(e) FIFO.** Elements go in at one index and leave at the other, each
   advanced by one modulo the slot count that init set with the
   allocation (an index wrapped at a constant of its own refuses). Each
   index holds every slot: it holds every value of the slot count's type,
   or has 32 bits or more (the substitute ends the program at init above
   2^30 slots); a narrower one (`unsigned char` under an `int` count)
-  would wrap at its own width first, and refuses. The ring
+  would wrap at its own width first, and refuses. The slot count is kept
+  in the struct whole, or in 32 bits or more: 300 slots in an `unsigned
+  char` are 44. The ring
   holds pointers: a ring of `long` or `double`, of a pointer's size, is
   refused.
 

@@ -1,23 +1,37 @@
 /* A channel of the shape of ferret's queue (test/Integration/LiftedC/
    ferret.c), which lifts as written. A test replaces one of its functions
    by defining CUSTOM_<NAME> and writing its own, to show what that change
-   makes the pass refuse. */
+   makes the pass refuse, or defines SLOTS_T, WRITERS_T, WRITERS_ARG_T or DONE_T, the
+   types of the counts, all int as ferret has them. */
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifndef SLOTS_T
+#define SLOTS_T int
+#endif
+#ifndef WRITERS_T
+#define WRITERS_T int
+#endif
+#ifndef WRITERS_ARG_T
+#define WRITERS_ARG_T int
+#endif
+#ifndef DONE_T
+#define DONE_T int
+#endif
+
 struct chan {
   int put, take;
   void **slot;
-  int nslots;
-  int writers;
-  int done;
+  SLOTS_T nslots;
+  WRITERS_T writers;
+  DONE_T done;
   pthread_mutex_t lock;
   pthread_cond_t nonempty, nonfull;
 };
 
 #ifndef CUSTOM_OPEN
-void chan_open(struct chan *c, int nslots, int writers) {
+void chan_open(struct chan *c, int nslots, WRITERS_ARG_T writers) {
   pthread_mutex_init(&c->lock, NULL);
   pthread_cond_init(&c->nonempty, NULL);
   pthread_cond_init(&c->nonfull, NULL);

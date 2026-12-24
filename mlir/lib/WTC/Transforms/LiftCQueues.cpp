@@ -350,6 +350,9 @@ public:
     // Parameters converted to an integer type that cannot hold all of
     // their values (narrower, or of the other signedness).
     std::set<unsigned> lossyParams;
+    // The fewest bits a parameter, or it plus or minus a constant, is
+    // converted to on its way, where they are fewer than its own.
+    std::map<unsigned, unsigned> narrowedTo;
 
     // Every path through the function, or none with the reason in `why`.
     bool run(std::vector<Path> &out) {
@@ -676,6 +679,16 @@ void Eval::go(Block::iterator it, Block *b, Path p, const Cont *k, unsigned dept
                                     (from.getWidth() < to.getWidth() && (from.isUnsigned() || to.isSigned())));
                 if (!keeps)
                     if (auto pp = paramOf(x->ex)) lossyParams.insert(*pp);
+                if (from && to && to.getWidth() < from.getWidth()) {
+                    auto pp = paramOf(x->ex);
+                    if (!pp && (x->ex->op == "add" || x->ex->op == "sub"))
+                        for (int s = 0; s < 2 && !pp; ++s)
+                            if (x->ex->kids[1 - s]->op == "k") pp = paramOf(x->ex->kids[s]);
+                    if (pp) {
+                        auto [it, fresh] = narrowedTo.try_emplace(*pp, to.getWidth());
+                        if (!fresh) it->second = std::min(it->second, to.getWidth());
+                    }
+                }
                 break;
             }
             case cir::CastKind::int_to_bool: v = Val{toBool(x->ex), {}}; break;
@@ -1144,6 +1157,7 @@ struct Fn {
     std::optional<int64_t> constRet;           // init, destroy, terminate: the constant returned
     std::vector<std::vector<Lit>> aborts;      // where it ends the program
     std::set<unsigned> lossy;                  // parameters converted with a loss
+    std::map<unsigned, unsigned> narrowed;     // parameters converted to fewer bits, and how many
 };
 
 struct Candidate {
@@ -1228,6 +1242,7 @@ private:
     bool classify(Candidate &c, Fn &fn);
     bool confined(Candidate &c);
     bool localRing(Candidate &c, Fn &fn);
+    bool countsKept(Candidate &c, Fn &init);
     void lift(Candidate &c);
     cir::FuncOp runtime(StringRef name, llvm::ArrayRef<Type> args, Type ret);
     cir::FuncOp thunk(Candidate &c, cir::FuncOp rt, llvm::ArrayRef<StringRef> ann);
@@ -1415,6 +1430,7 @@ struct AtomName {
     int gen = -1;  // -1: invariant
     std::string root;
     std::vector<unsigned> path;
+        fn.narrowed = e.narrowedTo;
 };
 std::optional<AtomName> parseAtom(const Ex &e) {
     if (e->op != "atom" || e->name.size() < 3 || e->name[0] != 'f') return std::nullopt;
@@ -1912,6 +1928,7 @@ bool LiftCQueuesPass::confined(Candidate &c) {
                 return no("(e) " + init->f.getSymName() + " starts " + field(c, kp) + " at " + v->key);
         }
     }
+    if (!countsKept(c, *init)) return false;
     // Each operation against its specification.
     for (Fn &fn : c.fns) {
         if (fn.role == Role::Init || fn.role == Role::Destroy || fn.role == Role::Helper) continue;
@@ -2292,6 +2309,51 @@ bool LiftCQueuesPass::localRing(Candidate &c, Fn &fn) {
         if (!a) return refuseWith(c, "(c) a call of " + fn.f.getSymName() + " passes a ring that is not the caller's local");
         for (OpOperand &use : a->getUses()) {
             auto other = dyn_cast<cir::CallOp>(use.getOwner());
+// The type of a member, or null.
+Type typeAtPath(Type t, const std::vector<unsigned> &path) {
+    for (unsigned i : path) {
+        auto r = dyn_cast<cir::RecordType>(t);
+        if (!r || i >= r.getMembers().size()) return Type();
+        t = r.getMembers()[i];
+    }
+    return t;
+}
+
+// The substitute gets the slot count and the number of producers as the
+// caller passes them, where the original kept them in the struct's members.
+// A conversion on the way that changes a value changes the capacity, or
+// when the queue finishes.
+bool LiftCQueuesPass::countsKept(Candidate &c, Fn &init) {
+    auto no = [&](const Twine &w) { return refuseWith(c, w); };
+    const std::string fname = init.f.getSymName().str();
+    // To 32 bits or more the count keeps its value or is above the capacity
+    // at which the substitute ends the program (docs/lifting.md).
+    if (auto it = init.narrowed.find(c.capParam); it != init.narrowed.end() && it->second < 32)
+        return no("(e) " + fname + " converts its slot count, parameter " + std::to_string(c.capParam) + ", to " +
+                  std::to_string(it->second) + " bits, which do not hold all of its values");
+    if (!c.counted) return true;
+    // The runtime counts producers in an int, and a queue that is to finish
+    // after more, or after a count the member turned into another, would
+    // finish at another time.
+    auto p = dyn_cast<cir::IntType>(init.f.getArgumentTypes()[c.prodParam]);
+    auto kept = dyn_cast_or_null<cir::IntType>(typeAtPath(c.rec, c.producers));
+    auto count = dyn_cast_or_null<cir::IntType>(typeAtPath(c.rec, c.ended));
+    if (!p || !kept || !count) return no("(d) " + fname + " counts producers in something other than integers");
+    auto valueBits = [](cir::IntType t) { return t.getWidth() - (t.isSigned() ? 1 : 0); };
+    if (valueBits(p) > 31)
+        return no("(d) " + fname + " takes the number of producers, parameter " + std::to_string(c.prodParam) +
+                  ", in a type that holds more than the substitute's int");
+    if (init.lossy.count(c.prodParam) || valueBits(kept) < valueBits(p))
+        return no("(d) " + fname + " converts the number of producers, parameter " + std::to_string(c.prodParam) +
+                  ", to a type that does not hold all of its values");
+    // The end count compared with it: as an unsigned number, a count of
+    // producers below zero is one that is never reached.
+    if (count.getWidth() < 32 || (kept.isSigned() && count.isUnsigned()))
+        return no("(d) " + field(c, c.ended) + ", which counts the terminations, is compared with " +
+                  field(c, c.producers) + " in a type that does not hold the values of both");
+    return true;
+}
+
             if (other && lookupCallee(other) && getSemanticKind(lookupCallee(other)) != SemanticOpKind::ThreadSpawn)
                 continue;
             if (isa<cir::GetMemberOp, cir::LifetimeStartOp, cir::LifetimeEndOp>(use.getOwner())) continue;
