@@ -115,7 +115,7 @@ struct Stats {
     unsigned long outOfBounds = 0;   // steps and copies that left an object (and collapsed it)
     unsigned long applied = 0;       // constraints applied to a location
     unsigned long propagated = 0;    // locations passed along copy edges
-    unsigned long scanned = 0;       // pairs copied, and bytes a copy or a range scanned
+    unsigned long scanned = 0;       // pairs copied, and runs of bytes with one location a copy or a range scanned
 };
 
 class Solver {
@@ -264,6 +264,11 @@ private:
         unsigned whySite = kNone;   // the site of the constraint that did
         std::vector<std::pair<uint64_t, Loc>> fields;  // by offset, ascending
         Layout layout;
+        // The location of each byte, as location() gives it, and where the
+        // run of bytes with the same one ends; made by blocks, when asked
+        // (run()). The fields never change but by a collapse, which is
+        // asked first.
+        std::vector<std::pair<Loc, uint32_t>> bytes;
     };
     struct LocationData {
         Object object;
@@ -342,6 +347,10 @@ private:
     llvm::SmallVector<Loc, 8> fieldsIn(Object o, uint64_t from, uint64_t to);
     // The locations of the `length` bytes from `l` (0: to the object's end).
     llvm::SmallVector<Loc, 8> bytesFrom(Loc l, uint64_t length);
+    // The location that holds a byte, and the first byte after it that may
+    // have another.
+    std::pair<Loc, uint64_t> run(Object o, uint64_t offset);
+    static constexpr uint64_t kRunBlock = 256;
     // The offsets at which the bytes `l` stands for begin (empty: unknown).
     llvm::SmallVector<uint64_t, 4> startsOf(Loc l);
     static constexpr uint64_t kScanBytes = 65536;

@@ -51,6 +51,22 @@ Loc Solver::location(Object o, int64_t offset) {
     return std::prev(it)->second;
 }
 
+std::pair<Loc, uint64_t> Solver::run(Object o, uint64_t offset) {
+    ObjectData &ob = objects[o];
+    if (ob.collapsed) return {ob.fields.front().second, UINT64_MAX};
+    if (offset >= kScanBytes) return {location(o, int64_t(offset)), offset + 1};
+    if (offset >= ob.bytes.size()) {
+        // A run is cut at the end of what is known: the next call goes on.
+        const uint64_t from = ob.bytes.size(), to = std::min(kScanBytes, (offset / kRunBlock + 1) * kRunBlock);
+        ob.bytes.resize(to);
+        for (uint64_t k = from; k < to; ++k) ob.bytes[k].first = location(o, int64_t(k));
+        for (uint64_t k = to; k-- > from;)
+            ob.bytes[k].second = k + 1 < to && ob.bytes[k + 1].first == ob.bytes[k].first ? ob.bytes[k + 1].second
+                                                                                          : uint32_t(k + 1);
+    }
+    return ob.bytes[offset];
+}
+
 void Solver::collapse(Object o) {
     ObjectData &ob = objects[o];
     if (ob.collapsed) return;
@@ -282,8 +298,13 @@ llvm::SmallVector<uint64_t, 4> Solver::startsOf(Loc l) {
     auto [it, fresh] = starts.try_emplace(l);
     if (!fresh) return it->second;
     llvm::SmallVector<uint64_t, 4> out;
-    for (uint64_t r = 0; r < size; ++r)
-        if (location(o, int64_t(r)) == l && (r == 0 || location(o, int64_t(r) - 1) != l)) out.push_back(r);
+    Loc before = kNone;
+    for (uint64_t r = 0; r < size;) {
+        const auto [x, end] = run(o, r);
+        if (x == l && before != l) out.push_back(r);
+        before = x;
+        r = end;
+    }
     return starts[l] = out;
 }
 
@@ -302,12 +323,13 @@ llvm::SmallVector<Loc, 8> Solver::bytesFrom(Loc l, uint64_t length) {
     for (uint64_t off : from) {
         const uint64_t n = length ? length : (size > off ? size - off : 0);
         if (!n || n > 4096 || (steps += n) > kScanBytes) return fieldsIn(o, 0, UINT64_MAX);
-        for (uint64_t k = 0; k < n; ++k) {
+        for (uint64_t k = 0; k < n;) {
             if (overBudget()) return out;  // solving stops; the sets are incomplete
             ++counts.scanned;
-            const Loc x = location(o, int64_t(off + k));
+            const auto [x, end] = run(o, off + k);
             if (x == kNone) break;
             if (!llvm::is_contained(out, x)) out.push_back(x);
+            k = end - off;
         }
     }
     return out;
@@ -337,7 +359,8 @@ void Solver::copyPair(Loc dst, Loc src, uint64_t length) {
         return;
     }
     // Each byte copied, s + k of the source to d + k of the destination,
-    // goes from the location that holds it to the one that receives it.
+    // goes from the location that holds it to the one that receives it;
+    // bytes in a row with the same two are taken at once.
     // Both are found by their offsets, after the layouts' normalisation, so
     // that a location standing for several offsets (an array's elements, a
     // heap object's) gives and receives at each one, whatever the two
@@ -367,12 +390,13 @@ void Solver::copyPair(Loc dst, Loc src, uint64_t length) {
         for (uint64_t d0 : to) {
             const uint64_t n = length ? length : size - s0;
             Loc lastFrom = kNone, lastTo = kNone;
-            for (uint64_t k = 0; k < n; ++k) {
+            for (uint64_t k = 0, next = 0; k < n; k = next) {
                 if (overBudget()) return;
                 ++counts.scanned;
-                const Loc x = location(os, int64_t(s0 + k));
+                const auto [x, xEnd] = run(os, s0 + k);
                 if (x == kNone) break;  // past the source's end
-                Loc t = location(od, int64_t(d0 + k));
+                auto [t, tEnd] = run(od, d0 + k);
+                next = std::min(xEnd - s0, tEnd - d0);
                 if (t == kNone) {
                     stepOut(od);
                     t = firstLocation(od);
