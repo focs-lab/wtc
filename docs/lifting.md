@@ -92,6 +92,11 @@ Known differences, outside the contract:
   throw out of a push or a pop. The substitute's allocation failure, and
   an element's move that throws out of a pop, or into a bounded ring, end
   the program (`shim/queue.hpp`, `runtime/element.hpp`).
+- **An element's own move and assignment leave the mutex.** The original
+  ran them inside its critical section, one at a time; the substitute runs
+  them on the pushing and the popping thread, at the same time as others'.
+  State they share between elements (a static total that `operator=` adds
+  to) must have a lock of its own or be atomic. The pass does not check it.
 - **An element that cannot be made empty** (no default constructor) is
   assigned to the pop's destination while the queue holds its cell, and
   what the assignment runs, the old element's destructor among it, must
@@ -241,7 +246,7 @@ variable or a flag must be one of five operations:
 
 | operation | the body, after the lock is taken | becomes |
 |---|---|---|
-| push | `q.push*(v)` or `q.emplace*(v)`, `v` its parameter; returns nothing or `true` | `lifted::push` (move) or `push_copy` (copy), as the original moved or copied |
+| push | `q.push*(v)` or `q.emplace*(v)`, `v` its parameter, which nothing else in the function writes; returns nothing or `true` | `lifted::push` (move) or `push_copy` (copy), as the original moved or copied |
 | try-pop | `if (q.empty()) return false; out = q.front(); q.pop*(); return true;` | `lifted::try_pop` |
 | blocking pop | wait until not empty; `out = q.front(); q.pop*();` | `lifted::pop_wait` |
 | closable pop | wait until not empty or stopped; `if (q.empty()) return false;` then as try-pop | `lifted::pop_wait_or_closed` |

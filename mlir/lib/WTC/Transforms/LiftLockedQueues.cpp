@@ -12,6 +12,7 @@
 
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
+#include "mlir/IR/IRMapping.h"
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/Pass/Pass.h"
 
@@ -194,6 +195,7 @@ struct Stmt {
     bool move = false;            // Push, Out
     unsigned param = 0;           // Push: the value's parameter; Out: the destination's
     bool byValueSlot = false;     // Push: a scalar parameter, its address the slot it was stored in
+    Value structSlot;             // Push: a struct parameter's slot (structFromArgs)
     Value front;                  // Front: the reference; Out: the reference read
     Table table = 0;              // Wait: when it ends; Guard: when it returns
     unsigned cv = 0;              // Wait, Notify
@@ -238,6 +240,7 @@ struct Method {
     bool move = true;
     unsigned param = 0;
     bool byValueSlot = false;
+    Value structSlot;
     std::optional<bool> pushReturns;  // Push: void, or this constant
     unsigned waitCv = 0;
     unsigned flag = 0;  // Close: the member it sets
@@ -369,22 +372,96 @@ std::optional<unsigned> paramOf(Value v, cir::FuncOp f) {
     return arg.getArgNumber();
 }
 
+// The writes into a local slot, under whatever type or member: a store
+// through a cast is as much one as a store to the slot. A write the Reader
+// cannot follow to a slot it refuses by itself.
+llvm::SmallVector<Operation *, 2> writesOf(cir::AllocaOp slot, cir::FuncOp f) {
+    llvm::SmallVector<Operation *, 2> writes;
+    f.walk([&](Operation *op) {
+        Value to;
+        if (auto st = dyn_cast<cir::StoreOp>(op)) to = st.getAddr();
+        if (auto cp = dyn_cast<cir::CopyOp>(op)) to = cp.getDst();
+        if (to && localSlot(to) == slot) writes.push_back(op);
+    });
+    return writes;
+}
+
+// The value a slot holds from its one store on; null if anything else
+// writes it, or any part of it.
+Value onlyValueOf(cir::AllocaOp slot, cir::FuncOp f) {
+    auto writes = writesOf(slot, f);
+    auto st = writes.size() == 1 ? dyn_cast<cir::StoreOp>(writes.front()) : cir::StoreOp();
+    return st && st.getAddr() == slot.getResult() ? st.getValue() : Value();
+}
+
+std::optional<unsigned> argOf(Value v, cir::FuncOp f) {
+    auto arg = dyn_cast_or_null<BlockArgument>(v);
+    if (!arg || arg.getOwner() != &f.getBody().front()) return std::nullopt;
+    return arg.getArgNumber();
+}
+
 // A scalar parameter passed by value lives in the slot it was stored in at
 // entry, and its address is that slot's: the one store into the slot is of
 // the argument, and nothing else writes it.
 std::optional<unsigned> slotOfParam(Value addr, cir::FuncOp f) {
     auto slot = traceToLocalRoot(addr).getDefiningOp<cir::AllocaOp>();
-    if (!slot) return std::nullopt;
-    std::optional<unsigned> p;
-    for (Operation *u : slot->getUsers()) {
-        auto st = dyn_cast<cir::StoreOp>(u);
-        if (!st) continue;
-        if (st.getAddr() != slot.getResult()) return std::nullopt;
-        auto arg = dyn_cast<BlockArgument>(st.getValue());
-        if (p || !arg || arg.getOwner() != &f.getBody().front()) return std::nullopt;
-        p = arg.getArgNumber();
+    return slot ? argOf(onlyValueOf(slot, f), f) : std::nullopt;
+}
+
+// A plain struct passed by value arrives as the calling convention has it:
+// in memory of the callee's own (byval), in one register, or in several,
+// each stored into a member of a slot of its own. What puts it together
+// again in the parameter's slot, in the function's order; empty for any
+// other value, and where anything else writes a slot on the way.
+llvm::SmallVector<Operation *, 8> structFromArgs(Value addr, cir::FuncOp f) {
+    llvm::SmallVector<Operation *, 8> ops;
+    auto slot = traceToLocalRoot(addr).getDefiningOp<cir::AllocaOp>();
+    Block *entry = &f.getBody().front();
+    // The slot, its one store, and the load that is stored; the load.
+    auto hop = [&](cir::AllocaOp a) {
+        auto ld = onlyValueOf(a, f) ? onlyValueOf(a, f).getDefiningOp<cir::LoadOp>() : cir::LoadOp();
+        if (ld) ops.append({a, writesOf(a, f).front(), ld});
+        return ld;
+    };
+    auto done = [&]() -> llvm::SmallVector<Operation *, 8> {
+        if (llvm::any_of(ops, [&](Operation *o) { return o->getBlock() != entry; })) return {};
+        llvm::sort(ops, [](Operation *a, Operation *b) { return a->isBeforeInBlock(b); });
+        ops.erase(llvm::unique(ops), ops.end());
+        return ops;
+    };
+    cir::LoadOp whole = slot ? hop(slot) : cir::LoadOp();
+    if (!whole) return {};
+    if (auto arg = argOf(whole.getAddr(), f)) {
+        if (!f.getArgAttr(*arg, "llvm.byval")) return {};
+        return done();
     }
-    return p;
+    auto cast = whole.getAddr().getDefiningOp<cir::CastOp>();
+    while (cast) {
+        ops.push_back(cast);
+        cast = cast.getSrc().getDefiningOp<cir::CastOp>();
+    }
+    auto parts = traceToLocalRoot(whole.getAddr()).getDefiningOp<cir::AllocaOp>();
+    if (!parts) return {};
+    if (argOf(onlyValueOf(parts, f), f)) {
+        ops.append({parts, writesOf(parts, f).front()});
+        return done();
+    }
+    cir::LoadOp joined = hop(parts);
+    parts = joined ? joined.getAddr().getDefiningOp<cir::AllocaOp>() : cir::AllocaOp();
+    auto rec = parts ? dyn_cast<cir::RecordType>(parts.getAllocaType()) : cir::RecordType();
+    if (!rec) return {};
+    ops.push_back(parts);
+    llvm::DenseSet<unsigned> members;
+    for (Operation *w : writesOf(parts, f)) {
+        auto st = dyn_cast<cir::StoreOp>(w);
+        auto gm = st ? st.getAddr().getDefiningOp<cir::GetMemberOp>() : cir::GetMemberOp();
+        if (!gm || gm.getAddr() != parts.getResult() || !argOf(st.getValue(), f) ||
+            !members.insert(gm.getIndex()).second)
+            return {};
+        ops.append({gm, st});
+    }
+    if (members.size() != rec.getNumElements()) return {};
+    return done();
 }
 
 // Reads one function of a candidate class into statements, or says why it
@@ -807,6 +884,8 @@ private:
             } else if (auto p = slotOfParam(v, f)) {
                 s.param = *p;
                 s.byValueSlot = true;
+            } else if (!structFromArgs(v, f).empty()) {
+                s.structSlot = traceToLocalRoot(v);
             } else {
                 return (void)fail("pushes something other than its parameter");
             }
@@ -1083,6 +1162,8 @@ private:
         } else if (auto p = slotOfParam(v, f)) {
             s.param = *p;
             s.byValueSlot = true;
+        } else if (!structFromArgs(v, f).empty()) {
+            s.structSlot = traceToLocalRoot(v);
         } else {
             return fail("pushes something other than its parameter"), true;
         }
@@ -1124,11 +1205,8 @@ private:
         // into a slot of its own, read back as the duration, and that is
         // stored into the parameter's slot.
         if (slot && !p) {
-            cir::StoreOp only;
-            for (Operation *u : slot->getUsers())
-                if (auto st = dyn_cast<cir::StoreOp>(u); st && st.getAddr() == slot.getResult())
-                    only = only ? cir::StoreOp() : st;
-            auto ld = only ? only.getValue().getDefiningOp<cir::LoadOp>() : cir::LoadOp();
+            Value only = onlyValueOf(slot, f);
+            auto ld = only ? only.getDefiningOp<cir::LoadOp>() : cir::LoadOp();
             Value coerce = ld ? traceToLocalRoot(ld.getAddr()) : Value();
             if (coerce && coerce.getDefiningOp<cir::AllocaOp>()) p = slotOfParam(coerce, f);
         }
@@ -2171,6 +2249,7 @@ void LiftLockedQueuesPass::decide(Candidate &c, Reader &r, cir::FuncOp f, bool e
         m.move = p->move;
         m.param = p->param;
         m.byValueSlot = p->byValueSlot;
+        m.structSlot = p->structSlot;
     };
 
     if (ring && is({K::Wait, K::Push})) {
@@ -2248,6 +2327,7 @@ void LiftLockedQueuesPass::decide(Candidate &c, Reader &r, cir::FuncOp f, bool e
         m.move = p->move;
         m.param = p->param;
         m.byValueSlot = p->byValueSlot;
+        m.structSlot = p->structSlot;
         if (returnsBool) {
             if (!returnsTrue()) {
                 c.refuse("(a) " + fn + " pushes and returns something other than true");
@@ -2496,6 +2576,8 @@ void LiftLockedQueuesPass::lift(Candidate &c, llvm::StringMap<cir::FuncOp> &rt) 
                                                   b.getI64IntegerAttr(8));
                 cir::StoreOp::create(b, loc, v, slot.getResult());
                 v = slot.getResult();
+            } else if (m.structSlot) {
+                v = m.structSlot;
             }
             Value ok = call(b, loc, runtimeOf(m), {at, v});
             if (m.pushedFlag) cir::StoreOp::create(b, loc, ok, m.pushedFlag);
@@ -2504,12 +2586,21 @@ void LiftLockedQueuesPass::lift(Candidate &c, llvm::StringMap<cir::FuncOp> &rt) 
             continue;
         }
         Region &body = f.getBody();
-        body.dropAllReferences();
-        body.getBlocks().clear();
         Block *entry = new Block();
         body.push_back(entry);
         for (Type t : f.getArgumentTypes()) entry->addArgument(t, loc);
         OpBuilder b = OpBuilder::atBlockBegin(entry);
+        // A struct passed by value is put together as it was.
+        Value structSlot;
+        if (m.structSlot) {
+            IRMapping now;
+            now.map(body.front().getArguments(), entry->getArguments());
+            for (Operation *op : structFromArgs(m.structSlot, f)) b.clone(*op, now);
+            structSlot = now.lookup(m.structSlot);
+        }
+        for (Block &old : body)
+            if (&old != entry) old.dropAllReferences();
+        while (&body.front() != entry) body.front().erase();
         Value self = entry->getArgument(0);
         Value at = cir::GetMemberOp::create(b, loc, qPtr, self, c.memberName(c.q), c.q).getResult();
         Value arg = entry->getArgument(m.param);
@@ -2522,7 +2613,7 @@ void LiftLockedQueuesPass::lift(Candidate &c, llvm::StringMap<cir::FuncOp> &rt) 
         case Role::PushWait:
         case Role::PushOverrun:
         case Role::Push: {
-            Value v = arg;
+            Value v = structSlot ? structSlot : arg;
             if (m.byValueSlot) {
                 auto slot = cir::AllocaOp::create(b, loc, cir::PointerType::get(arg.getType()), "lifted.value",
                                                   b.getI64IntegerAttr(8));

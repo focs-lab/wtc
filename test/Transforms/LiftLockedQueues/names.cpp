@@ -9,9 +9,11 @@
 // CHECK-DAG: locked queue q_ in Named<int, 16UL> lifts
 // CHECK-DAG: locked queue q_ in Of<const char *> lifts
 // CHECK-DAG: locked queue q_ in Of<const Item *const *> lifts
+// CHECK-DAG: locked queue q_ in Of<std::array<int, 3UL>> lifts
 // CHECK-DAG: locked queue q_ in Of<std::function<int (const std::__cxx11::basic_string<{{.*}}> &)>> lifts
 // CHECK-DAG: locked queue q_ in Tagged<'a'> lifts
 
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <mutex>
@@ -78,6 +80,7 @@ int main() {
     use<Named<int, 16>>(1);
     use<Of<const char*>>("a");
     use<Of<const Item* const*>>(static_cast<const Item* const*>(nullptr));
+    use<Of<std::array<int, 3>>>(std::array<int, 3>{});
     use<Of<std::function<int(const std::string&)>>>(std::function<int(const std::string&)>());
     use<Tagged<'a'>>(1);
 }
