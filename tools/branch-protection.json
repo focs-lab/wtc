@@ -4,7 +4,8 @@
     "contexts": [
       "Shim headers compile",
       "Resolve toolchain image",
-      "Build and test"
+      "Build and test",
+      "Runtime under ThreadSanitizer and its contract checks"
     ]
   },
   "enforce_admins": true,
