@@ -1,3 +1,4 @@
+#include "WTC/Transforms/FusionReport.h"
 #include "WTC/Transforms/ClosedWorld.h"
 #include "WTC/Transforms/CriticalSections.h"
 #include "WTC/Transforms/LibraryModels.h"
@@ -728,6 +729,11 @@ private:
         *this, "work-budget", llvm::cl::init(ClosedWorldOptions::kDefaultWorkBudget),
         llvm::cl::desc("The steps the points-to analysis may take to show that no queue escapes; spent, "
                        "every queue is unknown (0: no budget)")};
+    Option<bool> fusionReport{*this, "fusion-report", llvm::cl::init(false),
+                              llvm::cl::desc("For every queue, say what is in the way of running its consumer on "
+                                             "its producer's thread")};
+    // The queues as the fusion report reads them, while the walk lives.
+    void reportFusions(const llvm::DenseMap<Key, Topology> &verdictOf);
     Option<bool> explain{*this, "explain", llvm::cl::init(false),
                          llvm::cl::desc("Print what the points-to analysis did")};
     ClosedWorld world;
@@ -2364,6 +2370,35 @@ bool QueueOwnershipAnalysisPass::checkDeclared(Operation *root, const RootInfo &
     return true;
 }
 
+void QueueOwnershipAnalysisPass::reportFusions(const llvm::DenseMap<Key, Topology> &verdictOf) {
+    std::vector<FusionQueue> queues;
+    for (auto &[key, info] : roots) {
+        FusionQueue q;
+        q.label = labelOf(key, isWhole(key, queueTypeOf(key)));
+        q.at = key.first;
+        q.producers = countOf(info.producers);
+        q.consumers = countOf(info.consumers);
+        q.known = verdictOf.lookup(key) != Topology::unknown;
+        q.several = key.second == kElementsOffset || key.second == kAbstractOffset ||
+                    (isa<cir::CallOp>(key.first) && !walk->siteRunsOnce(key.first));
+        for (auto [side, to] : {std::pair{&info.producers, &q.pushes}, std::pair{&info.consumers, &q.pops}})
+            for (const Access &a : side->accesses) {
+                if (!a.inst) continue;
+                FusionAccess f{a.op, a.thread, {a.op}, {}};
+                const Instance *i = a.inst;
+                for (; i->parent && i->parent->thread == i->thread && i->site; i = i->parent)
+                    f.chain.push_back(i->site);
+                f.entry = i->func;
+                f.certain = !a.speculative && !a.oneOf && !a.inst->perhaps;
+                to->push_back(std::move(f));
+            }
+        queues.push_back(std::move(q));
+    }
+    if (queues.empty()) return;
+    PathFields fields(module);
+    for (size_t i = 0; i < queues.size(); ++i) reportFusion(module, queues, i, fields);
+}
+
 void QueueOwnershipAnalysisPass::writeVerdicts(bool capExceeded) {
     MLIRContext *ctx = &getContext();
     llvm::DenseMap<Key, Topology> verdictOf;
@@ -2494,6 +2529,7 @@ void QueueOwnershipAnalysisPass::writeVerdicts(bool capExceeded) {
         }
     }
     if (!contractsHold) signalPassFailure();
+    if (fusionReport) reportFusions(verdictOf);
 
     // Each operation gets the meet over every queue it may act on; a
     // library's calls stay as the program wrote them.

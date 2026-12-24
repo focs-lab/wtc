@@ -1,0 +1,36 @@
+// As feeder.cpp, but the pushes do look whether there was room.
+//
+// RUN: %clangxx -std=c++17 -fclangir -emit-cir %s -o %t.cir
+// RUN: wtc-opt %t.cir --mlir-print-op-on-diagnostic=false --lift-cir-to-wtc "--queue-ownership-analysis=fusion-report=true named-queues=Ring:push:pop" -o /dev/null 2>&1 | FileCheck %s
+//
+// CHECK-DAG: queue @out: running eat on the thread of mid: nothing found in the way, 0 to look at
+
+#include "Inputs/ring.h"
+Ring<int, 64> in, out;
+long sum;
+void eat() {
+    for (int i = 0; i < 1000; ++i) {
+        int v;
+        while (!out.pop(v));
+        sum += v;
+    }
+}
+void mid() {
+    for (int i = 0; i < 1000; ++i) {
+        int v;
+        while (!in.pop(v));
+        while (!out.push(v));
+    }
+}
+int main() {
+    long lost = 0;
+    std::thread a(eat), b(mid);
+    for (int i = 0; i < 1000; ++i) {
+        bool ok = in.push(i);
+        if (!ok)
+            ++lost;
+    }
+    a.join();
+    b.join();
+    printf("%ld\n", lost);
+}
