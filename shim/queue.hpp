@@ -122,7 +122,7 @@ private:
     // jiffy: the single-consumer form with the one-counter push, held
     // through a pointer, so that its larger object does not grow the
     // queue's for every other implementation.
-    using jiffy_impl = rt::segment_queue<T, false, 1024, 64, rt::no_hooks, true>;
+    using jiffy_impl = rt::segment_queue<T, false, rt::cells_per_segment<T>, 64, rt::no_hooks, true>;
     using ring_impl = rt::spsc_ring<T>;  // spsc and spsc_inline
     using spmc_impl = rt::spmc_queue<T>;
 

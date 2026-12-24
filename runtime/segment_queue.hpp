@@ -33,7 +33,8 @@
 // element out. A push whose index falls past the segment's end links a new
 // segment holding its element, or moves to the one another push linked; a
 // pop past the end moves the head on and retires the segment through hazard
-// pointers (hazard.hpp). There is one allocation per segment, none per
+// pointers (hazard.hpp). A segment has 1024 cells, fewer where the elements
+// are large (cells_per_segment). There is one allocation per segment, none per
 // element, and the producers and the consumers each meet on one counter,
 // never on a lock.
 //
@@ -134,7 +135,21 @@ struct no_hooks {
     static void segment(const void*) {}
 };
 
-template <class Slot, bool kManyConsumers = true, unsigned kSegment = 1024, unsigned kLine = 64,
+// The cells of a segment: 1024, but no more than fill 64 KB, and no fewer
+// than 16. Every queue has a segment from the start, and with 1024 cells
+// whatever the element, a thousand queues of 1 KB elements held a gigabyte
+// before the first push. Smaller segments cost an allocation more often and
+// are found again in the cache and in malloc's lists: on one machine (EPYC
+// 9115, shared, medians of five runs, two producers), against 1024 cells,
+// one consumer took 1.2-1.4 times as many elements a second at 256 bytes to
+// 1 KB and 1.8-4 times above; two consumers 0.9 times at 256 bytes, as many
+// at 512, 1.2 times at 1 KB and 1.6-4 times above; and a consumer that began
+// when all was pushed 0.92-0.98 times.
+template <class Slot>
+inline constexpr unsigned cells_per_segment =
+    sizeof(Slot) <= 64 ? 1024 : sizeof(Slot) >= 4096 ? 16 : static_cast<unsigned>(65536 / sizeof(Slot));
+
+template <class Slot, bool kManyConsumers = true, unsigned kSegment = cells_per_segment<Slot>, unsigned kLine = 64,
           class Hooks = no_hooks, bool kOneCounter = false>
 class segment_queue {
     static_assert(!kOneCounter || !kManyConsumers, "the one-counter push is the single-consumer form's");

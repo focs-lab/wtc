@@ -1,5 +1,7 @@
-// Single-threaded checks of the single-consumer segmented queue's slip:
+// Single-threaded checks of the segmented queue. The single consumer's slip:
 // a paced producer is read without waits, a fast one is read as a stream.
+// Large elements: a segment has as many cells as fill 64 KB, and the queue
+// keeps its order across segments of sixteen.
 
 #include "segment_queue.hpp"
 
@@ -77,9 +79,48 @@ void fast_rounds_read_as_a_stream() {
 #endif
 }
 
+template <unsigned kBytes>
+struct large {
+  std::uint64_t v = 0;
+  unsigned char pad[kBytes - sizeof(std::uint64_t)] = {};
+  large() = default;
+  explicit large(std::uint64_t x) : v(x) { pad[sizeof pad - 1] = static_cast<unsigned char>(x); }
+  bool is(std::uint64_t x) const { return v == x && pad[sizeof pad - 1] == static_cast<unsigned char>(x); }
+};
+
+static_assert(wtc::rt::cells_per_segment<char> == 1024);
+static_assert(wtc::rt::cells_per_segment<large<64>> == 1024);
+static_assert(wtc::rt::cells_per_segment<large<72>> == 910);
+static_assert(wtc::rt::cells_per_segment<large<1024>> == 64);
+static_assert(wtc::rt::cells_per_segment<large<100000>> == 16);
+
+template <class T, bool kMany, bool kOne>
+void large_elements_in_order() {
+  wtc::rt::segment_queue<T, kMany, wtc::rt::cells_per_segment<T>, 64, wtc::rt::no_hooks, kOne> q;
+  std::uint64_t in = 0, out = 0;
+  T t;
+  EXPECT(!q.try_pop(t));
+  // Runs shorter and longer than a segment, never empty in between.
+  for (unsigned round = 1; round <= 200; ++round) {
+    for (unsigned k = 0; k < round % 41 + 1; ++k) q.push(T(in++));
+    for (unsigned k = 0; k < round % 41; ++k) {
+      EXPECT(q.try_pop(t) && t.is(out));
+      ++out;
+    }
+  }
+  for (; out < in; ++out) EXPECT(q.try_pop(t) && t.is(out));
+  EXPECT(!q.try_pop(t));
+}
+
 } // namespace
 
 int main() {
+  large_elements_in_order<large<1024>, true, false>();
+  large_elements_in_order<large<1024>, false, false>();
+  large_elements_in_order<large<1024>, false, true>();
+  large_elements_in_order<large<4096>, true, false>();
+  large_elements_in_order<large<4096>, false, false>();
+  large_elements_in_order<large<4096>, false, true>();
   trickle_after_a_burst_never_waits();
   fast_rounds_read_as_a_stream();
   if (failures) {
