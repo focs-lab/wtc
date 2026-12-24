@@ -132,6 +132,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "element.hpp"
 #ifndef WTC_RT_MODEL
 #include "hazard.hpp"
 #endif
@@ -1253,7 +1254,7 @@ public:
             abort();
         }
         Hooks::push_has_cell();
-        ::new (static_cast<void*>(cells_[i].raw)) T(std::forward<V>(v));
+        wtc::rt::make_at<T>(static_cast<void*>(cells_[i].raw), std::forward<V>(v));
         aq_.enqueue(i);
         return true;
     }
@@ -1277,7 +1278,7 @@ public:
     }
 
     bool try_pop(T& out) noexcept {
-        return consume([&](T&& v) noexcept { out = std::move(v); });
+        return consume([&](T&& v) noexcept { wtc::rt::move_out<T>(out, std::move(v)); });
     }
 
     // The rings, for tests: the free cells' and the queued elements'.

@@ -76,6 +76,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "element.hpp"
 #include "hazard.hpp"
 
 #ifdef WTC_CHECK
@@ -197,7 +198,7 @@ class spmc_queue {
     }
 
     bool try_pop(Slot& out) {
-        return consume([&](Slot&& s) noexcept { out = std::move(s); });
+        return consume([&](Slot&& s) noexcept { wtc::rt::move_out<Slot>(out, std::move(s)); });
     }
 
  private:

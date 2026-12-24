@@ -167,6 +167,8 @@
 #include <type_traits>
 #include <utility>
 
+#include "element.hpp"
+
 #ifdef WTC_CHECK
 #include <pthread.h>
 
@@ -513,7 +515,7 @@ private:
         const std::uint32_t t = static_cast<std::uint32_t>(ticket);
         cell& c = cells_[t & mask_];
         while (c.seq.load(std::memory_order_acquire) != t) relax();
-        ::new (static_cast<void*>(c.raw)) T(std::forward<V>(v));
+        wtc::rt::make_at<T>(static_cast<void*>(c.raw), std::forward<V>(v));
         c.seq.store(t + 1, std::memory_order_release);
     }
 

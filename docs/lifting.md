@@ -90,7 +90,8 @@ Known differences, outside the contract:
 - **Failure ends the program.** The original's push could throw
   `std::bad_alloc` from the container, and an element's move or copy could
   throw out of a push or a pop. The substitute's allocation failure, and
-  an element's move that throws, end the program (`shim/queue.hpp`).
+  an element's move that throws out of a pop, or into a bounded ring, end
+  the program (`shim/queue.hpp`, `runtime/element.hpp`).
 - **Element lifetimes.** The substitute moves an element a different
   number of times than the container did, and frees its own memory on its
   own schedule. A program whose element's constructors or destructor have

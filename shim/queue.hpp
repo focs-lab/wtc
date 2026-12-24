@@ -369,7 +369,7 @@ public:
 #ifdef WTC_CHECK
         check_returned("at the next try_pop");
 #endif
-        return consume([&](T&& e) noexcept { out = std::move(e); });
+        return consume([&](T&& e) noexcept { wtc::rt::move_out<T>(out, std::move(e)); });
     }
 
     // Transfer, waiting: the oldest element moved into out, as try_pop(T&)
@@ -382,7 +382,7 @@ public:
 #ifdef WTC_CHECK
         check_returned("at the next try_pop");
 #endif
-        return wait_.wait([&]() noexcept { return consume([&](T&& e) noexcept { out = std::move(e); }); });
+        return wait_.wait([&]() noexcept { return consume([&](T&& e) noexcept { wtc::rt::move_out<T>(out, std::move(e)); }); });
     }
 
     // The same, giving up once timeout has passed with the queue empty:
@@ -392,7 +392,7 @@ public:
 #ifdef WTC_CHECK
         check_returned("at the next try_pop");
 #endif
-        return wait_.wait_for([&]() noexcept { return consume([&](T&& e) noexcept { out = std::move(e); }); },
+        return wait_.wait_for([&]() noexcept { return consume([&](T&& e) noexcept { wtc::rt::move_out<T>(out, std::move(e)); }); },
                               timeout);
     }
 
@@ -610,7 +610,7 @@ private:
 #ifdef WTC_CHECK
             check_returned("at the next try_pop");
 #endif
-            return impl_.ring.consume([&](T&& e) noexcept { out = std::move(e); });
+            return impl_.ring.consume([&](T&& e) noexcept { wtc::rt::move_out<T>(out, std::move(e)); });
         } else {
             (void)out;
             std::abort();

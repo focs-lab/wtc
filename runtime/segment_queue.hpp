@@ -95,6 +95,7 @@
 #include <utility>
 #include <vector>
 
+#include "element.hpp"
 #include "hazard.hpp"
 #include "stream_gate.hpp"
 
@@ -441,7 +442,7 @@ class segment_queue {
     }
 
     bool try_pop(Slot& out) {
-        return consume([&](Slot&& s) noexcept { out = std::move(s); });
+        return consume([&](Slot&& s) noexcept { wtc::rt::move_out<Slot>(out, std::move(s)); });
     }
 
     // Not synchronised; hints for the single consumer's own thread: bounded

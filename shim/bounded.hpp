@@ -226,7 +226,7 @@ private:
     }
 
     bool take(T& out) noexcept {
-        return with([&](auto& q) noexcept { return q.consume([&](T&& e) noexcept { out = std::move(e); }); });
+        return with([&](auto& q) noexcept { return q.consume([&](T&& e) noexcept { wtc::rt::move_out<T>(out, std::move(e)); }); });
     }
 
     // After a pop: one push asleep for room is woken, if one is announced.

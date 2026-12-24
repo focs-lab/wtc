@@ -101,6 +101,8 @@
 #include <type_traits>
 #include <utility>
 
+#include "element.hpp"
+
 #ifdef WTC_CHECK
 #include <pthread.h>
 
@@ -445,7 +447,7 @@ public:
   }
 
   bool try_pop(Slot& out) {
-    return consume([&](Slot&& s) noexcept { out = std::move(s); });
+    return consume([&](Slot&& s) noexcept { wtc::rt::move_out<Slot>(out, std::move(s)); });
   }
 
   // The next element in place, or null if the queue was empty. It stays
