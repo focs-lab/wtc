@@ -104,6 +104,10 @@
 #                      and which other threads' code touches it too
 #                      (--wtc-path-report, docs/path-report.md): F by its
 #                      qualified name, or its symbol; repeatable
+#   --report-facts     for each queue with a verdict, name the threads it rests
+#                      on, and what was taken for granted and not checked
+#                      (--queue-ownership-analysis=facts-report,
+#                      docs/audit.md)
 #   --report-fusion    for each queue, say what is in the way of running its
 #                      consumer on its producer's thread
 #                      (--queue-ownership-analysis=fusion-report,
@@ -145,7 +149,7 @@ ROOT=$(cd "$HERE/.." && pwd)
 
 SRCS=()
 KEEP=""; SPECIALIZE=1; LIFT=0; TSAN=0; CENSUS=0; COMPILE_ONLY=0; FORCE=""; FORCE_INLINE=""; TOOLCHAIN=""; OUT="a.out"; SRC=""
-REPORT_PATHS=(); REPORT_FUSION=0; CHECK_QUEUES=""; BATCH_COST=""; BATCH_HOST=""; BATCH_NS=""; DELEGATE=""; DELEGATE_UNIFORM=0; INFERRED_ERRORS=0
+REPORT_PATHS=(); REPORT_FACTS=0; REPORT_FUSION=0; CHECK_QUEUES=""; BATCH_COST=""; BATCH_HOST=""; BATCH_NS=""; DELEGATE=""; DELEGATE_UNIFORM=0; INFERRED_ERRORS=0
 PASSTHRU=(); LINKARGS=(); OPTARGS=(); UNREAD=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -165,6 +169,7 @@ while [ $# -gt 0 ]; do
     --delegate-assume-uniform-threads) DELEGATE_UNIFORM=1; shift ;;
     --check-queue) CHECK_QUEUES="${CHECK_QUEUES:+$CHECK_QUEUES;}${2// /}"; shift 2 ;;
     --census) CENSUS=1; shift ;;
+    --report-facts) REPORT_FACTS=1; shift ;;
     --report-fusion) REPORT_FUSION=1; shift ;;
     --report-path) REPORT_PATHS+=("$2"); shift 2 ;;
     -c) COMPILE_ONLY=1; shift ;;
@@ -356,6 +361,9 @@ esac
 if [ -n "$CHECK_QUEUES" ]; then
   if [[ $QOA == *=* ]]; then QOA+=" named-queues=$CHECK_QUEUES"
   else QOA+="=named-queues=$CHECK_QUEUES"; fi
+fi
+if (( REPORT_FACTS )); then
+  if [[ $QOA == *=* ]]; then QOA+=" facts-report=true"; else QOA+="=facts-report=true"; fi
 fi
 if (( REPORT_FUSION )); then
   if [[ $QOA == *=* ]]; then QOA+=" fusion-report=true"; else QOA+="=fusion-report=true"; fi

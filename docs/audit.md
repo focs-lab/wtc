@@ -164,6 +164,11 @@ assumes of the others, and what it now enforces
   not seen. A call
   through a pointer is taken to reach this unit's functions or a library
   unless other units share its symbols.
+- *Said aloud.* `wtc-cc --report-facts` prints, for every queue with a
+  verdict, the threads it rests on and what was assumed and not checked: the
+  functions that use a queue of its type and are taken never to run, and the
+  assumptions above that hold for the whole unit. A verdict is as good as
+  they are, and only someone who knows the program can say.
 - *Not covered.* The other passes that run the same walk for questions of
   their own -- push batching, the layout passes -- do not add these roots
   or escapes yet, nor check a list of stores against the points-to sets;

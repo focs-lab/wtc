@@ -1,4 +1,5 @@
 #include "WTC/Transforms/FusionReport.h"
+#include "WTC/Transforms/LiftNames.h"
 #include "WTC/Transforms/ClosedWorld.h"
 #include "WTC/Transforms/CriticalSections.h"
 #include "WTC/Transforms/LibraryModels.h"
@@ -729,6 +730,10 @@ private:
         *this, "work-budget", llvm::cl::init(ClosedWorldOptions::kDefaultWorkBudget),
         llvm::cl::desc("The steps the points-to analysis may take to show that no queue escapes; spent, "
                        "every queue is unknown (0: no budget)")};
+    Option<bool> factsReport{*this, "facts-report", llvm::cl::init(false),
+                             llvm::cl::desc("For every queue with a verdict, say which threads it rests on, and "
+                                            "what was taken for granted and not checked")};
+    void reportFacts(const llvm::DenseMap<Key, Topology> &verdictOf);
     Option<bool> fusionReport{*this, "fusion-report", llvm::cl::init(false),
                               llvm::cl::desc("For every queue, say what is in the way of running its consumer on "
                                              "its producer's thread")};
@@ -2370,6 +2375,73 @@ bool QueueOwnershipAnalysisPass::checkDeclared(Operation *root, const RootInfo &
     return true;
 }
 
+// What a verdict rests on, for a person to hold against what they know of
+// the program: the threads counted, which the analysis found, and what it
+// took on trust (docs/audit.md, "One module is seen").
+void QueueOwnershipAnalysisPass::reportFacts(const llvm::DenseMap<Key, Topology> &verdictOf) {
+    // Uses of a queue in functions taken never to run, by the queue's type.
+    llvm::MapVector<Type, llvm::SmallVector<std::pair<Operation *, std::string>, 2>> unrun;
+    module.walk([&](cir::FuncOp f) {
+        if (f.getBody().empty() || !walk->instancesOf(f).empty() || getSemanticKind(f) != SemanticOpKind::Unknown) return;
+        bool told = false;
+        f.walk([&](Operation *op) {
+            if (told || !isQueueOp(op) || inLibraryBody(op)) return;
+            told = true;
+            unrun[queueObjectTypeOfOp(op)].push_back({op, shortName(f)});
+        });
+    });
+    unsigned told = 0;
+    for (auto &[key, info] : roots) {
+        const Topology t = verdictOf.lookup(key);
+        if (t == Topology::unknown) continue;
+        ++told;
+        const Type type = queueTypeOf(key);
+        InFlightDiagnostic d = key.first->emitRemark() << "wtc: facts: queue " << labelOf(key, isWhole(key, type)) << ": "
+                                                       << stringifyTopology(t) << " rests on these threads";
+        for (auto [side, does, nobody] :
+             {std::tuple{&info.producers, "pushes", "nothing pushes to it"}, std::tuple{&info.consumers, "pops", "nothing pops from it"}}) {
+            if (side->accesses.empty()) d.attachNote(key.first->getLoc()) << "found: " << nobody;
+            llvm::DenseSet<unsigned> seen;
+            for (const Access &a : side->accesses) {
+                if (!seen.insert(a.thread).second) continue;
+                // By the program's own code: the first function of its own the
+                // thread runs, and the line of its own that starts it.
+                std::string first = a.entry;
+                Location where = a.started;
+                const Instance *root = a.inst;
+                for (const Instance *i = a.inst; i; i = i->parent) {
+                    if (!isSystemFunction(i->func)) first = shortName(i->func);
+                    root = i;
+                    if (!i->parent || i->parent->thread != i->thread) break;
+                }
+                for (const Instance *i = root; i && i->parent && i->site; i = i->parent) {
+                    where = i->site->getLoc();
+                    if (!isSystemFunction(i->parent->func)) break;
+                }
+                d.attachNote(where) << "found: " << does << " on "
+                                    << (a.speculative ? "whatever thread calls " : a.many ? "several threads that run " : "one thread, that runs ")
+                                    << first << (a.spawned && !a.speculative ? ", started here" : "");
+            }
+        }
+        for (auto &[op, name] : unrun.lookup(type))
+            d.attachNote(op->getLoc()) << "taken, not checked: " << name << ", which uses a queue of this type here, never runs: "
+                                       << "nothing that runs names it";
+    }
+    if (!told) return;
+    InFlightDiagnostic d = module.emitRemark() << "wtc: facts: taken for every queue above, not checked";
+    const Location at = module.getLoc();
+    if (namedElsewhereFile.empty())
+        d.attachNote(at) << "this unit is the whole program but for libraries: no other file of the program names what is in it";
+    else
+        d.attachNote(at) << "the other files linked with it name only the " << namedElsewhere.size() << " symbols listed for them";
+    d.attachNote(at) << "a library calls no function of the program but one it was handed the address of, and names none of "
+                        "its queues";
+    if (!otherLibraries.empty())
+        d.attachNote(at) << "of " << otherLibraries.getValue()
+                         << " too, which are not the language's: whether they load code of the program's was not looked at";
+    d.attachNote(at) << "a queue is destroyed after its last use, also by a thread that is never joined";
+}
+
 void QueueOwnershipAnalysisPass::reportFusions(const llvm::DenseMap<Key, Topology> &verdictOf) {
     std::vector<FusionQueue> queues;
     for (auto &[key, info] : roots) {
@@ -2529,6 +2601,7 @@ void QueueOwnershipAnalysisPass::writeVerdicts(bool capExceeded) {
         }
     }
     if (!contractsHold) signalPassFailure();
+    if (factsReport) reportFacts(verdictOf);
     if (fusionReport) reportFusions(verdictOf);
 
     // Each operation gets the meet over every queue it may act on; a
