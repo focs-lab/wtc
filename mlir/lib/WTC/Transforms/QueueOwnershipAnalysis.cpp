@@ -549,7 +549,7 @@ private:
         // object at every depth (the port of ferret's `q_load_seg`).
         if (auto ld = t.getDefiningOp<cir::LoadOp>())
             if (auto gg = traceToLocalRoot(ld.getAddr()).getDefiningOp<cir::GetGlobalOp>()) {
-                auto g = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
+                auto g = symbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
                 return g && walk && walk->singleStoredGlobalValue(g);
             }
         auto arg = dyn_cast<BlockArgument>(t);
@@ -769,7 +769,7 @@ private:
     cir::GlobalOp boundElsewhere(Operation *loop, Operation *via) {
         auto of = [&](Value addr) -> cir::GlobalOp {
             auto gg = addr.getDefiningOp<cir::GetGlobalOp>();
-            auto g = gg ? module.lookupSymbol<cir::GlobalOp>(gg.getName()) : cir::GlobalOp();
+            auto g = gg ? symbolIn<cir::GlobalOp>(module, gg.getName()) : cir::GlobalOp();
             return g && !g.getConstant() && visibleElsewhere(g) ? g : cir::GlobalOp();
         };
         if (auto f = dyn_cast<cir::ForOp>(loop))
@@ -1393,7 +1393,7 @@ static std::optional<std::string> constantString(Value v) {
     if (!v) return std::nullopt;
     v = traceToRoot(v);
     auto gg = v.getDefiningOp<cir::GetGlobalOp>();
-    auto g = gg ? SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(gg, gg.getNameAttr()) : cir::GlobalOp();
+    auto g = gg ? symbolFrom<cir::GlobalOp>(gg, gg.getNameAttr()) : cir::GlobalOp();
     if (!g || !g.getConstant() || !g.getInitialValue()) return std::nullopt;
     auto arr = dyn_cast<cir::ConstArrayAttr>(*g.getInitialValue());
     auto str = arr ? dyn_cast<StringAttr>(arr.getElts()) : StringAttr();
@@ -1805,7 +1805,7 @@ void QueueOwnershipAnalysisPass::poisonUnreachedOps() {
     module.walk([&](Operation *op) {
         if (isa<WTCDialect>(op->getDialect()))
             if (auto impl = op->getAttrOfType<FlatSymbolRefAttr>("fallback_impl"))
-                enter(module.lookupSymbol<cir::FuncOp>(impl.getValue()));
+                enter(symbolIn<cir::FuncOp>(module, impl.getValue()));
     });
     for (size_t i = 0; i < inside.size(); ++i) {
         auto f = cast<cir::FuncOp>(inside[i]);
@@ -1917,7 +1917,7 @@ void QueueOwnershipAnalysisPass::markSharedCopies() {
     if (auto uses = SymbolTable::getSymbolUses(&module.getBodyRegion()))
         for (const SymbolTable::SymbolUse &u : *uses) {
             if (isa<cir::CallOp, cir::FuncOp>(u.getUser())) continue;
-            auto f = module.lookupSymbol<cir::FuncOp>(u.getSymbolRef().getRootReference());
+            auto f = symbolIn<cir::FuncOp>(module, u.getSymbolRef().getRootReference());
             if (f) f = throughAliases(module, f);
             if (f && all.contains(f.getOperation())) all[f.getOperation()].taken = true;
         }
@@ -2529,6 +2529,7 @@ void QueueOwnershipAnalysisPass::writeVerdicts(bool capExceeded) {
 
 void QueueOwnershipAnalysisPass::runOnOperation() {
     module = getOperation();
+    const SymbolNames symbols(module);
     roots.clear(); poisonedTypes.clear(); poisonWhy.clear(); opRoots.clear();
     ctorKeys.clear(); keyCtors.clear(); ctorUnplaced.clear(); keyType.clear();
     memberCtors.clear(); abstractKeys.clear(); elementKeys.clear(); layout.reset();
@@ -2552,7 +2553,7 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
     // anything, unless the files that make it up are listed: then they
     // name what the list says.
     if (!openWorld && namedElsewhereFile.empty()) {
-        auto mainFn = module.lookupSymbol<cir::FuncOp>("main");
+        auto mainFn = symbolIn<cir::FuncOp>(module, "main");
         if (!mainFn || mainFn.getBody().empty()) {
             openWorld = true;
             openWorldWhy = "this unit has no main, so the rest of the program is elsewhere";

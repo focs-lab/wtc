@@ -274,6 +274,7 @@ struct LiftToWTCPass : public PassWrapper<LiftToWTCPass, OperationPass<ModuleOp>
     }
 
     void runOnOperation() override {
+        const SymbolNames symbols(getOperation());  // calls change here, symbols do not
         MLIRContext *context = &getContext();
         CirToWTCConversionTarget target(*context);
         RewritePatternSet patterns(context);

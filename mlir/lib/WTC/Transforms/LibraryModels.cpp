@@ -180,7 +180,7 @@ std::optional<std::string> literalString(Value v) {
     v = traceToLocalRoot(v);
     auto gg = v.getDefiningOp<cir::GetGlobalOp>();
     if (!gg) return std::nullopt;
-    auto g = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
+    auto g = symbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
     if (!g || !g.getConstant() || !g.getInitialValue()) return std::nullopt;
     auto ca = dyn_cast<cir::ConstArrayAttr>(*g.getInitialValue());
     auto str = ca ? dyn_cast<StringAttr>(ca.getElts()) : StringAttr();
@@ -222,7 +222,7 @@ std::optional<std::string> conversions(Value fmt) {
 // stays itself, the link may replace it.
 cir::FuncOp throughAliases(ModuleOp module, cir::FuncOp f) {
     for (unsigned hop = 0; f && f.getAliasee() && !cir::isInterposableLinkage(f.getLinkage()) && hop < 8; ++hop)
-        f = SymbolTable::lookupNearestSymbolFrom<cir::FuncOp>(module, f.getAliaseeAttr());
+        f = symbolFrom<cir::FuncOp>(module, f.getAliaseeAttr());
     return f;
 }
 

@@ -98,7 +98,7 @@ llvm::SmallVector<cir::FuncOp, 4> VirtualCallees::resolve(cir::CallOp call, bool
             if (!elts || elts.size() <= index) continue;
             auto view = dyn_cast<cir::GlobalViewAttr>(elts[index]);
             if (!view) continue;
-            auto f = module.lookupSymbol<cir::FuncOp>(view.getSymbol().getValue());
+            auto f = symbolIn<cir::FuncOp>(module, view.getSymbol().getValue());
             if (!f) continue;
             // The call's signature, the object aside.
             auto ft = f.getFunctionType();
@@ -128,7 +128,7 @@ bool VirtualCallees::mayDerive(const VTable &vt, const std::string &T) {
         if (!elts) continue;
         for (Attribute e : elts) {
             auto view = dyn_cast<cir::GlobalViewAttr>(e);
-            auto f = view ? module.lookupSymbol<cir::FuncOp>(view.getSymbol().getValue()) : cir::FuncOp();
+            auto f = view ? symbolIn<cir::FuncOp>(module, view.getSymbol().getValue()) : cir::FuncOp();
             if (!f || f.getFunctionType().getNumInputs() == 0) continue;
             auto ptr = dyn_cast<cir::PointerType>(f.getFunctionType().getInput(0));
             auto r = ptr ? dyn_cast<cir::RecordType>(ptr.getPointee()) : cir::RecordType();

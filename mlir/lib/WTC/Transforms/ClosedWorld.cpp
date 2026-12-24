@@ -17,7 +17,7 @@ using namespace mlir::wtc;
 LogicalResult ClosedWorld::init(ModuleOp m, const ClosedWorldOptions &o) {
     module = m;
     options = o;
-    auto mainFn = module.lookupSymbol<cir::FuncOp>("main");
+    auto mainFn = symbolIn<cir::FuncOp>(module, "main");
     main = mainFn && !mainFn.getBody().empty();
     raw.clear();
     demangled.clear();
@@ -104,7 +104,7 @@ bool byteOrHolder(Type t, cir::RecordType rec) {
 // see.
 bool ClosedWorld::cancelsThreads() const {
     if (names("pthread_cancel")) return true;
-    auto f = module.lookupSymbol<cir::FuncOp>("pthread_cancel");
+    auto f = symbolIn<cir::FuncOp>(module, "pthread_cancel");
     return f && !SymbolTable::symbolKnownUseEmpty(f, module);
 }
 
@@ -128,7 +128,7 @@ void ClosedWorld::closeClass(cir::RecordType rec, const llvm::DenseSet<Operation
         // base-object one) has the body of its aliasee.
         cir::FuncOp t = f;
         for (unsigned hop = 0; t && t.getAliasee() && !cir::isInterposableLinkage(t.getLinkage()) && hop < 8; ++hop)
-            t = module.lookupSymbol<cir::FuncOp>(t.getAliaseeAttr());
+            t = symbolIn<cir::FuncOp>(module, t.getAliaseeAttr());
         if (t && t != f && !t.getBody().empty()) continue;
         v.refuse("(f) " + shortName(f) + " has no body here: another unit defines it");
     }
@@ -217,7 +217,7 @@ bool pointerCell(Value addr, Type ptrTy) {
         return holds(a.getAllocaType()) && onlyLoadsAndStores(a.getResult(), 0);
     if (auto g = root.getDefiningOp<cir::GetGlobalOp>()) {
         auto mod = g->getParentOfType<ModuleOp>();
-        auto glob = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(g, g.getNameAttr());
+        auto glob = symbolFrom<cir::GlobalOp>(g, g.getNameAttr());
         if (!glob || !holds(glob.getSymType())) return false;
         // Every use of the global, in every function: loads and stores.
         bool ok = true;

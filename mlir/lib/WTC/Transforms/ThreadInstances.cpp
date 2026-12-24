@@ -371,13 +371,13 @@ static cir::CallOp stateConstructorCall(cir::FuncOp threadCtor) {
 static cir::FuncOp memberPointerTarget(Value v) {
     auto gg = traceToLocalRoot(v).getDefiningOp<cir::GetGlobalOp>();
     if (!gg) return nullptr;
-    auto g = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
+    auto g = symbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
     if (!g || !g.getConstant() || !g.getInitialValue()) return nullptr;
     auto rec = dyn_cast<cir::ConstRecordAttr>(*g.getInitialValue());
     if (!rec || rec.getMembers().empty()) return nullptr;
     auto gv = dyn_cast<cir::GlobalViewAttr>(rec.getMembers()[0]);
     if (!gv || (gv.getIndices() && !gv.getIndices().empty())) return nullptr;
-    return SymbolTable::lookupNearestSymbolFrom<cir::FuncOp>(g, gv.getSymbol().getAttr());
+    return symbolFrom<cir::FuncOp>(g, gv.getSymbol().getAttr());
 }
 
 // The named functions a std::thread constructor's callable operand may be,
@@ -947,7 +947,7 @@ Value ThreadInstanceWalk::singleStoredGlobalValue(cir::GlobalOp g) const {
         // another global's initializer, an alias -- is a second way to the
         // storage, and a store through it would not be seen below.
         auto spoilName = [&](Operation *from, StringAttr name) {
-            if (auto g = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(from, name))
+            if (auto g = symbolFrom<cir::GlobalOp>(from, name))
                 spoiled.insert(g.getOperation());
         };
         if (auto uses = SymbolTable::getSymbolUses(module.getOperation()))
@@ -961,7 +961,7 @@ Value ThreadInstanceWalk::singleStoredGlobalValue(cir::GlobalOp g) const {
                 init->walk([&](SymbolRefAttr ref) { spoilName(g, ref.getRootReference()); });
         });
         module.walk([&](cir::GetGlobalOp gg) {
-            auto global = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
+            auto global = symbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
             if (!global || !isa<cir::PointerType>(global.getSymType())) return;
             Operation *key = global.getOperation();
             llvm::SmallVector<Value, 4> work{gg.getResult()};
@@ -1295,7 +1295,7 @@ static bool namesNoObject(Attribute a) {
 static bool copiesNoObject(Value src) {
     auto gg = traceToLocalRoot(src).getDefiningOp<cir::GetGlobalOp>();
     if (!gg) return false;
-    auto g = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
+    auto g = symbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
     if (!g || !g.getConstant()) return false;
     auto init = g.getInitialValue();
     return !init || namesNoObject(*init);
@@ -1501,7 +1501,7 @@ void ThreadInstanceWalk::computeFieldStores() const {
     auto constantCopied = [](Value src, Value dst) -> std::optional<std::pair<Type, Attribute>> {
         auto gg = traceToLocalRoot(src).getDefiningOp<cir::GetGlobalOp>();
         if (!gg) return std::nullopt;
-        auto g = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
+        auto g = symbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
         if (!g || !g.getConstant() || !g.getInitialValue()) return std::nullopt;
         auto dt = dyn_cast<cir::PointerType>(dst.getType());
         if (!dt || dt.getPointee() != g.getSymType()) return std::nullopt;
@@ -1724,9 +1724,9 @@ bool ThreadInstanceWalk::resolveSources(llvm::ArrayRef<cir::StoreOp> stores, Ins
 bool ThreadInstanceWalk::placeConstant(Attribute a, llvm::SmallVectorImpl<Place> &out) const {
     auto gv = dyn_cast<cir::GlobalViewAttr>(a);
     if (!gv || (gv.getIndices() && !gv.getIndices().empty())) return false;
-    auto g = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(module_, gv.getSymbol().getAttr());
+    auto g = symbolFrom<cir::GlobalOp>(module_, gv.getSymbol().getAttr());
     for (unsigned hop = 0; g && g.getAliasee() && hop < 8; ++hop)
-        g = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(
+        g = symbolFrom<cir::GlobalOp>(
             module_, StringAttr::get(g.getContext(), *g.getAliasee()));
     if (!g) return false;
     Place p;
@@ -1793,7 +1793,7 @@ bool ThreadInstanceWalk::placesOfLoad(Value at, Instance *inst, unsigned depth,
     Operation *globalKey = nullptr;
     FieldKey fieldKey;
     if (auto gg = at.getDefiningOp<cir::GetGlobalOp>()) {
-        auto g = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
+        auto g = symbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
         if (!g) return false;
         singleStoredGlobalValue(g);   // builds the store lists
         if (auto init = g.getInitialValue()) {
@@ -1947,7 +1947,7 @@ Operation *ThreadInstanceWalk::resolveRootImpl(Value v, Instance *inst, unsigned
         Unplaced why = Unplaced::Other;
         if (auto gg = at.getDefiningOp<cir::GetGlobalOp>()) {
             why = Unplaced::LoadedGlobal;
-            auto g = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
+            auto g = symbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
             Value stored = g ? singleStoredGlobalValue(g) : Value();
             if (stored && !onlyListed(at, stored)) return fail(why);
             if (stored) {
@@ -1957,7 +1957,7 @@ Operation *ThreadInstanceWalk::resolveRootImpl(Value v, Instance *inst, unsigned
                     if (!sites.empty()) return oneOfSites(sites);
                     if (!many) return fail(Unplaced::CallResult);
                 } else if (auto sg = s.getDefiningOp<cir::GetGlobalOp>()) {
-                    return SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(sg, sg.getNameAttr()).getOperation();
+                    return symbolFrom<cir::GlobalOp>(sg, sg.getNameAttr()).getOperation();
                 } else if (!many) {
                     return fail(Unplaced::Other);
                 }
@@ -1993,12 +1993,12 @@ Operation *ThreadInstanceWalk::resolveRootImpl(Value v, Instance *inst, unsigned
         return nullptr;
     }
     if (auto gg = t.getDefiningOp<cir::GetGlobalOp>()) {
-        auto g = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
+        auto g = symbolFrom<cir::GlobalOp>(gg, gg.getNameAttr());
         // An alias has no storage of its own: the object is the aliasee's,
         // and two names for one storage must be one root, or a pair split
         // across the two names is missed.
         for (unsigned hop = 0; g && g.getAliasee() && hop < 8; ++hop)
-            g = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(
+            g = symbolFrom<cir::GlobalOp>(
                 g, StringAttr::get(g.getContext(), *g.getAliasee()));
         return g ? g.getOperation() : fail(Unplaced::Other);
     }
@@ -2436,11 +2436,11 @@ void ThreadInstanceWalk::addRootsForModule() {
     if (auto ctors = module_->getAttrOfType<ArrayAttr>("cir.global_ctors"))
         for (Attribute a : ctors)
             if (auto ctor = dyn_cast<cir::GlobalCtorAttr>(a))
-                if (auto f = module_.lookupSymbol<cir::FuncOp>(ctor.getName()))
+                if (auto f = symbolIn<cir::FuncOp>(module_, ctor.getName()))
                     if (!f.getBody().empty() && canSpawn(f)) ctorSpawns = true;
 
     // main, once, on the main thread.
-    if (auto mainFn = module_.lookupSymbol<cir::FuncOp>("main"))
+    if (auto mainFn = symbolIn<cir::FuncOp>(module_, "main"))
         if (!mainFn.getBody().empty())
             if (Instance *m = addIfRoom({mainFn, nextThread_++, Mult::One, Mult::One, nullptr, nullptr, false,
                                          !ctorSpawns}))
@@ -2455,7 +2455,7 @@ void ThreadInstanceWalk::addRootsForModule() {
         for (Attribute a : ctors) {
             auto ctor = dyn_cast<cir::GlobalCtorAttr>(a);
             if (!ctor) continue;
-            if (auto f = module_.lookupSymbol<cir::FuncOp>(ctor.getName()))
+            if (auto f = symbolIn<cir::FuncOp>(module_, ctor.getName()))
                 if (!f.getBody().empty())
                     if (Instance *c = addIfRoom({f, mainThread, Mult::One, Mult::One, nullptr, nullptr, false,
                                                  !ctorSpawns}))
@@ -2470,7 +2470,7 @@ void ThreadInstanceWalk::addRootsForModule() {
     if (auto dtors = module_->getAttrOfType<ArrayAttr>("cir.global_dtors"))
         for (Attribute a : dtors)
             if (auto dtor = dyn_cast<cir::GlobalDtorAttr>(a))
-                if (auto f = module_.lookupSymbol<cir::FuncOp>(dtor.getName()))
+                if (auto f = symbolIn<cir::FuncOp>(module_, dtor.getName()))
                     if (!f.getBody().empty() && relevant_(f))
                         if (Instance *d = addIfRoom({f, nextThread_++, Mult::One, Mult::One, nullptr, nullptr, false,
                                                      false}))
@@ -2690,6 +2690,7 @@ void ThreadInstanceWalk::addOrphanRoots() {
 
 void ThreadInstanceWalk::run(llvm::function_ref<void(Instance &)> visit,
                              llvm::function_ref<void(cir::FuncOp)> onRecursion) {
+    const SymbolNames names(module_);
     auto step = [&](Instance &inst) {
         // Recursion: the chain already holds this function. The first
         // recurrence is visited and expanded once more, standing for many

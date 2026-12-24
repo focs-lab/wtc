@@ -251,6 +251,7 @@ private:
 }  // namespace
 
 CriticalSections::CriticalSections(ModuleOp m) : module(m) {
+    const SymbolNames names(module);
     llvm::DenseMap<Operation *, std::vector<ParamAccess>> cache;
     for (cir::FuncOp f : module.getOps<cir::FuncOp>()) {
         if (f.getBody().empty()) continue;

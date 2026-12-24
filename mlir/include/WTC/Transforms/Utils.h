@@ -49,6 +49,45 @@ enum class SemanticOpKind {
     MutexBatchEnd,
 };
 
+// The module's symbols by name, for as long as this lives, during which no
+// symbol is added, renamed or erased: an analysis's run. MLIR reads the
+// module from its beginning for each name it is asked, and the passes ask
+// for the callee of every call: on a program of 31 files that was nine
+// tenths of an analysis. symbolIn and symbolFrom, and what is built on
+// them, read the table of the innermost one alive on this thread, and
+// without one the module.
+class SymbolNames {
+public:
+    explicit SymbolNames(ModuleOp module);
+    ~SymbolNames();
+    SymbolNames(const SymbolNames &) = delete;
+    SymbolNames &operator=(const SymbolNames &) = delete;
+
+private:
+    friend Operation *symbolNamed(ModuleOp module, StringAttr name);
+    ModuleOp module;
+    llvm::DenseMap<StringAttr, Operation *> ops;
+    const SymbolNames *outer;
+};
+Operation *symbolNamed(ModuleOp module, StringAttr name);
+template <class Op>
+Op symbolIn(ModuleOp module, StringAttr name) { return dyn_cast_or_null<Op>(symbolNamed(module, name)); }
+template <class Op>
+Op symbolIn(ModuleOp module, llvm::StringRef name) {
+    return symbolIn<Op>(module, StringAttr::get(module.getContext(), name));
+}
+template <class Op>
+Op symbolIn(ModuleOp module, FlatSymbolRefAttr name) { return symbolIn<Op>(module, name.getAttr()); }
+// The symbol a use in `from` names.
+template <class Op>
+Op symbolFrom(Operation *from, StringAttr name) {
+    auto module = dyn_cast<ModuleOp>(from);
+    if (!module) module = from->getParentOfType<ModuleOp>();
+    return module ? symbolIn<Op>(module, name) : Op();
+}
+template <class Op>
+Op symbolFrom(Operation *from, FlatSymbolRefAttr name) { return symbolFrom<Op>(from, name.getAttr()); }
+
 // The callee of a direct call, or null for an indirect call or an
 // unresolvable symbol. A call of an alias is a call of its aliasee,
 // unless the alias is weak (interposable): the link may replace it.
@@ -246,6 +285,9 @@ bool touchesOnlyItsArguments(cir::FuncOp f);
 // may then read, write or hand out what the symbol names, and no operation
 // shows it.
 bool namedByAssembly(ModuleOp module, StringRef symbol);
+// The text of all of it, a line each, for a client that asks of many
+// symbols (assemblyNames): each question above reads the whole module.
+std::string assemblyOf(ModuleOp module);
 
 // A function of the runtime of lifted C queues (shim/c_queue.h), or one of
 // the typed functions through which a lifted struct calls it, by its name

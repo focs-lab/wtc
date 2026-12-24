@@ -14,6 +14,28 @@
 
 namespace mlir::wtc {
 
+static thread_local const SymbolNames *innermost = nullptr;
+
+SymbolNames::SymbolNames(ModuleOp m) : module(m), outer(innermost) {
+    // The same module's, one pass inside another's helper: read that.
+    if (!(outer && outer->module == m))
+        for (Operation &op : *m.getBody())
+            if (auto s = SymbolTable::getSymbolName(&op)) ops.try_emplace(s, &op);
+    if (!ops.empty()) innermost = this;
+}
+SymbolNames::~SymbolNames() { innermost = outer; }
+
+Operation *symbolNamed(ModuleOp module, StringAttr name) {
+    if (innermost && innermost->module == module) {
+        Operation *op = innermost->ops.lookup(name);
+#ifdef WTC_CHECK_SYMBOL_NAMES   // each answer against the module: slow, for a change to where a table lives
+        assert(op == SymbolTable::lookupSymbolIn(module, name) && "a symbol changed while its names were read");
+#endif
+        return op;
+    }
+    return SymbolTable::lookupSymbolIn(module, name);
+}
+
 cir::FuncOp lookupCallee(cir::CallOp op) {
     auto calleeAttr = op.getCalleeAttr();
     if (!calleeAttr)
@@ -21,8 +43,7 @@ cir::FuncOp lookupCallee(cir::CallOp op) {
     auto module = op->getParentOfType<mlir::ModuleOp>();
     if (!module)
         return nullptr;
-    Operation *callee = mlir::SymbolTable::lookupNearestSymbolFrom(module, calleeAttr);
-    auto f = mlir::dyn_cast_or_null<cir::FuncOp>(callee);
+    auto f = symbolIn<cir::FuncOp>(module, calleeAttr.getAttr());
     // An alias has no body of its own: a call runs its aliasee. The front
     // end emits a complete-object constructor or destructor defined in
     // this unit as an alias of the base-object one (C1 of C2), and a call
@@ -31,7 +52,7 @@ cir::FuncOp lookupCallee(cir::CallOp op) {
     // alias is not followed: the link may put another definition in its
     // place, and a call of it stays a call of a function with no body here.
     for (unsigned hop = 0; f && f.getAliasee() && !cir::isInterposableLinkage(f.getLinkage()) && hop < 8; ++hop)
-        f = mlir::SymbolTable::lookupNearestSymbolFrom<cir::FuncOp>(module, f.getAliaseeAttr());
+        f = symbolFrom<cir::FuncOp>(module, f.getAliaseeAttr());
     return f;
 }
 
@@ -573,7 +594,7 @@ llvm::SmallVector<cir::FuncOp, 4> indirectCallees(cir::CallOp call) {
     if (!call.isIndirect()) return out;
     Value fnv = traceToRoot(call.getIndirectCall());
     if (auto gg = fnv.getDefiningOp<cir::GetGlobalOp>()) {
-        if (auto f = mlir::SymbolTable::lookupNearestSymbolFrom<cir::FuncOp>(gg, gg.getNameAttr())) out.push_back(f);
+        if (auto f = symbolFrom<cir::FuncOp>(gg, gg.getNameAttr())) out.push_back(f);
         return out;
     }
     // A parameter of the enclosing function: the actuals at every call of
@@ -597,7 +618,7 @@ llvm::SmallVector<cir::FuncOp, 4> indirectCallees(cir::CallOp call) {
         const unsigned k = firstRealOperand(site) + idx;
         if (k >= site.getNumOperands()) { out.clear(); return out; }
         auto g = traceToRoot(site.getOperand(k)).getDefiningOp<cir::GetGlobalOp>();
-        auto f = g ? mlir::SymbolTable::lookupNearestSymbolFrom<cir::FuncOp>(g, g.getNameAttr()) : cir::FuncOp();
+        auto f = g ? symbolFrom<cir::FuncOp>(g, g.getNameAttr()) : cir::FuncOp();
         if (!f) { out.clear(); return out; }
         if (!llvm::is_contained(out, f)) out.push_back(f);
     }
@@ -637,7 +658,7 @@ cir::FuncOp resolveFunctionOperand(Value v) {
     auto getGlobal = root.getDefiningOp<cir::GetGlobalOp>();
     if (!getGlobal)
         return nullptr;
-    return mlir::SymbolTable::lookupNearestSymbolFrom<cir::FuncOp>(
+    return symbolFrom<cir::FuncOp>(
         getGlobal, getGlobal.getNameAttr());
 }
 
@@ -777,13 +798,15 @@ unsigned spawnFirstArgOperand(cir::CallOp op) {
     return spawnEntryOperand(op) + 1;
 }
 
-bool namedByAssembly(ModuleOp module, StringRef symbol) {
-    bool named = false;
-    auto look = [&](Attribute a) { a.walk([&](StringAttr text) { named |= assemblyNames(text.getValue(), symbol); }); };
+std::string assemblyOf(ModuleOp module) {
+    std::string all;
+    auto look = [&](Attribute a) { a.walk([&](StringAttr text) { all += text.getValue().str() + "\n"; }); };
     if (Attribute file = module->getAttr(cir::CIRDialect::getModuleLevelAsmAttrName())) look(file);
     module.walk([&](cir::InlineAsmOp op) { look(op.getAsmStringAttr()); });
-    return named;
+    return all;
 }
+
+bool namedByAssembly(ModuleOp module, StringRef symbol) { return assemblyNames(assemblyOf(module), symbol); }
 
 bool isCQueueRuntime(cir::FuncOp f) { return f && f.getSymName().starts_with("wtc_c_queue_"); }
 
@@ -964,7 +987,7 @@ collectQueueConstructors(ModuleOp module) {
         Value t = traceToRoot(call.getOperand(0));
         Operation *root = nullptr;
         if (auto gg = t.getDefiningOp<cir::GetGlobalOp>())
-            root = SymbolTable::lookupNearestSymbolFrom<cir::GlobalOp>(gg, gg.getNameAttr()).getOperation();
+            root = symbolFrom<cir::GlobalOp>(gg, gg.getNameAttr()).getOperation();
         else if (auto a = t.getDefiningOp<cir::AllocaOp>())
             root = a.getOperation();
         if (root) ctorsOf[root].push_back(call);

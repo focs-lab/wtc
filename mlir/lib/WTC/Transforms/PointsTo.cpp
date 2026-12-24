@@ -1,4 +1,5 @@
 #include "WTC/Transforms/PointsTo.h"
+#include "WTC/AssemblyNames.h"
 #include "WTC/Transforms/ClosedWorld.h"
 #include "WTC/Transforms/LibraryModels.h"
 #include "WTC/Transforms/LiftNames.h"
@@ -61,6 +62,7 @@ private:
     llvm::DenseMap<Operation *, Object> allocas, heaps, functions;
     llvm::DenseMap<Object, Operation *> functionOf;
     llvm::StringMap<Object> globals;
+    std::optional<std::string> assembly;  // the module's, once asked
     std::vector<Object> printed;  // the allocas' and globals' objects, in the module's order
     llvm::DenseSet<std::pair<Operation *, Operation *>> linked;  // indirect call, function
     llvm::DenseMap<Operation *, unsigned> heapsIn;               // a function's heap sites so far
@@ -827,7 +829,7 @@ Node PointsTo::Builder::temporary(Operation *op, Type t) {
 Object PointsTo::Builder::globalObject(StringRef sym) {
     auto it = globals.find(sym);
     if (it != globals.end()) return it->second;
-    auto g = module.lookupSymbol<cir::GlobalOp>(sym);
+    auto g = symbolIn<cir::GlobalOp>(module, sym);
     // A global alias is its aliasee: one object.
     if (g)
         if (auto a = g->getAttrOfType<FlatSymbolRefAttr>("aliasee"); a && a.getValue() != sym) {
@@ -853,9 +855,9 @@ Object PointsTo::Builder::functionObject(cir::FuncOp f) {
 }
 
 Loc PointsTo::Builder::symbolLocation(StringRef sym, ArrayAttr indices) {
-    if (auto f = module.lookupSymbol<cir::FuncOp>(sym)) return s.firstLocation(functionObject(f));
+    if (auto f = symbolIn<cir::FuncOp>(module, sym)) return s.firstLocation(functionObject(f));
     const Object o = globalObject(sym);
-    auto g = module.lookupSymbol<cir::GlobalOp>(sym);
+    auto g = symbolIn<cir::GlobalOp>(module, sym);
     Type t = g ? g.getSymType() : Type();
     int64_t off = 0;
     if (indices)
@@ -934,13 +936,14 @@ void PointsTo::Builder::global(cir::GlobalOp g) {
             // the outside's.
             g.getInitialValue()->walk([&](cir::GlobalViewAttr v) {
                 const StringRef kept = v.getSymbol().getValue();
-                auto fn = module.lookupSymbol<cir::FuncOp>(kept);
+                auto fn = symbolIn<cir::FuncOp>(module, kept);
                 if (fn && (getSemanticKind(fn) != SemanticOpKind::Unknown || isEntryPoint(fn))) return;
                 s.addressOf(handed(why), symbolLocation(kept, ArrayAttr()));
             });
         }
     }
-    if (topologyQuery && namedByAssembly(module, sym)) root(o, "assembly names the global " + sym.str());
+    if (topologyQuery && !assembly) assembly = assemblyOf(module);
+    if (topologyQuery && !assembly->empty() && assemblyNames(*assembly, sym)) root(o, "assembly names the global " + sym.str());
     // The C++ ABI's data, a vtable, a type_info and its name, a VTT, only
     // declared here, is a read-only table of the library's functions and
     // data: no root, and what it holds is the library's.
@@ -1027,7 +1030,7 @@ std::optional<unsigned> PointsTo::Builder::thisArg(cir::FuncOp g) {
 }
 
 int64_t PointsTo::Builder::addressPointOffset(llvm::StringRef sym, int64_t index, int64_t slot) {
-    auto g = module.lookupSymbol<cir::GlobalOp>(sym);
+    auto g = symbolIn<cir::GlobalOp>(module, sym);
     auto r = g ? dyn_cast<cir::RecordType>(g.getSymType()) : cir::RecordType();
     int64_t off = slot * 8;
     if (r && !r.isIncomplete() && unsigned(index) < r.getNumElements()) off += int64_t(memberOffset(r, index));
@@ -1036,7 +1039,7 @@ int64_t PointsTo::Builder::addressPointOffset(llvm::StringRef sym, int64_t index
 
 void PointsTo::Builder::addAddressPoint(llvm::StringRef sym, int64_t off) {
     if (!sym.starts_with("_ZTV") && !sym.starts_with("_ZTC")) return;
-    auto g = module.lookupSymbol<cir::GlobalOp>(sym);
+    auto g = symbolIn<cir::GlobalOp>(module, sym);
     if (!g || g.isDeclaration() || off < 0) return;
     auto &points = addressPoints[globalObject(sym)];
     if (!llvm::is_contained(points, uint64_t(off))) points.push_back(uint64_t(off));
@@ -1600,7 +1603,7 @@ void PointsTo::Builder::exposeFunction(cir::FuncOp g, const std::string &named) 
                 };
                 const bool madeToo = !own(g.getLinkage(), g.getSymName(), false) ||
                                      !llvm::all_of(it->second, [&](StringRef v) {
-                                         auto t = module.lookupSymbol<cir::GlobalOp>(v);
+                                         auto t = symbolIn<cir::GlobalOp>(module, v);
                                          return v.starts_with("_ZTV") && t && own(t.getLinkage(), v, true);
                                      });
                 if (madeToo) {
@@ -1777,7 +1780,7 @@ void PointsTo::Builder::callFunction(cir::FuncOp g, llvm::ArrayRef<Node> args, l
 
 void PointsTo::Builder::callSymbol(StringRef sym, llvm::ArrayRef<Node> args, llvm::ArrayRef<Node> results,
                                    Operation *site, cir::FuncOp f) {
-    cir::FuncOp g = throughAliases(module, module.lookupSymbol<cir::FuncOp>(sym));
+    cir::FuncOp g = throughAliases(module, symbolIn<cir::FuncOp>(module, sym));
     if (!g) return unknown(args, results, where(f), "a function the pass cannot find");
     callFunction(g, args, results, site, f);
 }
@@ -2157,7 +2160,7 @@ void PointsTo::Builder::call(cir::CIRCallOpInterface c, cir::FuncOp f) {
     cir::FuncOp g;
     if (auto cc = dyn_cast<cir::CallOp>(c.getOperation())) g = lookupCallee(cc);
     else if (auto sym = llvm::dyn_cast_if_present<SymbolRefAttr>(c.getCallableForCallee()))
-        g = module.lookupSymbol<cir::FuncOp>(sym.getLeafReference());
+        g = symbolIn<cir::FuncOp>(module, sym.getLeafReference());
     // An alias calls its aliasee, unless the link may replace it.
     g = throughAliases(module, g);
     if (!g) return unknown(args, results, where(f), "a function the pass cannot find");
@@ -2543,7 +2546,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
             s.copy(N(v), handed(where(f) + " throws a value that may point to it, and the handler may be another file's"));
         // The runtime destroys the exception with its destructor.
         if (auto d = op->getAttrOfType<FlatSymbolRefAttr>("dtor"))
-            exposeFunction(throughAliases(module, module.lookupSymbol<cir::FuncOp>(d.getValue())));
+            exposeFunction(throughAliases(module, symbolIn<cir::FuncOp>(module, d.getValue())));
         return;
     }
     if (isa<cir::ResumeOp, cir::ResumeFlatOp>(op)) {
@@ -2577,7 +2580,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
     if (auto gg = dyn_cast<cir::GetGlobalOp>(op)) return s.addressOf(result(), symbolLocation(gg.getName(), ArrayAttr()));
     if (auto vt = dyn_cast<cir::VTableAddrPointOp>(op)) {
         const Object o = globalObject(vt.getName());
-        auto g = module.lookupSymbol<cir::GlobalOp>(vt.getName());
+        auto g = symbolIn<cir::GlobalOp>(module, vt.getName());
         auto r = g ? dyn_cast<cir::RecordType>(g.getSymType()) : cir::RecordType();
         auto ap = vt.getAddressPoint();
         int64_t off = int64_t(ap.getOffset()) * 8;
@@ -2842,7 +2845,7 @@ void PointsTo::Builder::dialectOp(Operation *op, cir::FuncOp f) {
     // that takes them: a pop that returns through a slot takes the slot
     // first (LowerWTCToCIR.cpp).
     auto impl = op->getAttrOfType<FlatSymbolRefAttr>("fallback_impl");
-    if (cir::FuncOp g = impl ? module.lookupSymbol<cir::FuncOp>(impl.getValue()) : cir::FuncOp();
+    if (cir::FuncOp g = impl ? symbolIn<cir::FuncOp>(module, impl.getValue()) : cir::FuncOp();
         g && !g.getBody().empty()) {
         auto pop = dyn_cast<QueuePopOp>(op);
         if (pop && !pop.getArgs().empty() && !pop.getTransfer()) std::swap(args[0], args[1]);
@@ -2915,6 +2918,7 @@ void PointsTo::Builder::queueOperation(llvm::ArrayRef<Node> args, llvm::ArrayRef
 }
 
 void PointsTo::Builder::build() {
+    const SymbolNames names(module);
     // The type filters hold in C++ only: C reads a struct through another
     // with a common initial sequence, and has no member functions.
     if (auto lang = module->getAttr("cir.lang")) {
@@ -2976,7 +2980,7 @@ void PointsTo::Builder::build() {
                             ? dyn_cast<cir::PointerType>(g.getArgument(0).getType())
                             : cir::PointerType();
             auto rec = self ? dyn_cast<cir::RecordType>(self.getPointee()) : cir::RecordType();
-            auto sym = module.lookupSymbol<cir::GlobalOp>(vt.getName());
+            auto sym = symbolIn<cir::GlobalOp>(module, vt.getName());
             if (sym && !sym.isDeclaration()) {
                 auto &storers = vtableStorers[globalObject(vt.getName())];
                 if (!rec) storers.push_back(cir::RecordType()), storers.push_back(cir::RecordType());
@@ -2986,7 +2990,7 @@ void PointsTo::Builder::build() {
         if (auto g = dyn_cast<cir::GlobalOp>(op); g && !g.isDeclaration() && g.getInitialValue() &&
                                                    (g.getSymName().starts_with("_ZTV") || g.getSymName().starts_with("_ZTC")))
             g.getInitialValue()->walk([&](cir::GlobalViewAttr gv) {
-                if (auto f = module.lookupSymbol<cir::FuncOp>(gv.getSymbol().getValue())) {
+                if (auto f = symbolIn<cir::FuncOp>(module, gv.getSymbol().getValue())) {
                     auto &groups = vtablesOf[f.getOperation()];
                     if (!llvm::is_contained(groups, g.getSymName())) groups.push_back(g.getSymName());
                 }
@@ -3823,7 +3827,7 @@ bool PointsTo::Builder::storesDeclared(cir::FuncOp ctor) {
     bool declared = false;
     ctor.getBody().walk([&](Operation *op) {
         if (auto vt = dyn_cast<cir::VTableAddrPointOp>(op)) {
-            auto g = module.lookupSymbol<cir::GlobalOp>(vt.getName());
+            auto g = symbolIn<cir::GlobalOp>(module, vt.getName());
             if (!g || g.isDeclaration()) declared = true;
         } else if (isa<cir::VTTAddrPointOp>(op)) {
             declared = true;
