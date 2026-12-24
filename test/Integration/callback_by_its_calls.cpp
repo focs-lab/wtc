@@ -6,15 +6,15 @@
 // may be out of sight it stays callable from any thread: handed to the C
 // library, which calls it when a thread ends (LIBRARY) or the program does
 // (EXIT), or called by the shim, whose bodies the walk does not enter
-// (SHIM). A callback that captures another (NESTED) could be read and is not:
-// the sets do not tell what a std::function's buffer holds from the type
-// information its manager may put there.
+// (SHIM). For a callback that captures another (NESTED) the sets do not
+// tell what a std::function's buffer holds from the type information its
+// manager may put there; the signature says what calls it.
 //
 // RUN: %wtc_cc -O1 -DKEPT %s -o %t.kept.exe 2>&1 | FileCheck %s --check-prefix=ONE
 // RUN: %t.kept.exe
 // RUN: %wtc_cc -O1 -DTABLE %s -o %t.table.exe 2>&1 | FileCheck %s --check-prefix=ONE
 // RUN: %t.table.exe
-// RUN: %wtc_cc -O1 -DNESTED %s -o %t.nested.exe 2>&1 | FileCheck %s --check-prefix=MANY
+// RUN: %wtc_cc -O1 -DNESTED %s -o %t.nested.exe 2>&1 | FileCheck %s --check-prefix=ONE
 // RUN: %t.nested.exe
 // RUN: %wtc_cc -O1 -DTWICE %s -o %t.twice.exe 2>&1 | FileCheck %s --check-prefix=MANY
 // RUN: %t.twice.exe

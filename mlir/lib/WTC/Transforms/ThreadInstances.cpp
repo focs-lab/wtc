@@ -2187,6 +2187,46 @@ cir::CallOp ThreadInstanceWalk::uniquePointee(cir::CallOp call, Instance *inst, 
     return site;
 }
 
+// The one value stored in a capture, in every run of the function that
+// makes the lambda. The lambda's class is that expression's alone, so
+// whatever object is read, it is one made there or a copy of one.
+bool ThreadInstanceWalk::capturedValue(Value addr, Instance *inst,
+                                       llvm::SmallVectorImpl<std::pair<Value, Instance *>> &out) const {
+    auto gm = addr.getDefiningOp<cir::GetMemberOp>();
+    auto self = gm ? dyn_cast<BlockArgument>(traceToRoot(gm.getAddr())) : BlockArgument();
+    if (!self || self.getArgNumber() != 0 || !inst || self.getOwner() != &inst->func.getBody().front()) return false;
+    // The call operator of a lambda: "...{lambda(int)#1}::operator()", in
+    // the mangled form a closure type (Ul), or one ClangIR numbers ($_).
+    const StringRef n = inst->func.getSymName();
+    if (!(n.contains("clE") && (n.contains("Ul") || n.contains("$_")))) return false;
+    const Type rec = cast<cir::PointerType>(self.getType()).getPointee();
+    cir::StoreOp only;
+    for (cir::GetMemberOp g : membersOf(rec)) {
+        if (g.getIndex() != gm.getIndex()) continue;
+        for (Operation *u : g.getResult().getUsers()) {
+            if (isa<cir::LoadOp>(u)) continue;
+            auto st = dyn_cast<cir::StoreOp>(u);
+            // In a copy or move of the lambda the value is another's.
+            if (st && st.getAddr() == g.getResult())
+                if (auto ld = traceToRoot(st.getValue()).getDefiningOp<cir::LoadOp>())
+                    if (auto from = traceToLocalRoot(ld.getAddr()).getDefiningOp<cir::GetMemberOp>();
+                        from && from.getIndex() == g.getIndex() && from.getAddr().getType() == g.getAddr().getType())
+                        continue;
+            if (!st || st.getAddr() != g.getResult() || only) return false;
+            only = st;
+        }
+    }
+    // Made in a local slot, member by member, and nowhere else.
+    auto made = only ? only.getAddr().getDefiningOp<cir::GetMemberOp>().getAddr().getDefiningOp<cir::AllocaOp>()
+                     : cir::AllocaOp();
+    if (!made) return false;
+    llvm::ArrayRef<Instance *> runs = instancesOf(only->getParentOfType<cir::FuncOp>());
+    if (runs.size() > kMaxStoreInstances) return false;
+    if (runs.empty()) out.push_back({only.getValue(), nullptr});
+    for (Instance *i : runs) out.push_back({only.getValue(), i});
+    return true;
+}
+
 // What a parameter is where no call string says: the operand of every call
 // of its function, each read in every run of the function it is in, or by
 // the same rule where the walk entered none (a constructor that only keeps
@@ -2379,6 +2419,17 @@ Operation *ThreadInstanceWalk::resolveRootImpl(Value v, Instance *inst, unsigned
         if (Value held = threadCapture(at, inst, maker)) {
             if (place) place->handed = true;
             return resolveRootImpl(held, maker, depth + 1, cir::CallOp(), place, many);
+        }
+        // A capture of a lambda called some other way, by a std::function
+        // say: what was stored in it, wherever the lambda was made.
+        {
+            llvm::SmallVector<std::pair<Value, Instance *>, 4> values;
+            if (capturedValue(at, inst, values)) {
+                const size_t before = many ? many->size() : 0;
+                if (place) place->handed = true;
+                if (Operation *root = resolveEach(values, depth, place, many)) return root;
+                if (many && many->size() > before) return nullptr;
+            }
         }
         // Read through a reference that was handed down.
         if (isa<BlockArgument>(at) || (at.getDefiningOp<cir::CallOp>() && !isa<cir::LoadOp>(at.getDefiningOp()))) {
@@ -2964,6 +3015,7 @@ void ThreadInstanceWalk::expand(Instance &inst) {
                                          inst.speculative,
                                          inst.startup && !spawnPrecedes(call.getOperation(), f)})) {
             child->execUnknown = !certainlyMany && (!known || inst.execUnknown);
+            child->perhaps = inst.perhaps || indirectCalls_.contains(call);
             child->countLoop = inst.countLoop;
             child->countLoopInst = inst.countLoopInst;
             child->threadCount = inst.threadCount;
@@ -3040,6 +3092,7 @@ void ThreadInstanceWalk::expand(Instance &inst) {
                 if (Instance *child = addIfRoom({entry, nextThread_++, m, m, call, &inst,
                                                  inst.speculative, false})) {
                     child->execUnknown = !certainlyMany && (!known || inst.execUnknown);
+                    child->perhaps = inst.perhaps;
                     child->countLoop = countingLoop(call.getOperation(), inst, &child->countLoopInst);
                     child->threadCount = child->execCount = inst.execCount * siteCount(call.getOperation(), f);
                 }

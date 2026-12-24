@@ -2286,7 +2286,7 @@ bool QueueOwnershipAnalysisPass::checkDeclared(Operation *root, const RootInfo &
         llvm::SmallSet<unsigned, 4> seen;
         bool certainMany = false;
         for (const Access &a : side->accesses) {
-            if (a.speculative || a.oneOf) continue;
+            if (a.speculative || a.oneOf || (a.inst && a.inst->perhaps)) continue;
             if (a.many) certainMany = true;
             if (seen.insert(a.thread).second) firstOfThread.push_back(&a);
         }
@@ -2356,6 +2356,9 @@ bool QueueOwnershipAnalysisPass::checkDeclared(Operation *root, const RootInfo &
     else if (exclusiveSide)
         w << "the threads that " << exclusiveSide << " are started on different arms of one branch, so "
           << "at most one of them exists, which the count does not tell";
+    else if (auto through = [](const Access &a) { return a.inst && a.inst->perhaps && !a.speculative; };
+             llvm::any_of(info.producers.accesses, through) || llvm::any_of(info.consumers.accesses, through))
+        w << "a function that uses it is called through a pointer, by threads that may call another instead";
     else w << "a thread that uses it is one the module cannot account for (its caller is not visible)";
     noteLocks(w);
     return true;
@@ -2582,6 +2585,99 @@ void QueueOwnershipAnalysisPass::giveEachMakerItsOwn() {
     }
 }
 
+// The signature in "std::function<SIG>::..." or "std::_Function_handler<SIG,
+// F>::...", as the demangler writes it.
+static llvm::StringRef signatureIn(llvm::StringRef name, llvm::StringRef head) {
+    if (!name.consume_front(head)) return {};
+    int depth = 0;
+    for (size_t i = 0; i < name.size(); ++i) {
+        const char c = name[i];
+        if (depth == 0 && (c == ',' || c == '>')) return name.take_front(i);
+        if (c == '<' || c == '(') ++depth;
+        if ((c == '>' && (i == 0 || name[i - 1] != '-')) || c == ')') --depth;
+    }
+    return {};
+}
+
+// Where the points-to sets do not say what calls a function the program
+// keeps in a std::function, its type does: the handler of a callable for
+// one signature has its address taken by std::function's constructor and
+// assignment alone, and is called by the call operator of a std::function
+// of that signature and nothing else. So it runs on the threads that call
+// one, and not on any. A library with no body here that takes a
+// std::function of the signature may call it itself.
+static void addStdFunctionCalls(ModuleOp module, PointsTo::CallTargets &calls) {
+    llvm::DenseSet<Operation *> known;
+    for (auto &[call, fns] : calls)
+        for (Operation *f : fns) known.insert(f);
+    std::map<std::string, llvm::SmallVector<cir::CallOp, 2>> callers;
+    std::map<std::string, llvm::SmallVector<cir::FuncOp, 4>> handlers;
+    for (cir::FuncOp f : module.getOps<cir::FuncOp>()) {
+        if (f.getBody().empty()) continue;
+        const llvm::StringRef n = f.getSymName();
+        if (n.starts_with("_ZNKSt8functionI") && n.contains("EEclE")) {
+            const std::string sig = signatureIn(llvm::demangle(n.str()), "std::function<").str();
+            if (!sig.empty())
+                f.walk([&](cir::CallOp c) {
+                    if (c.isIndirect()) callers[sig].push_back(c);
+                });
+        } else if (n.starts_with("_ZNSt17_Function_handlerI") && n.contains("E9_M_invokeE") && !known.contains(f)) {
+            std::string d = llvm::demangle(n.str());
+            const std::string head = "std::_Function_handler<";
+            const size_t at = d.find(head);   // after what it returns, for one written so
+            const std::string sig =
+                at == std::string::npos ? "" : signatureIn(llvm::StringRef(d).substr(at), head).str();
+            if (!sig.empty()) handlers[sig].push_back(f);
+        }
+    }
+    if (handlers.empty()) return;
+    // A handler named anywhere but in std::function's own functions, and
+    // the signatures a function with no body here takes one of.
+    llvm::DenseSet<Operation *> elsewhere;
+    if (auto uses = SymbolTable::getSymbolUses(&module.getBodyRegion()))
+        for (const SymbolTable::SymbolUse &use : *uses) {
+            const llvm::StringRef to = use.getSymbolRef().getRootReference().getValue();
+            if (!to.starts_with("_ZNSt17_Function_handlerI")) continue;
+            auto in = use.getUser()->getParentOfType<cir::FuncOp>();
+            if (!in || !in.getSymName().starts_with("_ZNSt8functionI"))
+                if (auto f = symbolIn<cir::FuncOp>(module, to)) elsewhere.insert(f);
+        }
+    llvm::StringSet<> handedOut;
+    llvm::DenseSet<Type> looked;
+    std::function<void(Type)> look = [&](Type t) {
+        while (true) {
+            if (auto p = dyn_cast<cir::PointerType>(t)) t = p.getPointee();
+            else if (auto a = dyn_cast<cir::ArrayType>(t)) t = a.getElementType();
+            else break;
+        }
+        auto r = dyn_cast<cir::RecordType>(t);
+        if (!r || !looked.insert(r).second || r.isIncomplete()) return;
+        if (r.getName()) {
+            const std::string name = r.getName().getValue().str();
+            if (llvm::StringRef sig = signatureIn(name, "std::function<"); !sig.empty()) handedOut.insert(sig);
+        }
+        for (Type m : r.getMembers()) look(m);
+    };
+    module.walk([&](cir::CallOp c) {
+        cir::FuncOp f = lookupCallee(c);
+        if (!f || !f.getBody().empty() || touchesOnlyItsArguments(f)) return;
+        // What is deleted is not called.
+        if (f.getSymName().starts_with("_ZdlPv") || f.getSymName().starts_with("_ZdaPv")) return;
+        for (Type t : f.getFunctionType().getInputs()) look(t);
+    });
+    for (auto &[sig, fns] : handlers) {
+        auto by = callers.find(sig);
+        if (by == callers.end() || handedOut.contains(sig)) continue;
+        for (cir::FuncOp f : fns) {
+            if (elsewhere.contains(f)) continue;
+            for (cir::CallOp c : by->second)
+                if (auto pt = dyn_cast<cir::PointerType>(c->getOperand(0).getType());
+                    pt && pt.getPointee() == f.getFunctionType())
+                    calls[c].push_back(f);
+        }
+    }
+}
+
 void QueueOwnershipAnalysisPass::runOnOperation() {
     module = getOperation();
     namedQueues.clear();
@@ -2689,14 +2785,19 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
     // know every call of it (a std::function a class keeps and calls). They
     // are asked only where one reaches a queue. A trial walk finds the calls
     // the walk does not enter; what they reach stays callable from anywhere.
+    // The sets are asked of a whole program. What a std::function's type says
+    // holds beside a library too, which knows none of the program's; not
+    // beside another file of the program, which may call one it is handed.
     bool callbacks = false;
-    if (wholeProgram)
+    if (wholeProgram || callersKnown)
         module.walk([&](cir::FuncOp f) {
             callbacks |= !f.getBody().empty() && getSemanticKind(f) == SemanticOpKind::Unknown &&
                          walk.isAddressTaken(f) && relevant(f);
         });
     if (callbacks) {
-        PointsTo::CallTargets calls = pointsTo().calledOnlyHere();
+        PointsTo::CallTargets calls;
+        if (wholeProgram) calls = pointsTo().calledOnlyHere();
+        addStdFunctionCalls(module, calls);
         while (!calls.empty()) {
             ThreadInstanceWalk trial(module, relevant);
             self = &trial;

@@ -115,6 +115,10 @@ struct Instance {
     // global constructors, and for every instance with a parent, whose
     // multiplicity comes from its chain.
     const char *manyRoot = nullptr;
+    // True when the chain passes a call through a pointer, whose target is
+    // one the call may have: enough to count the thread, not to say that it
+    // certainly gets here.
+    bool perhaps = false;
     // For a thread started by a spawn that runs once in each iteration of a
     // counted loop (countedLoop in Utils.h), with nothing else repeating
     // around it, in an instance that runs once: that loop. The thread then
@@ -617,6 +621,8 @@ private:
     cir::CallOp uniquePointee(cir::CallOp call, Instance *inst, unsigned depth) const;
     llvm::ArrayRef<cir::GetMemberOp> membersOf(Type record) const;
     mutable llvm::DenseMap<Type, bool> reseated_;
+    bool capturedValue(Value addr, Instance *inst,
+                       llvm::SmallVectorImpl<std::pair<Value, Instance *>> &out) const;
     bool everyArgument(BlockArgument arg, llvm::function_ref<bool(Value, Instance *)> each) const;
     bool throughReference(Value at, Instance *inst, unsigned depth,
                           llvm::SmallVectorImpl<std::pair<Value, Instance *>> &out) const;
