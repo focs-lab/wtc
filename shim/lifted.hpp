@@ -3,15 +3,54 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <mutex>
 #include <new>
+#include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "bounded.hpp"
 #include "queue.hpp"
 
 namespace wtc {
+
+// Whether assigning over a T, and destroying one, runs code of the
+// library's only, whatever the T holds: then it pops from no queue.
+template <class T>
+struct library_only : std::is_trivially_copyable<T> {};
+template <class C>
+struct library_only<std::basic_string<C>> : std::true_type {};
+template <class T>
+struct library_only<std::vector<T>> : library_only<T> {};
+template <class T>
+struct library_only<std::unique_ptr<T>> : library_only<T> {};
+
+// A pop of a lifted queue. wtc::queue moves the element into `out` while
+// it holds the cell, and asks that what the assignment runs, the old
+// element's destructor among it, pop from no wtc::queue
+// (runtime/hazard.hpp, kPopSlot): a program written for it can keep to
+// that. The original's could pop from another of its queues there, each
+// under its own mutex, so here the element leaves the queue first, and is
+// assigned once the pop is done with the cell. `pop(o)` is the queue's.
+template <class T, class Pop>
+[[gnu::always_inline]] inline bool pop_then_assign(T& out, Pop&& pop) {
+    if constexpr (library_only<T>::value || !std::is_default_constructible_v<T>) {
+        return pop(out);
+    } else if constexpr (sizeof(T) > 4096) {
+        // Too large to count on a second one's room on the stack.
+        const std::unique_ptr<T> taken(new T);
+        if (!pop(*taken)) return false;
+        rt::move_out<T>(out, std::move(*taken));
+        return true;
+    } else {
+        T taken;
+        if (!pop(taken)) return false;
+        rt::move_out<T>(out, std::move(taken));
+        return true;
+    }
+}
 
 // The queue the compiler puts in place of a class the program wrote
 // itself: a standard container under a mutex, with condition variables to
@@ -87,7 +126,7 @@ struct lifted {
     // The element is moved out. Used for a class that copies it out only
     // when copy_ok(), where the two are the same.
     [[clang::annotate("wtc_queue_try_pop_into"), clang::annotate("wtc_lifted_try_pop_move")]]
-    static bool try_pop(C* at, T& out) { return get(at)->try_pop(out); }
+    static bool try_pop(C* at, T& out) { return pop_then_assign(out, [&](T& o) { return get(at)->try_pop(o); }); }
 
     // The original's "wait until not empty [or stopped]; take the front":
     // an element, after waiting for as long as there is none; false only
@@ -95,7 +134,7 @@ struct lifted {
     // flag never makes it, and which is the original's "if empty, return
     // false" after a wait for "not empty or stopped".
     [[clang::annotate("wtc_queue_pop_wait"), clang::annotate("wtc_lifted_pop_wait_move")]]
-    static bool pop_wait(C* at, T& out) { return get(at)->pop_wait(out); }
+    static bool pop_wait(C* at, T& out) { return pop_then_assign(out, [&](T& o) { return get(at)->pop_wait(o); }); }
 
     // The original's "set the stop flag under the mutex, wake every waiter".
     [[clang::annotate("wtc_lifted_close")]]

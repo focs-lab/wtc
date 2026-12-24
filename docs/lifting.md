@@ -92,10 +92,19 @@ Known differences, outside the contract:
   throw out of a push or a pop. The substitute's allocation failure, and
   an element's move that throws out of a pop, or into a bounded ring, end
   the program (`shim/queue.hpp`, `runtime/element.hpp`).
+- **An element that cannot be made empty** (no default constructor) is
+  assigned to the pop's destination while the queue holds its cell, and
+  what the assignment runs, the old element's destructor among it, must
+  pop from no lifted queue (`shim/lifted.hpp`, `pop_then_assign`). Any
+  other element's may, as the original's could.
 - **Element lifetimes.** The substitute moves an element a different
   number of times than the container did, and frees its own memory on its
   own schedule. A program whose element's constructors or destructor have
-  effects it observes (a count of moves, a log line per copy) can tell.
+  effects it observes (a count of moves, a log line per copy) can tell. A
+  pop may make an empty element first, by the default constructor, which
+  the original did not run there.
+  A push holds the element on the pushing thread's stack for a moment,
+  which one of megabytes may not have room for.
 - **The mutex of the queue is no lock of the element's.** The original ran
   the element's moves, copies and destruction with the mutex held. State
   they share (a static count the assignment keeps, a reference count that
