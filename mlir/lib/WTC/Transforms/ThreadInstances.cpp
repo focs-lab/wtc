@@ -2602,6 +2602,45 @@ void ThreadInstanceWalk::expand(Instance &inst) {
     });
 }
 
+bool ThreadInstanceWalk::isDead(cir::FuncOp f) {
+    if (!mayBeCalled_) return false;
+    if (!live_) {
+        live_.emplace();
+        llvm::SmallVector<Operation *, 64> work;
+        auto mark = [&](Operation *o) {
+            if (o && live_->insert(o).second) work.push_back(o);
+        };
+        // Every reference to a symbol counts, a call or not, by the function
+        // it is in; one outside any function (a vtable, a table of handlers,
+        // llvm.used) is live, whether or not anything reads it.
+        SymbolTable symbols(module_);
+        llvm::DenseMap<Operation *, llvm::SmallVector<Operation *, 4>> refers;
+        if (auto uses = SymbolTable::getSymbolUses(&module_.getBodyRegion()))
+            for (const SymbolTable::SymbolUse &use : *uses) {
+                Operation *to = symbols.lookup(use.getSymbolRef().getRootReference());
+                if (!isa_and_nonnull<cir::FuncOp>(to)) continue;
+                Operation *user = use.getUser();
+                Operation *in = isa<cir::FuncOp>(user) ? user : user->getParentOfType<cir::FuncOp>().getOperation();
+                if (in) refers[in].push_back(to);
+                else mark(to);
+            }
+        for (llvm::StringRef list : {"cir.global_ctors", "cir.global_dtors"})
+            if (auto a = module_->getAttrOfType<ArrayAttr>(list))
+                for (Attribute x : a) {
+                    if (auto c = dyn_cast<cir::GlobalCtorAttr>(x)) mark(symbols.lookup(c.getName()));
+                    if (auto d = dyn_cast<cir::GlobalDtorAttr>(x)) mark(symbols.lookup(d.getName()));
+                }
+        for (cir::FuncOp g : module_.getOps<cir::FuncOp>())
+            if (g.getSymName() == "main" || g->hasAttr("section") || mayBeCalled_(g)) mark(g);
+        while (!work.empty()) {
+            Operation *o = work.pop_back_val();
+            if (auto it = refers.find(o); it != refers.end())
+                for (Operation *to : it->second) mark(to);
+        }
+    }
+    return !live_->contains(f);
+}
+
 void ThreadInstanceWalk::addOrphanRoots() {
     // Externally visible functions with a body that nothing here calls may
     // be called by another translation unit, on any thread. "Nothing here
@@ -2641,6 +2680,7 @@ void ThreadInstanceWalk::addOrphanRoots() {
             return;
         const bool orphan = !accounted.count(f.getOperation());
         if (!orphan && !(callableElsewhere_ && callableElsewhere_(f))) return;
+        if (orphan && isDead(f)) return;
         if (!relevant_(f)) return;
         if (Instance *root = addIfRoom({f, nextThread_++, Mult::Many, Mult::Many, nullptr, nullptr, true, false}))
             root->manyRoot = orphan ? "nothing in this translation unit calls it"

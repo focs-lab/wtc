@@ -20,7 +20,8 @@
 // Roots of the walk: main; the functions global constructors run (on the
 // main thread, once); every function whose address is taken other than as a
 // spawn entry, which may be called from any thread any number of times; any
-// remaining externally visible function nobody in this module calls; and,
+// remaining externally visible function nobody in this module calls (unless
+// the client says no other code may call it, setUncalledDead); and,
 // when the client says another translation unit may call it
 // (setCallableElsewhere), an externally visible function this one calls as
 // well. Each of the last three stands for any number of threads the module
@@ -211,6 +212,15 @@ public:
     void setCallableElsewhere(std::function<bool(cir::FuncOp)> calledElsewhere) {
         callableElsewhere_ = std::move(calledElsewhere);
     }
+
+    // The module is the whole program but for what `mayBeCalled` answers
+    // for: a function that nothing live refers to (main, what runs before
+    // and after it, global data, a function that may be called from outside,
+    // and whatever any of them refers to) never runs, and is no root for any
+    // thread. Set before run(); without it such a function may run on any.
+    void setUncalledDead(std::function<bool(cir::FuncOp)> mayBeCalled) { mayBeCalled_ = std::move(mayBeCalled); }
+    // Whether a function never runs, as just said; false without it.
+    bool isDead(cir::FuncOp f);
 
     // The functions only the module's own indirect calls call, by those calls
     // (PointsTo::calledOnlyHere): each runs where they are, on their threads,
@@ -524,6 +534,8 @@ private:
     ModuleOp module_;
     llvm::function_ref<bool(cir::FuncOp)> relevant_;
     std::function<bool(cir::FuncOp)> callableElsewhere_;
+    std::function<bool(cir::FuncOp)> mayBeCalled_;
+    std::optional<llvm::DenseSet<Operation *>> live_;   // made when first asked
     ListedFn listed_;
     mutable llvm::DenseMap<Value, bool> listedAt_;   // what it said, by the address
     bool onlyListed(Value at, llvm::ArrayRef<Value> stored, llvm::ArrayRef<Attribute> constants = {}) const {

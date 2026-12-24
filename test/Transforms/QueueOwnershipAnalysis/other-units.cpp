@@ -12,8 +12,10 @@
 // CLOSED for a symbol they do not name). A unit without main is not the
 // program, and shares every external symbol unasked (MANY), unless
 // named-elsewhere lists what the rest of the program names. A function
-// with external linkage that nothing here calls counts many threads in
-// either case (ORPHAN).
+// with external linkage that nothing here calls never runs in a whole
+// program, and is any number of threads' in a unit of a larger one, or
+// where another file names it (ORPHAN); so it is where a file is missing, or
+// the program loads code.
 //
 // RUN: %clangxx -std=c++17 -I%shim -fclangir -emit-cir %s -DEXTERNAL_QUEUE -o %t.extq.cir
 // RUN: wtc-opt %t.extq.cir --lift-cir-to-wtc --queue-ownership-analysis -o /dev/null 2>&1 | FileCheck %s --check-prefix=CLOSED
@@ -49,7 +51,16 @@
 // RUN: wtc-opt %t.nomain.cir --lift-cir-to-wtc --queue-ownership-analysis=named-elsewhere=%t.names-produce -o /dev/null 2>&1 | FileCheck %s --check-prefix=MANY
 //
 // RUN: %clangxx -std=c++17 -I%shim -fclangir -emit-cir %s -DORPHAN -o %t.orphan.cir
-// RUN: wtc-opt %t.orphan.cir --lift-cir-to-wtc --queue-ownership-analysis -o /dev/null 2>&1 | FileCheck %s --check-prefix=ORPHAN
+// RUN: wtc-opt %t.orphan.cir --lift-cir-to-wtc --queue-ownership-analysis -o /dev/null 2>&1 | FileCheck %s --check-prefix=CLOSED
+// RUN: wtc-opt %t.orphan.cir --lift-cir-to-wtc --queue-ownership-analysis=named-elsewhere=%t.names-other -o /dev/null 2>&1 | FileCheck %s --check-prefix=CLOSED
+// RUN: wtc-opt %t.orphan.cir --lift-cir-to-wtc --queue-ownership-analysis=other-libraries=ssl -o /dev/null 2>&1 | FileCheck %s --check-prefix=CLOSED
+// RUN: echo _Z12produce_morev > %t.names-more
+// RUN: wtc-opt %t.orphan.cir --lift-cir-to-wtc --queue-ownership-analysis=named-elsewhere=%t.names-more -o /dev/null 2>&1 | FileCheck %s --check-prefix=ORPHAN
+// RUN: wtc-opt %t.orphan.cir --lift-cir-to-wtc --queue-ownership-analysis=open-world=true -o /dev/null 2>&1 | FileCheck %s --check-prefix=MANY
+// RUN: %clangxx -std=c++17 -I%shim -fclangir -emit-cir %s -DORPHAN -DLOADS -o %t.loads.cir
+// RUN: wtc-opt %t.loads.cir --lift-cir-to-wtc --queue-ownership-analysis -o /dev/null 2>&1 | FileCheck %s --check-prefix=ORPHAN
+// RUN: %clangxx -std=c++17 -I%shim -fclangir -emit-cir %s -DORPHAN -DMISSING_FILE -o %t.file.cir
+// RUN: wtc-opt %t.file.cir --lift-cir-to-wtc --queue-ownership-analysis -o /dev/null 2>&1 | FileCheck %s --check-prefix=ORPHAN
 //
 // RUN: not wtc-opt %t.called.cir --lift-cir-to-wtc --queue-ownership-analysis=named-elsewhere=%t.missing -o /dev/null 2>&1 | FileCheck %s --check-prefix=MISSING
 //
@@ -103,6 +114,13 @@ static void producer() { for (int i = 0; i < 100; ++i) q.push(i); }
 
 #if defined(ORPHAN)
 void produce_more() { q.push(-1); }   // called from nowhere in this file
+#endif
+#if defined(LOADS)
+extern "C" void* dlopen(const char*, int);
+void* plugin = dlopen("plugin.so", 1);
+#elif defined(MISSING_FILE)
+int elsewhere();
+int from_elsewhere = elsewhere();
 #endif
 
 static int run() {

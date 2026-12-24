@@ -742,7 +742,10 @@ private:
     // What shows that there is other code of the program's, or none: a file
     // linked with it or not known, a symbol no library defines, a file loaded
     // while the program runs, assembly that names a symbol of this module.
-    std::optional<std::string> otherCode();
+    // With `callsOnly`, what may call a function of the module by its name:
+    // not a library, which knows none (docs/lifting.md, "The contract"), nor
+    // the files listed in named-elsewhere, whose names are known.
+    std::optional<std::string> otherCode(bool callsOnly = false);
     bool openWorld = false;
     std::string openWorldWhy;
     llvm::StringSet<> namedElsewhere;
@@ -1850,7 +1853,7 @@ void QueueOwnershipAnalysisPass::poisonUnreachedOps() {
             return l == cir::GlobalLinkageKind::InternalLinkage || l == cir::GlobalLinkageKind::PrivateLinkage;
         };
         if (f && !f.getBody().empty() &&
-            (!own(f.getLinkage()) || f.getGlobalCtorPriority() || f.getGlobalDtorPriority() ||
+            ((!own(f.getLinkage()) && !walk->isDead(f)) || f.getGlobalCtorPriority() || f.getGlobalDtorPriority() ||
              !walk->instancesOf(f).empty()))
             mark(name);
         if (g && !own(g.getLinkage())) mark(name);
@@ -2002,13 +2005,13 @@ bool QueueOwnershipAnalysisPass::visibleElsewhere(Operation *symbol, std::string
     return false;
 }
 
-std::optional<std::string> QueueOwnershipAnalysisPass::otherCode() {
+std::optional<std::string> QueueOwnershipAnalysisPass::otherCode(bool callsOnly) {
     if (openWorld) return openWorldWhy;
-    if (!namedElsewhereFile.empty()) return std::string("other files are linked with it");
+    if (!callsOnly && !namedElsewhereFile.empty()) return std::string("other files are linked with it");
     // A library of the program's choice may load a plugin, however the
     // plugin then gets at a queue. Those of C and C++ load none (or none that
     // knows of queues: a character set, a name service) but by dlopen.
-    if (!otherLibraries.empty()) return "a library it is linked with may load code (" + otherLibraries + ")";
+    if (!callsOnly && !otherLibraries.empty()) return "a library it is linked with may load code (" + otherLibraries + ")";
     RuntimeFiles runtime;
     std::string assembly;
     auto look = [&](Attribute a) { a.walk([&](StringAttr text) { assembly += text.getValue().str() + "\n"; }); };
@@ -2036,6 +2039,7 @@ std::optional<std::string> QueueOwnershipAnalysisPass::otherCode() {
                              n.starts_with("_ZTTNSt") || (n.starts_with("_ZTI") && n.size() <= 6);
         const bool librarys = f ? certainlyLibrary(f) || runtime.contains(f)
                                 : abiData || n.starts_with("__") || systemCode(g.getLoc());
+        if (callsOnly && (!otherLibraries.empty() || namedElsewhere.contains(n))) continue;
         if (!librarys) return "no file here defines " + llvm::demangle(n.str());
     }
     return std::nullopt;
@@ -2603,6 +2607,11 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
                (visibleElsewhere(f) || replacesLibrarys(f));
     };
     walk.setCallableElsewhere(callableElsewhere);
+    // Where all the code that may call a function by its name is known, one
+    // that nothing live refers to never runs.
+    const bool callersKnown = !otherCode(/*callsOnly=*/true);
+    auto mayBeCalled = [this](cir::FuncOp f) { return visibleElsewhere(f) || replacesLibrarys(f); };
+    if (callersKnown) walk.setUncalledDead(mayBeCalled);
     // A pointer read from memory is one of those the walk saw stored there
     // only if the points-to sets know of no other.
     const std::optional<std::string> other = otherCode();
@@ -2634,6 +2643,7 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
             ThreadInstanceWalk trial(module, relevant);
             self = &trial;
             trial.setCallableElsewhere(callableElsewhere);
+            if (callersKnown) trial.setUncalledDead(mayBeCalled);
             trial.setIndirectCalls(calls);
             trial.run([](Instance &) {}, [](cir::FuncOp) {});
             const llvm::DenseSet<Operation *> lost = trial.calledOutOfSight();

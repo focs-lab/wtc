@@ -140,6 +140,17 @@ assumes of the others, and what it now enforces
   linkage returns or writes through a parameter. A function with external
   linkage another unit may call is a root standing for any number of
   threads, as an orphan is, even when this unit calls it too.
+- *Uncalled in a whole program.* Where every file that may call a function
+  by its name is known (a program with `main`, its other files listed, no
+  file missing, no `dlopen` or `dlsym`, no assembly that names it), a
+  function that nothing live refers to never runs, and neither do those only
+  it calls: they are no root, and no thread's (since 24 Dec 2026; before,
+  each stood for any number of threads). Live is what `main`, the global
+  constructors and destructors, all global data (vtables, tables of
+  pointers, `used`), a function with a section of its own and one another
+  file names refer to, at any remove, by a call or not. So a verdict is
+  about this program: a library checked through a small driver is checked
+  for what the driver calls, and `open-world=true` asks about every caller.
 - *Assumed.* A unit with `main`, linked with nothing but the libraries of
   C, C++ and the compiler, is the whole program: no other file names its
   globals or calls its functions, and a library, which has no operation on a

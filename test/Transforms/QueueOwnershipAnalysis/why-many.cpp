@@ -7,7 +7,8 @@
 // account.
 //
 // RUN: %clangxx -std=c++17 -I%shim -fclangir -emit-cir %s -o %t.cir
-// RUN: wtc-opt %t.cir --lift-cir-to-wtc --queue-ownership-analysis -o /dev/null 2>%t.remarks
+// RUN: echo _Z14start_externalv > %t.names
+// RUN: wtc-opt %t.cir --lift-cir-to-wtc --queue-ownership-analysis=named-elsewhere=%t.names -o /dev/null 2>%t.remarks
 // RUN: FileCheck %s < %t.remarks
 // RUN: FileCheck %s --check-prefix=SINGLE < %t.remarks
 //
