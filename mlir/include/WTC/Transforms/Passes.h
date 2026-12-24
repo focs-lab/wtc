@@ -20,6 +20,7 @@ namespace mlir::wtc {
     void registerWTCDelegateSectionsPass();
     void registerWTCPointsToPass();
     void registerWTCPathReportPass();
+    void registerWTCFusePass();
 }
 
 #endif

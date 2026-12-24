@@ -737,8 +737,13 @@ private:
     Option<bool> fusionReport{*this, "fusion-report", llvm::cl::init(false),
                               llvm::cl::desc("For every queue, say what is in the way of running its consumer on "
                                              "its producer's thread")};
+    Option<std::string> fuseQueue{*this, "fuse", llvm::cl::init(""),
+                                  llvm::cl::desc("Mark the queue whose name in the fusion report has this in it for "
+                                                 "--wtc-fuse, or say why its consumer cannot be fused")};
     // The queues as the fusion report reads them, while the walk lives.
-    void reportFusions(const llvm::DenseMap<Key, Topology> &verdictOf);
+    // False where --fuse asks for what cannot be done.
+    bool reportFusions(const llvm::DenseMap<Key, Topology> &verdictOf);
+    bool markFused(const FusionQueue &q, const FusionAnswer &answer);
     Option<bool> explain{*this, "explain", llvm::cl::init(false),
                          llvm::cl::desc("Print what the points-to analysis did")};
     ClosedWorld world;
@@ -2442,7 +2447,50 @@ void QueueOwnershipAnalysisPass::reportFacts(const llvm::DenseMap<Key, Topology>
     d.attachNote(at) << "a queue is destroyed after its last use, also by a thread that is never joined";
 }
 
-void QueueOwnershipAnalysisPass::reportFusions(const llvm::DenseMap<Key, Topology> &verdictOf) {
+// The calls --wtc-fuse rewrites get an attribute each. What it rests on
+// (runtime/fuse.hpp) is asked here.
+bool QueueOwnershipAnalysisPass::markFused(const FusionQueue &q, const FusionAnswer &answer) {
+    std::string why;
+    Operation *at = q.at;
+    if (!q.known) why = "which threads push and pop is not known";
+    else if (q.several) why = "several queues are made there, and counted as one";
+    else if (answer.inTheWay) why = "the report above says what is in the way";
+    else if (q.producers != 1 || q.consumers != 1)
+        why = "it takes one thread that pushes and one that pops, and there may be others";
+    else if (!q.spawn) why = "its consumer is not started by one std::thread at one place";
+    for (auto *side : {&q.pushes, &q.pops})
+        for (const FusionAccess &a : *side) {
+            if (!why.empty()) break;
+            auto pop = dyn_cast<QueuePopOp>(a.op);
+            auto push = dyn_cast<QueuePushOp>(a.op);
+            if (!isa<cir::CallOp>(a.op) &&
+                (!ownQueue(a.op) || !(push || pop) || (push && (push.getBounded() || push.getBatch())) ||
+                 (pop && (pop.getWait() || pop.getBounded() || pop.getBatch() || !pop.getTransfer() || !pop.getValue()))))
+                why = "of the operations of a wtc::queue only push and try_pop(T&) can be", at = a.op;
+            else if (libraryOp(a.op).viaMbuf != MbufFree::None) why = "it is a pool";
+            else if (auto r = opRoots.find(a.op); r != opRoots.end() && (r->second.size() != 1 || poisonedOps.contains(a.op)))
+                why = "an operation serves another queue too", at = a.op;
+            // One that is perhaps not come to is this queue's where it is.
+            else if (!a.certain && !a.perhaps) why = "an operation may be on another queue", at = a.op;
+        }
+    if (why.empty() && !answer.refused.empty()) why = answer.refused, at = answer.refusedAt;
+    if (!why.empty()) {
+        auto d = module.emitError() << "wtc: fuse: the consumer of queue " << q.label << " cannot be fused: " << why;
+        d.attachNote(at->getLoc()) << "here";
+        return false;
+    }
+    auto mark = [&](Operation *op, llvm::StringRef what) { op->setAttr(kFuseAttrName, StringAttr::get(&getContext(), what)); };
+    for (const FusionAccess &a : q.pushes) mark(a.op, "push");
+    const auto queue = TypeAttr::get(answer.queue ? answer.queue : cir::VoidType::get(&getContext()));
+    for (const FusionAccess &a : q.pops) mark(a.op, "pop"), a.op->setAttr(kFuseQueueAttrName, queue);
+    for (Operation *op : answer.looks) mark(op, "look"), op->setAttr(kFuseQueueAttrName, queue);
+    for (Operation *op : answer.rounds) mark(op, "round");
+    for (Operation *op : answer.guards) mark(op, "guard");
+    mark(q.spawn, answer.stays ? "spawn-stays" : "spawn");
+    return true;
+}
+
+bool QueueOwnershipAnalysisPass::reportFusions(const llvm::DenseMap<Key, Topology> &verdictOf) {
     std::vector<FusionQueue> queues;
     for (auto &[key, info] : roots) {
         FusionQueue q;
@@ -2460,15 +2508,41 @@ void QueueOwnershipAnalysisPass::reportFusions(const llvm::DenseMap<Key, Topolog
                 const Instance *i = a.inst;
                 for (; i->parent && i->parent->thread == i->thread && i->site; i = i->parent)
                     f.chain.push_back(i->site);
+                // The std::thread made in the program's own code: the
+                // library's constructor may serve several.
+                if (side == &info.consumers && i->parent && i->site) {
+                    cir::FuncOp starts = lookupCallee(i->site);
+                    if (starts && starts.getSymName().contains("6thread15_M_start_thread")) {
+                        cir::CallOp at = i->site;
+                        const Instance *in = i->parent;
+                        while (in && isSystemFunction(in->func) && in->site) at = in->site, in = in->parent;
+                        if (in && !isSystemFunction(in->func) && walk->siteRunsOnce(at)) q.spawn = at;
+                    }
+                }
                 f.entry = i->func;
                 f.certain = !a.speculative && !a.oneOf && !a.inst->perhaps;
+                f.perhaps = !a.speculative && !a.oneOf && a.inst->perhaps;
                 to->push_back(std::move(f));
             }
         queues.push_back(std::move(q));
     }
-    if (queues.empty()) return;
     PathFields fields(module);
-    for (size_t i = 0; i < queues.size(); ++i) reportFusion(module, queues, i, fields);
+    std::vector<std::pair<size_t, FusionAnswer>> asked;
+    for (size_t i = 0; i < queues.size(); ++i) {
+        const llvm::StringRef label(queues[i].label);
+        const bool it = !fuseQueue.empty() &&
+                        (label.contains(fuseQueue) ||
+                         (label.starts_with("@") && ("@" + llvm::demangle(label.drop_front().str())).find(fuseQueue) != std::string::npos));
+        if (!fusionReport && !it) continue;
+        FusionAnswer a = reportFusion(module, queues, i, fields, it);
+        if (it) asked.push_back({i, std::move(a)});
+    }
+    if (fuseQueue.empty()) return true;
+    if (asked.size() == 1) return markFused(queues[asked[0].first], asked[0].second);
+    auto d = module.emitError() << "wtc: fuse: " << (asked.empty() ? "no queue's name has " : "several queues' names have ")
+                                << fuseQueue.getValue() << " in it";
+    for (const FusionQueue &q : queues) d.attachNote(q.at->getLoc()) << "queue " << q.label;
+    return false;
 }
 
 void QueueOwnershipAnalysisPass::writeVerdicts(bool capExceeded) {
@@ -2602,7 +2676,7 @@ void QueueOwnershipAnalysisPass::writeVerdicts(bool capExceeded) {
     }
     if (!contractsHold) signalPassFailure();
     if (factsReport) reportFacts(verdictOf);
-    if (fusionReport) reportFusions(verdictOf);
+    if ((fusionReport || !fuseQueue.empty()) && !reportFusions(verdictOf)) signalPassFailure();
 
     // Each operation gets the meet over every queue it may act on; a
     // library's calls stay as the program wrote them.

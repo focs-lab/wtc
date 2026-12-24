@@ -37,6 +37,9 @@ struct FusionAccess {
     cir::FuncOp entry;
     // The thread certainly exists and certainly gets here, at this queue.
     bool certain = false;
+    // Certain but for a call through a pointer on the way, which may call
+    // another function.
+    bool perhaps = false;
 };
 
 struct FusionQueue {
@@ -48,10 +51,57 @@ struct FusionQueue {
     // One allocation makes several of them, or all of a class count as one:
     // the counts are of all together.
     bool several = false;
+    // The call in the program's own code that starts the consumer's
+    // std::thread, where it runs once; null otherwise.
+    Operation *spawn = nullptr;
 };
 
-// Reports on queues[i]; the others are what the producer's thread may be
+// What --fuse asks of a queue the report has looked at.
+struct FusionAnswer {
+    unsigned inTheWay = 0;
+    // What the runtime cannot make good, in words, and where: the consumer
+    // names what belongs to its thread, holds a lock where it may change
+    // threads, or takes one the producer may hold (runtime/fuse.hpp).
+    std::string refused;
+    Operation *refusedAt = nullptr;
+    // What else the consumer does to the queue: asks whether it is empty,
+    // or reads a member of it.
+    llvm::SmallVector<Operation *> looks;
+    // The consumer's loops that may be waits, and the labels and functions it
+    // comes back to: there it may be asked to go to its own thread.
+    llvm::SmallVector<Operation *> rounds;
+    // It calls code of another object, which may keep things of the thread it
+    // is called on: it is not asked to.
+    bool stays = false;
+    // What it does to other queues of WTC's own. Their code may be in the
+    // midst of something of its thread's.
+    llvm::SmallVector<Operation *> guards;
+    Type queue;  // the queue's class
+};
+
+// The queues an operation reaches, of the class `queue`: by the address
+// itself, that of a base or a member of it.
+llvm::SmallVector<Value, 2> queuesReached(Operation *op, Type queue);
+
+// How a call on the queue says whether it found something.
+struct FusionAsk {
+    // What it returns, as a truth, or its contrary; a number of elements.
+    enum Kind { Unsaid, True, False, Count, Optional } kind = Unsaid;
+    bool stays = false;  // it shows the element, and leaves it there
+    bool takes = false;  // it says nothing at all, so there was one
+    Value optional;       // where the std::optional is, once the call is made
+    uint64_t engaged = 0; // bytes from there to its flag
+    Operation *after = nullptr;  // the operation after which it can be read
+};
+FusionAsk fusionAsk(cir::CallOp call, bool pop);
+
+// Of a push to or a pop from a wtc::queue: the object, as the program's own
+// code has it.
+Value ownQueue(Operation *op);
+
+// Reports on queues[i], and with `fuse` answers what --fuse asks beyond
+// inTheWay; the others are what the producer's thread may be
 // the consumer of.
-void reportFusion(ModuleOp module, llvm::ArrayRef<FusionQueue> queues, size_t i, PathFields &fields);
+FusionAnswer reportFusion(ModuleOp module, llvm::ArrayRef<FusionQueue> queues, size_t i, PathFields &fields, bool fuse);
 
 }  // namespace mlir::wtc

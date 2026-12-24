@@ -15,6 +15,7 @@
 | `delegation.md` | Running the critical sections of a hot mutex on a server thread while it is contended: what the pass delegates, the legality proof and its refusals, the runtime and where it runs a section, the contract and its assumptions, and LevelDB |
 | `path-report.md` | `--report-path`: what memory a latency path touches and which other threads touch it, what the report leaves out, and how it compares with a reading by hand |
 | `fusion-report.md` | `--report-fusion`: what is in the way of running a queue's consumer on its producer's thread, what the report leaves out, and how it compares with a reading by hand |
+| `fuse.md` | `--fuse`: running a queue's consumer on its producer's thread, what is refused and what is on the user's word |
 | `progress.md` | What the compiler knows of each operation's progress (level, bound, allocation, kernel, first use, element code), the table it reads, and the assumptions behind it |
 | `correctness.md` | Why substituting a queue preserves the program: a lemma for each implementation the specialisation substitutes for the general-purpose queue, under its precondition, and what has none, the facts the analyses must prove, and what is assumed rather than derived |
 | `paper-outline.md` | The paper's outline around topology and ownership, the experiments it needs with the leg behind each, and the claims no measurement supports yet |

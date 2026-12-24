@@ -112,6 +112,12 @@
 #                      consumer on its producer's thread
 #                      (--queue-ownership-analysis=fusion-report,
 #                      docs/fusion-report.md); the code does not change
+#   --fuse NAME        run the consumer of the queue whose name in that report
+#                      has NAME in it on its producer's thread, entered after
+#                      each push (--wtc-fuse, docs/fuse.md). For a consumer
+#                      that is rarely busy. An error where the report finds
+#                      something in the way; what it says to look at is on
+#                      your word
 #   --census           call wtc_rc_note at the entry of shared_ptr's reference
 #                      counts (--wtc-census), for the thread census in
 #                      tools/census; the symbol is weak and left for the
@@ -149,7 +155,7 @@ ROOT=$(cd "$HERE/.." && pwd)
 
 SRCS=()
 KEEP=""; SPECIALIZE=1; LIFT=0; TSAN=0; CENSUS=0; COMPILE_ONLY=0; FORCE=""; FORCE_INLINE=""; TOOLCHAIN=""; OUT="a.out"; SRC=""
-REPORT_PATHS=(); REPORT_FACTS=0; REPORT_FUSION=0; CHECK_QUEUES=""; BATCH_COST=""; BATCH_HOST=""; BATCH_NS=""; DELEGATE=""; DELEGATE_UNIFORM=0; INFERRED_ERRORS=0
+REPORT_PATHS=(); REPORT_FACTS=0; REPORT_FUSION=0; FUSE=""; CHECK_QUEUES=""; BATCH_COST=""; BATCH_HOST=""; BATCH_NS=""; DELEGATE=""; DELEGATE_UNIFORM=0; INFERRED_ERRORS=0
 PASSTHRU=(); LINKARGS=(); OPTARGS=(); UNREAD=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -171,6 +177,7 @@ while [ $# -gt 0 ]; do
     --census) CENSUS=1; shift ;;
     --report-facts) REPORT_FACTS=1; shift ;;
     --report-fusion) REPORT_FUSION=1; shift ;;
+    --fuse) FUSE=$2; shift 2 ;;
     --report-path) REPORT_PATHS+=("$2"); shift 2 ;;
     -c) COMPILE_ONLY=1; shift ;;
     --wtc-opt-arg) OPTARGS+=("$2"); shift 2 ;;
@@ -512,8 +519,17 @@ LOCKOPTS=""
 [ -n "$BATCH_NS" ] && LOCKOPTS="${LOCKOPTS:+$LOCKOPTS }ns-per-unit=$BATCH_NS"
 # On the program as written, before anything is replaced.
 for r in "${REPORT_PATHS[@]}"; do PRE=("--wtc-path-report=root=$r" "${PRE[@]}"); done
+if [ -n "$FUSE" ]; then
+  if [[ $QOA == *=* ]]; then QOA+=" fuse=$FUSE"; else QOA+="=fuse=$FUSE"; fi
+fi
 PASSES=("${PRE[@]}" --lift-cir-to-wtc --wtc-batch-pushes "--wtc-batch-locks${LOCKOPTS:+=$LOCKOPTS}"
         "$QOA")
+if [ -n "$FUSE" ]; then
+  PASSES+=(--wtc-fuse)
+  case " ${PASSTHRU[*]} " in *" -DWTC_CHECK"*)
+    echo "wtc-cc: --fuse: not with -DWTC_CHECK, which knows the threads of a queue by what they are run on" >&2; exit 1 ;;
+  esac
+fi
 PASSES+=(--wtc-borrow-analysis)
 if (( SPECIALIZE )); then
   OPTS=""
@@ -541,6 +557,28 @@ step wtc-opt "$WTCOPT" --mlir-print-op-on-diagnostic=false "${OPTARGS[@]}" "$WOR
 step cir-translate "$CIRTR" --cir-to-llvmir "$WORK/$base.wtc.cir" -o "$WORK/$base.raw.ll"
 sed -e '/^target datalayout/d' -e 's/ dereferenceable(0)//g' "$WORK/$base.raw.ll" > "$WORK/$base.ll"
 
+# What a fused consumer asks in each round of a loop that may be a wait
+# (--wtc-fuse, shim/fuse.cpp): one load and one branch, so the code is here and
+# not a call away.
+if grep -q '^declare void @wtc_fuse_round()' "$WORK/$base.ll"; then
+  sed -i '/^declare void @wtc_fuse_round()/d' "$WORK/$base.ll"
+  cat >> "$WORK/$base.ll" <<'IR'
+
+@wtc_fuse_wanted = external hidden global i32
+declare void @wtc_fuse_go()
+define internal void @wtc_fuse_round() alwaysinline {
+  %wanted = load atomic volatile i32, ptr @wtc_fuse_wanted monotonic, align 4
+  %go = icmp ne i32 %wanted, 0
+  br i1 %go, label %yes, label %no, !prof !{!"branch_weights", i32 1, i32 1000000}
+yes:
+  call void @wtc_fuse_go()
+  br label %no
+no:
+  ret void
+}
+IR
+fi
+
 # The flags for compiling the IR: the language's own (-std=) do not apply.
 BACKFLAGS=(-Qunused-arguments)  # -I and -include mean nothing here, and -Werror would stop
 for a in "${PASSTHRU[@]}"; do case "$a" in -std=*) ;; *) BACKFLAGS+=("$a") ;; esac; done
@@ -565,6 +603,26 @@ if grep -q '@wtc_delegate_run' "$WORK/$base.wtc.cir"; then
   step runtime "$CLANGXX" -std=c++17 "${RTFLAGS[@]}" -c "$ROOT/shim/delegate.cpp" -o "$WORK/delegate.o"
   RTOBJ+=("$WORK/delegate.o")
   (( COMPILE_ONLY )) && echo "wtc-cc: -c: link the object of $ROOT/shim/delegate.cpp with the program" >&2
+fi
+
+# The runtime of a fused consumer (shim/fuse.cpp, runtime/fuse.hpp).
+if grep -q '@wtc_fuse_next' "$WORK/$base.wtc.cir"; then
+  RTFLAGS=()
+  for a in "${PASSTHRU[@]}"; do case "$a" in -mllvm) ;; -O*|-g*|-DWTC_*|-fPIC|-fpic|-fPIE|-fpie|-m?*) RTFLAGS+=("$a") ;; esac; done
+  (( TSAN )) && RTFLAGS+=(-fsanitize=thread)
+  # Code that is neither the unit's nor the C or C++ library's may keep things
+  # of the thread it is called on: the consumer is then not asked to change
+  # threads. With -c what will be linked is not known.
+  (( COMPILE_ONLY )) && RTFLAGS+=(-DWTC_FUSE_STAYS)
+  for a in "${LINKARGS[@]}"; do
+    case "$a" in
+      -lpthread|-lm|-ldl|-lrt|-lc|-latomic|-lstdc++|-lgcc|-lgcc_s|-L*|-rdynamic|-Wl,-rpath*|-Wl,--as-needed|-Wl,--no-as-needed|-Wl,-O*|-Wl,--gc-sections) ;;
+      *) RTFLAGS+=(-DWTC_FUSE_STAYS); break ;;
+    esac
+  done
+  step runtime "$CLANGXX" -std=c++17 "${RTFLAGS[@]}" -c "$ROOT/shim/fuse.cpp" -o "$WORK/fuse.o"
+  RTOBJ+=("$WORK/fuse.o")
+  (( COMPILE_ONLY )) && echo "wtc-cc: -c: link the object of $ROOT/shim/fuse.cpp with the program (-DWTC_FUSE_STAYS if with other libraries than the language's)" >&2
 fi
 
 if (( TSAN )); then

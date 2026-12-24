@@ -1,0 +1,207 @@
+# Running a consumer on its producer's thread
+
+```sh
+wtc-cc --report-fusion --check-queue llx::SpscRing:push:pop tick_to_trade.cpp -o t2t   # may it?
+wtc-cc --fuse ring --check-queue llx::SpscRing:push:pop tick_to_trade.cpp -o t2t       # do it
+```
+
+Two threads that poll one queue pay for every element's way from core to
+core. Where the consumer is rarely busy, it is quicker to run it where the
+element is. `--fuse NAME` does that for the queue whose name in the fusion
+report (fusion-report.md) has NAME in it, and changes nothing in the
+program's own code.
+
+The consumer becomes a coroutine with a stack of its own. The producer's
+thread enters it after each push; it comes back when it has found nothing,
+done what it does then, and is about to look again, and where it yields or
+sleeps. Its loop, its locals, the way it ends and what it does when it finds
+the queue empty stay as written, and so does the queue. For the program this
+is a schedule its two threads could have had, so nothing has to be shown
+about the memory model.
+
+The consumer's thread stays, to be joined, pinned and named, and ends when
+the consumer does. What the consumer does before it first comes to the queue
+is done there, and so is its sleeping. Else that thread rests, and looks in
+every 50 microseconds to every millisecond: where nobody has run the
+consumer since, it does, for as long as there is something to take; and every
+20 milliseconds whatever the producer does. So a consumer that waits for
+something other than a push gets on, only later. A yield in the midst of its
+work is let go for some microseconds; if it goes on waiting, it is on its own
+thread that it does, and that keeps it until it has caught up.
+
+What a queue's answers mean is read off the names and types of its
+functions, and may be read wrongly. That costs time and nothing else: the
+consumer leaves after 4096 looks at the queue whatever they said, and after
+64 that took nothing.
+
+## If the consumer waits for its producer
+
+On the producer's thread it would wait for ever, for what that thread does
+next. What such a wait looks like cannot be told from the code for certain:
+five attackers in a row found forms that the check at the time let pass. So
+the program looks after itself:
+
+- A loop can only wait for another thread if something in it reads an atomic
+  or a `volatile`, takes a lock, or calls code that is not read here. In each
+  round of such a loop on the consumer's side, `--fuse` has the consumer ask
+  whether it is wanted elsewhere.
+- The consumer's own thread sees that the consumer has been on the producer's
+  for two milliseconds of its processor time without coming back to the
+  queue, and wants it. The consumer changes over at its next round, or when it
+  lets go of a mutex, and goes on on its own thread as in the program as
+  written.
+- It comes back when it has caught up. The third time within a second it does
+  not: from then on the two run on a thread each, as written.
+- It stays where it is while it holds a lock that knows its owner (a recursive
+  or an error-checking mutex, a reader-writer lock), and in the code of a
+  `wtc::queue`.
+- Where it does not come back for a second, the program says so on standard
+  error, once, and aborts if `WTC_FUSE_ABORT` is set.
+
+So a wait that is in the consumer's own code costs some milliseconds and no
+more. Not helped, only told of:
+
+- a consumer that waits while it holds a lock that knows its owner;
+- a consumer that waits inside a library (a `read` of a pipe), or by a
+  `longjmp` back;
+- any consumer in a program that is linked with other libraries or objects
+  than the C and C++ ones: their code may keep things of the thread it was
+  called on, so the consumer is not moved;
+- one whose functions a library calls while it holds a lock of its own: a
+  memory resource under a pool, a stream's buffer, a function given to
+  `dl_iterate_phdr` or `fopencookie`.
+
+Nor is it moved out of a signal's handler that runs the same code, as long as
+the handler has its signal blocked (no `SA_NODEFER`).
+
+## Whether to
+
+The gain is the crossing; the price is that the producer does both jobs. So
+it is for a consumer that is rarely busy. Nothing here decides that: build
+both and measure. Two attempts to switch between the two forms by load were
+worse than either form too often, and were dropped.
+
+An element that comes while the consumer's own thread is at it, once a
+millisecond at most, crosses as before.
+
+## Refused, with an error
+
+- what the report finds in the way;
+- a queue with more than one thread on a side, or perhaps more, one of
+  several made in one place, an operation that serves another queue too;
+- a pop that may wait by itself: a semaphore, a call of
+  itself, a loop not seen to end by what it counts;
+- of a `wtc::queue`, any operation but `push` and `try_pop(T&)`, and any
+  build with `-DWTC_CHECK`, which knows a queue's threads by what they run on;
+- a queue that does not say whether there was an element: its pop returns
+  neither a `bool`, a pointer nor a `std::optional`, and nothing else the
+  consumer asks it does (`empty()`, `front()`, `size()`);
+- a consumer that names what belongs to its thread: a thread-local variable,
+  `std::call_once` and `pthread_once`, `sigsetjmp`, a context of its own
+  (`swapcontext`), the locale, thread-specific data, the
+  signal mask, `raise`, the core it is on, what is to happen at the thread's
+  end. The compiler keeps the address of a thread-local across the switch.
+  `errno` is asked for again, and is each side's own, but its address may not
+  be kept;
+- a consumer that waits to be told: a condition variable, a semaphore, a
+  barrier, the end of a thread;
+- a loop in the consumer that plainly waits for another thread, since it would
+  only be taken away each time: one that does not come to the queue and asks
+  an atomic, a `volatile` or a lock whether to go on. Let be is one that
+  counts its rounds up to something fixed, that comes to yield or sleep (also
+  `poll`, `select` and `epoll_wait`), or that is ahead of the first look at
+  the queue;
+- a consumer that comes to the queue, yields or sleeps with a lock held, or
+  takes one that is not seen to be let go before: a guard that is a local is, a lock class of
+  the program's own is not;
+- a consumer that may take a lock anywhere, where the producer holds one at
+  the push or takes one that is not seen to be let go before; a program that
+  calls `flockfile`;
+- the address of a part of the queue, a counter say, kept outside it;
+- a consumer not started by one `std::thread` at one place, and a program
+  that calls `pthread_kill` or `pthread_cancel`.
+
+## On your word
+
+The rest of what the report says to look at. What hangs, and is told of: the
+two waits above that are not helped.
+
+What is slow:
+
+- a lock written by hand with an atomic, held at the push, or by the consumer
+  when it comes to the queue: up to ten seconds for a few thousand
+  elements;
+- a consumer that asks the queue something in a way that is not seen: through
+  a pointer to a member function, or a pointer to the queue's base class that
+  was kept somewhere. It is taken for one that does not come back.
+
+And what differs:
+
+- the consumer's work delays its producer, its output included, and so does
+  what it does when it finds nothing: once for each push. A pop that tries so
+  many times makes all its tries there, where nothing can come: a thousand
+  cost some 20 microseconds a push. Work the
+  consumer keeps for when it is idle is done at a hundredth of its speed and
+  less while pushes come all the time. A consumer that
+  sleeps when it finds nothing costs its producer a system call for a push,
+  and gains nothing: such a one is better left alone;
+- code that is not in the module is not read: a thread-local in another
+  object file is the producer's or the consumer's, whichever thread runs.
+  The C library has such too: the text that `inet_ntoa` or `strerror`
+  returned is overwritten by the other side's, if it is kept until the next
+  element or the consumer changes threads before it is done with it;
+- `exit()` in the consumer destroys the thread-locals of the thread it runs
+  on, which may be the producer's; a signal the producer blocks is blocked
+  for the consumer too;
+- a call through a pointer to a member function is not followed, except the
+  one the thread is started with, so what is refused above is not found in it;
+- the processor time of the consumer's thread is not the consumer's, and a
+  thread the consumer starts inherits the processors its producer may use;
+- the stack is 8 MB, whatever the thread's was. x86-64 Linux with libstdc++
+  only; one consumer in a program. AddressSanitizer is not told of the
+  stacks; ThreadSanitizer is.
+
+## Tried on
+
+`tick_to_trade` of `low-latency-cpp-examples` (d5a859b) and
+`MarketMicrostructureEngine` (c6bbd0f), neither with a line changed, on 25
+December 2026. Timings on a shared machine, so only the order of size counts.
+The first program's own mean latency at half a million ticks a second went from
+between 550 and 1200 ns to about 50, part of it because the program stamps a
+tick only when it gets to it; once in some thirty runs it was 130 before, where
+the two threads had come to lie side by side. The second handles a million
+events as fast as they are made: 0.5 to 0.8 s in place of 0.6 to 1.1. `mds_t2t` of
+`market-data-simulator` (cb7ab00), which measures itself, sends an order 230
+ns after the tick, by the median, in place of 990 to 1730, with the first of
+its two queues so, and 680 to 1290 with the second; the orders are the same.
+
+Seven attackers, one after the other, wrote 806 programs to break it. Of them
+514 do what the original does, eight of those more than ten times slower; 284
+are refused; and eight go wrong, each as said above. Three hang, and say so:
+one reads an `eventfd`, one waits by a `longjmp`, one in a function called
+through a pointer to a member. One calls `exit()`, one has a thread-local in
+another object file, one keeps the text of `strerror`, one asks for its
+thread's processor time, and one has a thread started that inherits its
+processors. Some that measure themselves, their drops and latencies, came out
+otherwise on a busy machine and alike on a calmer one. An eighth
+found two more that hang and say so, a mutex whose holder waits for the
+producer and a producer that changes its signal mask; both are mended, and what
+mended them has not been attacked.
+
+The smallest of each kind are in `test/Integration/Fuse`. The
+queues of rigtorp, folly, Boost.Lockfree and moodycamel (`ReaderWriterQueue`)
+are taken as they are.
+
+Of 24 queues in nine open trading projects, eight are taken. What refuses the
+others is mostly what the analysis cannot tell: several queues made at one
+place, or whether one thread is all there is on a side.
+
+To run something in place and move it to a thread of its own when compiled-in
+checks find that it waits is known from Optimistic Active Messages (Hsieh et
+al., 1994; Wallach et al., PPoPP 1995), for short handlers in a language of
+their own. Merging the threads of a program by a profile is Thread Tailor's
+(ISCA 2010). A signal, tried first here, came in the midst of anything: of the
+program's own handlers, of a library's work, of a `write`. A direct switch from
+a push to its consumer is not new (Infopipes, Middleware 2001), nor is giving
+way where a queue is found empty (TAPA, FCCM 2021). Both take a program written
+for them.

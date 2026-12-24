@@ -41,6 +41,13 @@ add_executable(stream_gate_test stream_gate_test.cpp)
 target_link_libraries(stream_gate_test PRIVATE wtc_rt_flags)
 add_test(NAME stream_gate_test COMMAND stream_gate_test)
 
+# The coroutine a fused consumer's thread becomes. x86-64 only.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+  add_executable(fuse_test fuse_test.cpp)
+  target_link_libraries(fuse_test PRIVATE wtc_rt_flags)
+  add_test(NAME fuse_test COMMAND fuse_test 50000)
+endif()
+
 add_executable(spsc_ring_stress spsc_ring_stress.cpp)
 target_link_libraries(spsc_ring_stress PRIVATE wtc_rt_flags)
 add_test(NAME spsc_ring_stress COMMAND spsc_ring_stress 2000000)

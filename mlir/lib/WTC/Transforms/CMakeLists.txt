@@ -28,6 +28,8 @@ add_mlir_library(MLIRWTCTransforms
   WTCCensus.cpp
   WTCCheckProgress.cpp
   WTCFalseSharingDiagnose.cpp
+  WTCFuse.cpp
+  WaitLoops.cpp
   WTCPathReport.cpp
   WTCSpecialize.cpp
   WorkEstimate.cpp
