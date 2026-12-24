@@ -1559,7 +1559,34 @@ void LiftLockedQueuesPass::runOnOperation() {
         for (const Method &m : c.methods) own.insert(m.f);
         for (cir::FuncOp f : c.ctors) objectFns.insert(f);
         for (cir::FuncOp f : c.dtors) objectFns.insert(f);
-        world.closeClass(c.rec, own, objectFns, c.frontElem ? c.frontElem : c.elem, c.v);
+        const Type element = c.frontElem ? c.frontElem : c.elem;
+        llvm::DenseMap<Operation *, unsigned> outs;
+        bool waits = false;
+        for (const Method &m : c.methods) {
+            waits |= m.role == Role::PopWait || m.role == Role::PopWaitClosed || m.role == Role::PopWaitFor ||
+                     m.role == Role::PushWait;
+            if (m.role != Role::TryPop && m.role != Role::PopWait && m.role != Role::PopWaitClosed &&
+                m.role != Role::PopWaitFor)
+                continue;
+            outs[m.f] = m.param;
+            // The runtime moves the element into an object of its own type;
+            // an assignment to another type is a conversion of the program's.
+            cir::FuncOp f = m.f;
+            auto to = dyn_cast<cir::PointerType>(f.getArgumentTypes()[m.param]);
+            if (element && (!to || to.getPointee() != element))
+                c.refuse("(e) " + shortName(m.f) + " assigns the element to an object of another type");
+        }
+        if (waits && world.cancelsThreads())
+            c.refuse("(d) the program may cancel a thread (pthread_cancel), and the substitute's waits are no "
+                     "cancellation points");
+        world.closeClass(
+            c.rec, own, objectFns, element,
+            [&](cir::FuncOp f) -> std::optional<unsigned> {
+                auto it = outs.find(f);
+                if (it == outs.end()) return std::nullopt;
+                return it->second;
+            },
+            c.v);
 
         // A class whose operations are each atomic, lifted or under its own
         // mutex as written (refused, if at all, only for the closed world of

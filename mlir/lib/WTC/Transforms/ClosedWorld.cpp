@@ -102,8 +102,16 @@ bool byteOrHolder(Type t, cir::RecordType rec) {
 // value that may carry an object's address, through casts, integers,
 // memory, calls and pointers to functions, to the roots that code can
 // see.
+bool ClosedWorld::cancelsThreads() const {
+    if (names("pthread_cancel")) return true;
+    auto f = module.lookupSymbol<cir::FuncOp>("pthread_cancel");
+    return f && !SymbolTable::symbolKnownUseEmpty(f, module);
+}
+
 void ClosedWorld::closeClass(cir::RecordType rec, const llvm::DenseSet<Operation *> &own,
-                             const llvm::DenseSet<Operation *> &objectFns, Type element, Verdict &v) const {
+                             const llvm::DenseSet<Operation *> &objectFns, Type element,
+                             const std::function<std::optional<unsigned>(cir::FuncOp)> &destination,
+                             Verdict &v) const {
     const std::string cls = recordName(rec).str();
     if (openWorld()) {
         v.refuse("(f) the unit is compiled to be linked with files the pass does not see, which may use " + cls +
@@ -148,7 +156,9 @@ void ClosedWorld::closeClass(cir::RecordType rec, const llvm::DenseSet<Operation
     q.allowedPointee = [rec](Type t) { return byteOrHolder(t, rec); };
     q.elementType = element;
     q.linked = linked();
+    q.destination = destination;
     EscapeResult r = escapes(module, q, this);
+    if (r.sharedDestination) v.refuse("(c) " + *r.sharedDestination + ": the original wrote it with the mutex held");
     if (r.escape) v.refuse("(f) an object of " + cls + " may be reached by code the pass does not see: " + *r.escape);
     if (r.reread) v.refuse("(a) " + *r.reread + ", and reads " + cls + " as that type");
     // A pointer to a member of the class reaches the member's storage
@@ -227,6 +237,8 @@ bool pointerCell(Value addr, Type ptrTy) {
 bool ClosedWorld::confineStruct(cir::RecordType rec, const llvm::DenseSet<Operation *> &ops,
                                 const llvm::DenseSet<Operation *> &replaced,
                                 const std::function<std::optional<unsigned>(cir::FuncOp)> &self, Type element,
+                                const std::function<std::optional<unsigned>(cir::FuncOp)> &destination,
+                                const std::function<std::optional<unsigned>(cir::FuncOp)> &callersRing,
                                 const std::function<std::string(unsigned)> &field, Verdict &v) const {
     auto no = [&](const Twine &w) {
         v.refuse(w);
@@ -385,7 +397,10 @@ bool ClosedWorld::confineStruct(cir::RecordType rec, const llvm::DenseSet<Operat
     q.allowedPointee = [rec](Type t) { return byteOrHolder(t, rec); };
     q.elementType = element;
     q.linked = linked();
+    q.destination = destination;
+    q.callersRing = callersRing;
     EscapeResult r = escapes(module, q, this);
+    if (r.sharedDestination) return no("(c) " + *r.sharedDestination + ": the original wrote it with the mutex held");
     if (r.escape) return no("(a) a queue may be reached by code the pass does not see: " + *r.escape);
     if (r.reread) return no("(a) " + *r.reread + ", and reads a queue as that type");
     return true;

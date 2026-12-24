@@ -96,6 +96,11 @@ Known differences, outside the contract:
   number of times than the container did, and frees its own memory on its
   own schedule. A program whose element's constructors or destructor have
   effects it observes (a count of moves, a log line per copy) can tell.
+- **The mutex of the queue is no lock of the element's.** The original ran
+  the element's moves, copies and destruction with the mutex held. State
+  they share (a static count the assignment keeps, a reference count that
+  is not atomic) and that only this mutex guarded has no lock in the
+  substitute.
 - **Wake-ups.** The original woke a waiter on every push, or every waiter
   at once; the substitute wakes one registered sleeper per push. Only
   timing tells.
@@ -271,6 +276,11 @@ prefixed by the condition it fails.
   function of its own, refuses: the substitute has no mutex, and the
   program's other state would lose its lock. The stop flag is the
   exception the operations allow, and it must be set under the mutex.
+  Where a pop puts the element is guarded too: the original wrote it with
+  the mutex held, so several consumers could pop into one variable, and a
+  thread that a later operation told of the pop could read it. The
+  substitute writes it with no lock, and a pop into anything but **the
+  calling thread's own** refuses ("Where a pop puts the element", below).
 - **(d) Waits the substitute keeps.** A predicate loop on a condition
   variable, for "not empty" or "not empty or stopped"; every push notifies
   the variable the pops wait on; a close wakes every waiter; the stop flag
@@ -279,7 +289,10 @@ prefixed by the condition it fails.
   notify, a pop that returns at the stop flag while elements are still
   queued (discard on stop), a `condition_variable_any`, a count
   (`size()`), which the lock-free queues do not keep linearisably, a
-  notification made with the mutex held. A bounded ring (below) has more
+  notification made with the mutex held. A program that may cancel a
+  thread (`pthread_cancel`, here or in a linked file) refuses for a class
+  that waits: the original's wait is a cancellation point, the
+  substitute's is none. (One found with `dlsym` is not seen.) A bounded ring (below) has more
   waits and counts of its own.
 - **(e) FIFO at the two ends.** A `std::queue` whose member is a
   `std::deque` or a `std::list` (its type, not the adapter's spelling), a
@@ -405,6 +418,58 @@ cleanup scope, a `pthread_mutex_lock` and its unlock), what each reads and
 writes, and the calls made in it one level down, so that a member function
 called only with the mutex held, such as BS::thread_pool's `pop_task`, is
 seen under it (`wtc-opt --wtc-critical-sections` prints them).
+
+### Where a pop puts the element
+
+`bool try_pop(T& out)` writes the caller's object. In the original it did
+so with the mutex held; in the substitute, after the pop has taken its
+element and room for another push is visible. The difference shows only
+to another thread that reads or writes the same object, so the pass asks
+that at every call the object be the calling thread's own, in either of
+two ways.
+
+1. **By the points-to sets** of the analysis of (f), with no more
+   solving: the object is a local, or memory a thread allocated, and
+   nothing threads share leads to it. Followed from every global, what a
+   thread or a callback is started with, the elements, what the outside
+   names, and, where the module makes a pointer of an integer, every
+   address it makes an integer of. For a C batch the cells the caller's
+   ring points to are asked about too, in this way only.
+2. **By the code of the caller**, where the sets are too coarse (they are
+   the same for every call of a function, so that each `std::string` may
+   point into every other one's buffer): the object is a local, and no
+   operation that hands its address on, to memory or to code not seen, can
+   come before the pop within one lifetime of the local. What comes after
+   the pop is ordered after it by the thread itself. A local declared
+   outside a loop and handed on inside it refuses, since the next turn
+   pops into it again. A function called with the address is read, one
+   called through a pointer or a vtable in each function the sets say it
+   may be. A parameter of the caller is followed to every call of the
+   caller, and refuses if a linked file may call the caller too; two
+   arguments of one call that name the object refuse, and so does a
+   function with a jump, a `setjmp`, a `getcontext` or a coroutine's
+   suspension.
+
+Four things are taken for granted.
+
+- **A pointer the element keeps to itself is part of its value**, in a
+  class of the library's or of the program's: a program that takes it out
+  of the element (`c_str()` of a short string, `x.self`) and shares it
+  before the next pop into the element reads what the pop writes.
+- **The library's values hand on no address.** The member functions of
+  `std::string` and `std::function` hand their object's to nobody, nor do
+  those of the standard containers with `std::allocator`, an argument
+  included where all they hold is numbers, strings and elements of the
+  queue's type, whatever copy, comparison or hash of the program's they
+  run on it. A container that may hold a reference (a
+  `std::reference_wrapper`, a view), and one asked to build an element
+  from several arguments (`children.emplace_back(parent, 5)`), are read
+  like any function.
+- **The element's own assignment does not publish the object it is run
+  on**, nor is a closure that publishes its own address used through it
+  once the next element is assigned over it.
+- **An address is not rebuilt from bits taken by `memcpy`**: one made an
+  integer by a cast is followed.
 
 ## Assumptions
 
@@ -1792,7 +1857,8 @@ condition:
   or an operation that counts in memory of the caller's, refuses, as do
   init and destroy writing outside the struct, and an operation that
   wakes a condition variable outside it. A batch's ring is the caller's
-  own: at every call, the address of a local of the calling function that
+  own, and so is where a pop puts the element ("Where a pop puts the
+  element", above). For the ring, at every call it is the address of a local of the calling function that
   goes to nothing but direct calls (not to a thread), so no other thread
   can reach it while the substitute fills it without a lock; the batch
   writes nothing of it but its two indices, and those only in the loop.

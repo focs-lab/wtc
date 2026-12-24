@@ -522,6 +522,9 @@ private:
 
     // (g)
     void closedWorld(Wait &w, const std::string &cls) {
+        if (world.cancelsThreads())
+            w.v.refuse("(g) the program may cancel a thread (pthread_cancel), and the substitute's wait is no "
+                       "cancellation point");
         if (world.openWorld())
             w.v.refuse("(g) the unit is compiled to be linked with files the pass does not see, which may use " + cls +
                        " as written");

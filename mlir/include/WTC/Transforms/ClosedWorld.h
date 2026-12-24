@@ -84,13 +84,19 @@ public:
     // `cls`, or empty.
     std::string mentioning(llvm::StringRef cls) const;
 
+    // Whether the program may cancel a thread (pthread_cancel): a wait of
+    // the original is a cancellation point, a substitute's is none.
+    bool cancelsThreads() const;
+
     // Condition (f) for a C++ class: the reasons the module may not be the
     // whole program for objects of `rec`, recorded in `v`. `own` are the
     // functions whose bodies the rewrite replaces.
     // `objectFns` its constructors and destructors, which the analysis
-    // walks.
+    // walks; `destination` which argument of one of `own` is where it puts
+    // the element it takes out, which must be the calling thread's (c).
     void closeClass(cir::RecordType rec, const llvm::DenseSet<Operation *> &own,
-                    const llvm::DenseSet<Operation *> &objectFns, Type element, Verdict &v) const;
+                    const llvm::DenseSet<Operation *> &objectFns, Type element,
+                    const std::function<std::optional<unsigned>(cir::FuncOp)> &destination, Verdict &v) const;
 
     // Condition (a) for a C struct, outside its own functions (`ops`, the
     // functions that take a pointer to it): its members touched, objects
@@ -103,6 +109,8 @@ public:
     bool confineStruct(cir::RecordType rec, const llvm::DenseSet<Operation *> &ops,
                        const llvm::DenseSet<Operation *> &replaced,
                        const std::function<std::optional<unsigned>(cir::FuncOp)> &self, Type element,
+                       const std::function<std::optional<unsigned>(cir::FuncOp)> &destination,
+                       const std::function<std::optional<unsigned>(cir::FuncOp)> &callersRing,
                        const std::function<std::string(unsigned)> &field, Verdict &v) const;
 
 private:

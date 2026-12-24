@@ -164,6 +164,16 @@ class ClosedWorld;
 // "anything" or when the work budget the closed world gives
 // (ClosedWorld::workBudget, the lifting passes' option work-budget) is
 // spent; the remark says which.
+//
+// The same solution answers for the destinations of the elements the own
+// functions take out. The original wrote one with its mutex held, so the
+// program may read it under the queue's order: two threads that pop into
+// one variable, or one that reads what another popped once a later
+// operation tells it to. The substitute writes it with no lock. A
+// destination is the calling thread's own when it is a local, of any
+// function, whose address no thread can come by: it is in no global, in
+// nothing allocated, in no element, nothing a thread or a callback is
+// started with leads to it, and the outside does not name it.
 struct EscapeQuery {
     llvm::DenseSet<Operation *> own;
     llvm::DenseSet<Operation *> objectFns;
@@ -177,6 +187,12 @@ struct EscapeQuery {
     // The types a value that may point to the object may be cast to point
     // to: its own, a record that holds it, void, a byte.
     std::function<bool(mlir::Type)> allowedPointee;
+    // Which argument of a call of an own function is where it puts the
+    // element it takes out, if any.
+    std::function<std::optional<unsigned>(cir::FuncOp)> destination;
+    // Which argument of one is a ring of the caller's, whose cells hold the
+    // elements it moves (a C queue's batches), if any.
+    std::function<std::optional<unsigned>(cir::FuncOp)> callersRing;
     // The elements' type, when known: an argument that points to one passes
     // the element through what it points to, any other as itself.
     mlir::Type elementType;
@@ -188,6 +204,9 @@ struct EscapeResult {
     std::optional<std::string> escape;
     // Where the module itself reads it as another type.
     std::optional<std::string> reread;
+    // A destination that is not the calling thread's own: what it is, and
+    // the call it is handed to.
+    std::optional<std::string> sharedDestination;
 };
 
 EscapeResult escapes(ModuleOp module, const EscapeQuery &q, const ClosedWorld *world);

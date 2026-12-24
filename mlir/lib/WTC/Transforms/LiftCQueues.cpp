@@ -1362,6 +1362,15 @@ void LiftCQueuesPass::analyse(Candidate &c) {
         }
         if (auto pt = dyn_cast_or_null<cir::PointerType>(t)) element = pt.getPointee();
     }
+    if (world.cancelsThreads())
+        return (void)refuseWith(c, "(d) the program may cancel a thread (pthread_cancel), and the substitute's waits are "
+                                   "no cancellation points");
+    std::map<Operation *, unsigned> outs, rings;
+    for (const Fn &fn : c.fns) {
+        if (fn.role == Role::Pop) outs[fn.f] = fn.outParam;
+        if (fn.role == Role::PopBatch) outs[fn.f] = fn.ringParam;
+        if (fn.role == Role::PopBatch || fn.role == Role::PushBatch) rings[fn.f] = fn.ringParam;
+    }
     world.confineStruct(
         c.rec, own, replaced,
         [&](cir::FuncOp f) -> std::optional<unsigned> {
@@ -1370,6 +1379,16 @@ void LiftCQueuesPass::analyse(Candidate &c) {
             return it->second;
         },
         element,
+        [&](cir::FuncOp f) -> std::optional<unsigned> {
+            auto it = outs.find(f);
+            if (it == outs.end()) return std::nullopt;
+            return it->second;
+        },
+        [&](cir::FuncOp f) -> std::optional<unsigned> {
+            auto it = rings.find(f);
+            if (it == rings.end()) return std::nullopt;
+            return it->second;
+        },
         [&](unsigned i) { return field(c, {i}); }, c.v);
 }
 
@@ -1417,6 +1436,7 @@ void LiftCQueuesPass::analyseOps(Candidate &c) {
         fn.written = e.written;
         fn.aborts = e.aborts;
         fn.lossy = e.lossyParams;
+        fn.narrowed = e.narrowedTo;
         mergePaths(fn.paths);
         if (fn.paths.empty()) return (void)refuseWith(c, "(a) " + fn.f.getSymName().str() + " always ends the program");
     }
@@ -1430,7 +1450,6 @@ struct AtomName {
     int gen = -1;  // -1: invariant
     std::string root;
     std::vector<unsigned> path;
-        fn.narrowed = e.narrowedTo;
 };
 std::optional<AtomName> parseAtom(const Ex &e) {
     if (e->op != "atom" || e->name.size() < 3 || e->name[0] != 'f') return std::nullopt;
@@ -1915,6 +1934,7 @@ bool LiftCQueuesPass::confined(Candidate &c) {
     c.counted = !c.ended.empty();
     if (c.counted && !c.hasProducers) return no("(d) the end count is compared with nothing initialisation sets");
     if (!c.counted && c.hasProducers) return no("(c) initialisation sets " + field(c, c.producers) + ", which nothing counts against");
+    if (!countsKept(c, *init)) return false;
     // Initialisation: the indices and the count zero.
     {
         std::set<std::vector<unsigned>> want{c.ring.d, c.ring.s, c.ring.in, c.ring.out};
@@ -1928,7 +1948,6 @@ bool LiftCQueuesPass::confined(Candidate &c) {
                 return no("(e) " + init->f.getSymName() + " starts " + field(c, kp) + " at " + v->key);
         }
     }
-    if (!countsKept(c, *init)) return false;
     // Each operation against its specification.
     for (Fn &fn : c.fns) {
         if (fn.role == Role::Init || fn.role == Role::Destroy || fn.role == Role::Helper) continue;
@@ -2296,19 +2315,6 @@ bool LiftCQueuesPass::confined(Candidate &c) {
     return true;
 }
 
-// Every call of a batch passes the address of a local of the caller, which
-// goes to nothing but direct calls: the calling thread's own ring.
-bool LiftCQueuesPass::localRing(Candidate &c, Fn &fn) {
-    auto uses = SymbolTable::getSymbolUses(fn.f, module);
-    if (!uses) return refuseWith(c, "(c) " + fn.f.getSymName() + " is used in a way the pass cannot follow");
-    for (const SymbolTable::SymbolUse &u : *uses) {
-        auto call = dyn_cast<cir::CallOp>(u.getUser());
-        if (!call) return refuseWith(c, "(c) " + fn.f.getSymName() + "'s address is taken");
-        Value r = call.getArgOperands()[fn.ringParam];
-        auto a = r.getDefiningOp<cir::AllocaOp>();
-        if (!a) return refuseWith(c, "(c) a call of " + fn.f.getSymName() + " passes a ring that is not the caller's local");
-        for (OpOperand &use : a->getUses()) {
-            auto other = dyn_cast<cir::CallOp>(use.getOwner());
 // The type of a member, or null.
 Type typeAtPath(Type t, const std::vector<unsigned> &path) {
     for (unsigned i : path) {
@@ -2354,6 +2360,19 @@ bool LiftCQueuesPass::countsKept(Candidate &c, Fn &init) {
     return true;
 }
 
+// Every call of a batch passes the address of a local of the caller, which
+// goes to nothing but direct calls: the calling thread's own ring.
+bool LiftCQueuesPass::localRing(Candidate &c, Fn &fn) {
+    auto uses = SymbolTable::getSymbolUses(fn.f, module);
+    if (!uses) return refuseWith(c, "(c) " + fn.f.getSymName() + " is used in a way the pass cannot follow");
+    for (const SymbolTable::SymbolUse &u : *uses) {
+        auto call = dyn_cast<cir::CallOp>(u.getUser());
+        if (!call) return refuseWith(c, "(c) " + fn.f.getSymName() + "'s address is taken");
+        Value r = call.getArgOperands()[fn.ringParam];
+        auto a = r.getDefiningOp<cir::AllocaOp>();
+        if (!a) return refuseWith(c, "(c) a call of " + fn.f.getSymName() + " passes a ring that is not the caller's local");
+        for (OpOperand &use : a->getUses()) {
+            auto other = dyn_cast<cir::CallOp>(use.getOwner());
             if (other && lookupCallee(other) && getSemanticKind(lookupCallee(other)) != SemanticOpKind::ThreadSpawn)
                 continue;
             if (isa<cir::GetMemberOp, cir::LifetimeStartOp, cir::LifetimeEndOp>(use.getOwner())) continue;

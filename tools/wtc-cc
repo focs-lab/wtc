@@ -320,10 +320,11 @@ else
     if (( listed )); then
       # posix format: "name type [value size]", and "archive[member]:"
       # before each member of an archive.
-      awk 'NF >= 2 && $1 !~ /:$/ { print $1 }' "$WORK/$base.nm" | sort -u > "$WORK/$base.elsewhere"
+      # A shared object's symbols carry their version (pthread_cancel@GLIBC_2.34).
+      awk 'NF >= 2 && $1 !~ /:$/ { sub(/@.*/, "", $1); print $1 }' "$WORK/$base.nm" | sort -u > "$WORK/$base.elsewhere"
       # The symbols they define, apart from those they only reference: a
       # function of a library's name defined there is the program's.
-      awk 'NF >= 2 && $1 !~ /:$/ && $2 != "U" && $2 != "w" && $2 != "v" { print $1 }' "$WORK/$base.nm" |
+      awk 'NF >= 2 && $1 !~ /:$/ && $2 != "U" && $2 != "w" && $2 != "v" { sub(/@.*/, "", $1); print $1 }' "$WORK/$base.nm" |
         sort -u > "$WORK/$base.defined"
       QOA="--queue-ownership-analysis=named-elsewhere=$WORK/$base.elsewhere defined-elsewhere=$WORK/$base.defined"
     else

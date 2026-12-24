@@ -565,6 +565,38 @@ private:
     bool stopEarly = false;
     std::vector<Node> objectNodes;  // what the own functions and constructors are handed as the object
     Node elementsNode = kNone;      // the elements going in and out of the own functions
+    // Where the own functions put the elements they take out, by call, and
+    // what threads and callbacks are started with (sharedDestination).
+    struct Destination {
+        Node node;
+        Operation *call;
+        unsigned arg;
+        bool cells;  // what the caller's ring points to, which a batch fills
+    };
+    std::vector<Destination> destinations;
+    std::vector<Node> startedWith;
+    std::optional<std::string> sharedDestination();
+    // The same read from the code, for one call, where the sets are too
+    // coarse: they take every string for a pointer to every other one's
+    // buffer, a string's constructor being one function for all of them.
+    // `whole`: what the pop writes is the object itself, not a part of it.
+    bool ownUntilHere(Operation *call, unsigned arg, bool whole = true, unsigned depth = 0);
+    // The operations of the function that hand `address`, or a pointer made
+    // from it, on: to memory other than the object itself, to code not seen;
+    // `seen` is every such pointer.
+    // Whether one of them is returned.
+    bool handsOn(Value address, bool whole, bool inside, llvm::SetVector<Operation *> &at, llvm::DenseSet<Value> &seen);
+    // Whether a function hands on what it is given as argument `arg`, and
+    // whether it may return it, or a pointer made from it; asked again
+    // while it is being answered (a recursion), both.
+    struct Kept {
+        bool kept = true, returned = true;
+    };
+    Kept keeps(cir::FuncOp g, unsigned arg, bool whole);
+    // A member function of one of the library's classes that hold values,
+    // which hands on neither its object's address nor an argument's.
+    bool holdsValues(cir::FuncOp g, unsigned arg);
+    std::map<std::tuple<Operation *, unsigned, bool>, Kept> keepsArg;
     std::vector<std::pair<cir::CastOp, cir::FuncOp>> casts;
     std::vector<std::pair<cir::GetMemberOp, cir::FuncOp>> unionSteps;
     std::vector<std::tuple<Value, Value, cir::FuncOp, Operation *>> copies;  // memcpy's destination and source
@@ -1590,12 +1622,46 @@ void PointsTo::Builder::callFunction(cir::FuncOp g, llvm::ArrayRef<Node> args, l
         if (own(g)) {
             if (elementsNode == kNone) elementsNode = s.addNode();
             auto c = dyn_cast_or_null<cir::CIRCallOpInterface>(site);
+            const std::optional<unsigned> dest = query->destination ? query->destination(g) : std::nullopt;
+            const std::optional<unsigned> theirs = query->callersRing ? query->callersRing(g) : std::nullopt;
             for (auto [i, a] : llvm::enumerate(args)) {
                 if (self && i == *self) continue;
                 Type t = c && i < c.getNumArgOperands() ? c.getArgOperand(i).getType() : Type();
                 auto pt = dyn_cast_or_null<cir::PointerType>(t);
+                const bool ring = theirs && i == *theirs && pt && isa<cir::RecordType>(pt.getPointee());
+                if (ring) {
+                    // The caller's ring a batch moves elements from or into:
+                    // they are in the cells it points to.
+                    const Node cells = s.addNode();
+                    std::function<void(cir::RecordType, uint64_t, unsigned)> pointers = [&](cir::RecordType r, uint64_t base,
+                                                                                            unsigned depth) {
+                        for (unsigned m = 0; m < r.getNumElements() && depth < 8; ++m) {
+                            const uint64_t off = base + (r.isUnion() ? 0 : memberOffset(r, m));
+                            if (auto in = dyn_cast<cir::RecordType>(r.getElementType(m)); in && !in.isIncomplete())
+                                pointers(in, off, depth + 1);
+                            if (!isa<cir::PointerType>(r.getElementType(m))) continue;
+                            const Node at = s.addNode();
+                            s.field(a, at, int64_t(off));
+                            s.load(at, cells);
+                        }
+                    };
+                    if (auto r = cast<cir::RecordType>(pt.getPointee()); !r.isIncomplete()) pointers(r, 0, 0);
+                    if (dest && i == *dest) destinations.push_back({cells, site, static_cast<unsigned>(i), true});
+                    s.loadRange(cells, elementsNode, 0);
+                    s.storeRange(cells, elementsNode, 0);
+                }
+                if (dest && i == *dest) {
+                    // An element goes out through it; its address stays
+                    // here, and what it held before goes to no thread (an
+                    // assignment may leave it in the element taken out,
+                    // which the pop destroys).
+                    destinations.push_back({a, site, static_cast<unsigned>(i), false});
+                    if (!ring) s.storeRange(a, elementsNode, 0);
+                    continue;
+                }
                 const bool byRef = query->elementType && pt && pt.getPointee() == query->elementType;
-                if (!query->elementType || !byRef) s.copy(a, elementsNode);
+                // A ring's own address is no element: those are in its cells.
+                if (!query->elementType || (!byRef && !ring)) s.copy(a, elementsNode);
                 if (!query->elementType || byRef) {
                     s.loadRange(a, elementsNode, 0);
                     s.storeRange(a, elementsNode, 0);
@@ -1938,7 +2004,10 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
         // values of the library's own.
         llvm::SmallVector<Node, 2> cbArgs;
         for (unsigned i = 0; i < m.param; ++i) cbArgs.push_back(madeValues());
-        if (m.hasArg && m.arg < args.size()) cbArgs.push_back(args[m.arg]);
+        if (m.hasArg && m.arg < args.size()) {
+            cbArgs.push_back(args[m.arg]);
+            if (query) startedWith.push_back(args[m.arg]);
+        }
         llvm::SmallVector<Node, 1> cbResults;
         if (sym == "pthread_create") cbResults.push_back(threads());
         s.onLocation(args[m.fn], [this, site, f, cbArgs, cbResults](Loc l) {
@@ -1965,6 +2034,7 @@ void PointsTo::Builder::library(cir::FuncOp g, llvm::ArrayRef<Node> args, llvm::
         bool any = false;
         const Node state = s.addNode();
         s.loadRange(args[1], state, 0);
+        if (query) startedWith.push_back(state);
         for (cir::FuncOp run : module.getOps<cir::FuncOp>()) {
             if (run.getBody().empty() || run.getNumArguments() == 0) continue;
             Name n = nameOf(run.getSymName());
@@ -2497,6 +2567,7 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
                         if (!from || !sameClass(from.getPointee(), rec))
                             constructs(N(c.getSrc()), rec, /*conversion=*/true);
                     }
+                }
             return s.copy(N(c.getSrc()), result());
         }
     }
@@ -3020,6 +3091,451 @@ std::optional<std::string> PointsTo::Builder::cause(Loc l, unsigned depth) {
     return std::nullopt;
 }
 
+// A string keeps a pointer to its own buffer, and a std::function calls the
+// closure in its own; a container of numbers, strings or the queue's
+// elements keeps them in memory of its own, and copies an argument into it. None hands its object's address to
+// anyone, nor an argument's, whichever of its functions runs. What a
+// closure does with its own address ends with it, at the next element
+// assigned over it; what the program's own copy, comparison or hash, which a
+// container runs on an argument, does with its address is taken to be
+// nothing (docs/lifting.md, "Where a pop puts the element"). Of
+// std::function's functions only the object is trusted: another argument
+// goes to the closure.
+bool PointsTo::Builder::holdsValues(cir::FuncOp g, unsigned arg) {
+    if (!systemCode(g.getLoc()) || arg >= g.getNumArguments()) return false;
+    StringRef n = g.getSymName();
+    if (!n.consume_front("_ZNK") && !n.consume_front("_ZN")) return false;
+    auto p = dyn_cast<cir::PointerType>(g.getArgumentTypes()[arg]);
+    auto c = p ? dyn_cast<cir::RecordType>(p.getPointee()) : cir::RecordType();
+    const std::string t = c && c.getName() ? classKey(c) : std::string();
+    if (n.starts_with("St7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE"))
+        return t == squashSpaces("std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>");
+    if (n.starts_with("St8function") || n.starts_with("St14_Function_base"))
+        return (StringRef(t).starts_with("std::function<") || t == "std::_Function_base") && thisArg(g) == arg;
+    static const char *const containers[] = {"St6vectorI", "St5dequeI", "St3mapI", "St8multimapI", "St3setI",
+                                             "St8multisetI", "St13unordered_mapI", "St13unordered_setI",
+                                             "St7__cxx114listI"};
+    if (llvm::none_of(containers, [&](const char *k) { return n.starts_with(k); })) return false;
+    // Its object: the first argument, after a returned object's address.
+    // (Not by thisArg, which compares names: a map's class is spelt `const
+    // K` in the one place and `K const` in the other.)
+    const unsigned self = g.getArgAttr(0, "llvm.sret") ? 1 : 0;
+    auto box = self < g.getNumArguments() ? dyn_cast<cir::PointerType>(g.getArgumentTypes()[self]) : cir::PointerType();
+    auto br = box ? dyn_cast<cir::RecordType>(box.getPointee()) : cir::RecordType();
+    if (!br || !br.getName()) return false;
+    const std::string name = classKey(br);
+    if (arg == self) return t == name;
+    const std::string base = nameOf(g.getSymName()).base;
+    static const llvm::StringSet<> copies = {"push_back",   "push_front",  "insert",      "operator[]",      "at",
+                                             "find",        "count",       "erase",       "assign",          "resize",
+                                             "lower_bound", "upper_bound", "equal_range", "contains"};
+    // These build an element from their arguments: from one of its own class,
+    // or a map's from its key and its value, it is a copy or a move; from
+    // more, a constructor of the program's, which may keep their address.
+    static const llvm::StringSet<> builds = {"emplace", "emplace_back", "emplace_front", "try_emplace", "insert_or_assign"};
+    const bool map = n.starts_with("St3mapI") || n.starts_with("St8multimapI") || n.starts_with("St13unordered_mapI");
+    const bool copy = copies.contains(base) || (builds.contains(base) && g.getNumArguments() == self + (map ? 3 : 2));
+    // Another container of the class, copied or swapped whole.
+    const bool whole = t == name && (g.isCxxConstructor() || base == "operator=" || base == "swap");
+    if (arg < self || !p || !(copy || whole)) return false;
+    // What it keeps, its element or its key and value, each a number, a
+    // string or the queue's element, so that nothing in it is a reference
+    // to an argument (a std::reference_wrapper, a view); and the argument
+    // one of those.
+    llvm::SmallVector<std::string, 5> targs;
+    unsigned depth = 0;
+    for (char ch : recordName(br)) {
+        if (ch == '<' && depth++ == 0) {
+            targs.emplace_back();
+            continue;
+        }
+        if (ch == '>' && --depth == 0) break;
+        if (ch == ',' && depth == 1) targs.emplace_back();
+        else if (depth && !(ch == ' ' && targs.back().empty())) targs.back() += ch;
+    }
+    // Its elements built by std::allocator, not by code of the program's.
+    if (targs.empty() || !StringRef(targs.back()).starts_with("std::allocator<")) return false;
+    if (whole) return true;
+    if (targs.size() < (map ? 2u : 1u)) return false;
+    targs.resize(map ? 2 : 1);
+    static const llvm::StringSet<> numbers = {"bool", "char", "signed char", "unsigned char", "short", "unsigned short", "int",
+                                              "unsigned int", "long", "unsigned long", "long long", "unsigned long long",
+                                              "float", "double"};
+    auto er = dyn_cast_or_null<cir::RecordType>(query->elementType);
+    const std::string element = er && er.getName() ? classKey(er) : std::string();
+    const std::string text = squashSpaces("std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>");
+    for (const std::string &k : targs)
+        if (!numbers.contains(k) && squashSpaces(k) != text && (element.empty() || squashSpaces(k) != element)) return false;
+    if (c) return llvm::any_of(targs, [&](const std::string &k) { return squashSpaces(k) == t; });
+    // A number is the element, or a map's key, the first argument.
+    return isa<cir::IntType, cir::BoolType>(p.getPointee()) && numbers.contains(targs.front()) && (!map || arg == self + 1);
+}
+
+PointsTo::Builder::Kept PointsTo::Builder::keeps(cir::FuncOp g, unsigned arg, bool whole) {
+    if (!g || own(g) || isRuntime(g) || replacedElsewhere(g)) return {};
+    // It hands back a pointer into the value, which is part of it, or the
+    // object itself.
+    if (holdsValues(g, arg)) {
+        auto to = g.getFunctionType().getReturnTypes();
+        return {false, !to.empty() && to.front() == g.getArgumentTypes()[arg]};
+    }
+    // A pure virtual function's slot: a call of it ends the program.
+    if (g.getSymName() == "__cxa_pure_virtual") return {false, false};
+    if (g.getBody().empty() || arg >= g.getNumArguments()) return {};
+    auto [it, fresh] = keepsArg.try_emplace({g, arg, whole});
+    if (!fresh) return it->second;
+    llvm::SetVector<Operation *> there;
+    llvm::DenseSet<Value> seen;
+    const bool returned = handsOn(g.getBody().front().getArgument(arg), whole, true, there, seen);
+    return keepsArg[{g, arg, whole}] = Kept{!there.empty(), returned || !there.empty()};
+}
+
+bool PointsTo::Builder::handsOn(Value address, bool whole, bool inside, llvm::SetVector<Operation *> &at,
+                                llvm::DenseSet<Value> &seen) {
+    // `inside`: a function called with the address, one operation of which
+    // is enough; else every operation of the function that makes the local.
+    llvm::SmallVector<Value, 16> work{address};
+    seen.insert(address);
+    auto derived = [&](Value v) {
+        if (seen.insert(v).second) work.push_back(v);
+    };
+    // Whether a slot is a local the program keeps the pointer in (a
+    // reference, a parameter's own copy): only loads and stores of it whole.
+    auto cell = [](Value slot) {
+        auto a = slot.getDefiningOp<cir::AllocaOp>();
+        return a && llvm::all_of(a.getResult().getUses(), [](OpOperand &u) {
+            Operation *o = u.getOwner();
+            if (auto st = dyn_cast<cir::StoreOp>(o)) return st.getAddr() == u.get();
+            return isa<cir::LoadOp, cir::LifetimeStartOp, cir::LifetimeEndOp>(o);
+        });
+    };
+    // The object an address is in, through steps within it.
+    auto base = [](Value v) {
+        while (Operation *o = v.getDefiningOp()) {
+            if (auto gm = dyn_cast<cir::GetMemberOp>(o)) v = gm.getAddr();
+            else if (isa<cir::BaseClassAddrOp>(o)) v = o->getOperand(0);
+            else if (auto c = dyn_cast<cir::CastOp>(o);
+                     c && (c.getKind() == cir::CastKind::bitcast || c.getKind() == cir::CastKind::array_to_ptrdecay))
+                v = c.getSrc();
+            else break;
+        }
+        return v;
+    };
+    // Whether an address is in the element for certain: by steps within it
+    // from `address`, and through slots written once.
+    auto isElement = [&](Value v) {
+        for (unsigned hop = 0; hop < 16; ++hop) {
+            v = base(v);
+            if (v == address) return true;
+            auto ld = v.getDefiningOp<cir::LoadOp>();
+            if (!ld || !cell(ld.getAddr())) return false;
+            Value only;
+            for (Operation *u : ld.getAddr().getUsers())
+                if (auto st = dyn_cast<cir::StoreOp>(u)) {
+                    if (only) return false;
+                    only = st.getValue();
+                }
+            if (!only) return false;
+            v = only;
+        }
+        return false;
+    };
+    bool returned = false;
+    for (size_t i = 0; i < work.size(); ++i) {
+        if (inside && !at.empty()) return true;
+        for (OpOperand &u : work[i].getUses()) {
+            Operation *o = u.getOwner();
+            if (isa<cir::LoadOp, cir::CopyOp, cir::CmpOp, cir::LifetimeStartOp, cir::LifetimeEndOp, cir::MemCpyOp,
+                    cir::MemSetOp>(o))
+                continue;
+            if (auto st = dyn_cast<cir::StoreOp>(o)) {
+                if (st.getValue() != u.get()) continue;
+                if (cell(st.getAddr())) {
+                    for (Operation *l : st.getAddr().getUsers())
+                        if (auto ld = dyn_cast<cir::LoadOp>(l)) derived(ld.getResult());
+                    continue;
+                }
+                // A pointer the element keeps to itself is part of its
+                // value. Where the element is a part of a larger object, one
+                // kept in another part is not.
+                if (whole && isElement(st.getAddr())) continue;
+                at.insert(o);
+                continue;
+            }
+            if (isa<cir::GetMemberOp, cir::BaseClassAddrOp, cir::DerivedClassAddrOp, cir::PtrStrideOp,
+                    cir::GetElementOp>(o)) {
+                derived(o->getResult(0));
+                continue;
+            }
+            if (auto c = dyn_cast<cir::CastOp>(o)) {
+                if (c.getKind() == cir::CastKind::ptr_to_bool) continue;
+                if (c.getKind() == cir::CastKind::bitcast || c.getKind() == cir::CastKind::array_to_ptrdecay)
+                    derived(c.getResult());
+                else
+                    at.insert(o);
+                continue;
+            }
+            if (auto call = dyn_cast<cir::CallOp>(o)) {
+                // The argument, of a call through a pointer too, whose first
+                // operand is the pointer.
+                const unsigned first = o->getNumOperands() - call.getArgOperands().size();
+                if (u.getOperandNumber() < first) {
+                    at.insert(o);
+                    continue;
+                }
+                const unsigned arg = u.getOperandNumber() - first;
+                cir::FuncOp g = call.isIndirect() ? cir::FuncOp() : lookupCallee(call);
+                Kept to;
+                if (call.isIndirect()) {
+                    // The functions the solution links it to, if it is sure
+                    // of them.
+                    if (!unknownSites.contains(o) && !abiCallSites.contains(o)) {
+                        bool any = false;
+                        to = {false, false};
+                        for (auto &[site, fn] : linked)
+                            if (site == o) {
+                                any = true;
+                                const Kept k = keeps(cast<cir::FuncOp>(fn), arg, whole);
+                                to.kept |= k.kept, to.returned |= k.returned;
+                            }
+                        if (!any) to = {};
+                    }
+                } else if (g && own(g)) {
+                    // An own function takes the element through it, or puts
+                    // one there; the queue's object is no destination.
+                    const std::optional<unsigned> dest = query->destination ? query->destination(g) : std::nullopt;
+                    const std::optional<unsigned> self = query->self ? query->self(g) : std::nullopt;
+                    auto pt = dyn_cast<cir::PointerType>(call.getArgOperand(arg).getType());
+                    if ((!self || *self != arg) &&
+                        ((dest && *dest == arg) || (query->elementType && pt && pt.getPointee() == query->elementType)))
+                        continue;
+                } else if (g && g.getBody().empty() && certainlyLibrary(g) &&
+                           !(query->definedElsewhere && query->definedElsewhere(g.getSymName()))) {
+                    const LibModel m = libraryModel(g);
+                    switch (m.kind) {
+                    case Lib::Inert:
+                    case Lib::FirstArg:
+                    case Lib::Copy:
+                    case Lib::FromString:
+                    case Lib::WriteOut:
+                    case Lib::ReadIn:
+                        to.kept = false;
+                        break;
+                    case Lib::Insert:
+                        to = {arg != 1, arg != 1};  // the text, not the stream
+                        break;
+                    case Lib::Print:
+                    case Lib::PrintTo:
+                        // The text it points to, not the address (%p).
+                        if (arg < m.arg) to.kept = m.kind == Lib::Print;
+                        else if (arg == m.arg) to.kept = false;
+                        else if (auto conv = conversions(call.getArgOperand(m.arg)); conv && arg - m.arg - 1 < conv->size())
+                            to.kept = (*conv)[arg - m.arg - 1] != 's';
+                        break;
+                    default:
+                        to = keeps(g, arg, whole);  // a string's
+                        break;
+                    }
+                } else {
+                    to = keeps(g, arg, whole);
+                }
+                if (to.kept) at.insert(o);
+                if (to.returned && call->getNumResults() && isa<cir::PointerType>(call->getResult(0).getType()))
+                    derived(call->getResult(0));
+                continue;
+            }
+            // A function called with it that returns it: its caller follows
+            // the result.
+            if (inside && isa<cir::ReturnOp>(o)) {
+                returned = true;
+                continue;
+            }
+            at.insert(o);
+        }
+    }
+    return returned;
+}
+
+bool PointsTo::Builder::ownUntilHere(Operation *call, unsigned arg, bool whole, unsigned depth) {
+    auto op = dyn_cast_or_null<cir::CallOp>(call);
+    cir::FuncOp f = op ? op->getParentOfType<cir::FuncOp>() : cir::FuncOp();
+    if (!f || depth > 8 || arg >= op.getArgOperands().size()) return false;
+    // Structured code only: with a jump, a longjmp back into the function
+    // among them, or a coroutine another thread may resume, before and after
+    // are not to be read off the regions.
+    if (f.walk([](Operation *o) {
+             static const llvm::StringSet<> jumps = {"cir.goto",        "cir.label", "cir.indirect_goto", "cir.indirect_br",
+                                                     "cir.block_address", "cir.br",  "cir.brcond",      "cir.await",
+                                                     "cir.coro.body",   "cir.eh.setjmp"};
+             if (jumps.contains(o->getName().getStringRef())) return WalkResult::interrupt();
+             if (auto c = dyn_cast<cir::CallOp>(o); c && !c.isIndirect())
+                 if (auto g = c.getCallee(); g && (g->contains("setjmp") || *g == "getcontext" || *g == "swapcontext"))
+                     return WalkResult::interrupt();
+             return WalkResult::advance();
+         }).wasInterrupted())
+        return false;
+    Value root = op.getArgOperand(arg);
+    std::optional<unsigned> param;
+    for (;;) {
+        if (auto gm = root.getDefiningOp<cir::GetMemberOp>()) root = gm.getAddr(), whole = false;
+        else if (auto b = root.getDefiningOp<cir::BaseClassAddrOp>()) root = b->getOperand(0), whole = false;
+        else if (auto ld = root.getDefiningOp<cir::LoadOp>()) {
+            // A parameter, or a reference, kept in a slot written once.
+            auto slot = ld.getAddr().getDefiningOp<cir::AllocaOp>();
+            Value only;
+            if (!slot) return false;
+            for (OpOperand &u : slot.getResult().getUses()) {
+                if (auto st = dyn_cast<cir::StoreOp>(u.getOwner()); st && st.getAddr() == u.get() && !only)
+                    only = st.getValue();
+                else if (!isa<cir::LoadOp, cir::LifetimeStartOp, cir::LifetimeEndOp>(u.getOwner())) return false;
+            }
+            if (!only) return false;
+            root = only;
+        } else break;
+    }
+    auto local = root.getDefiningOp<cir::AllocaOp>();
+    if (!local) {
+        auto a = dyn_cast<BlockArgument>(root);
+        if (!a || a.getOwner() != &f.getBody().front()) return false;
+        param = a.getArgNumber();
+    }
+    llvm::SetVector<Operation *> at;
+    llvm::DenseSet<Value> seen;
+    handsOn(root, whole, false, at, seen);
+    // Another name of the object among the arguments of a call that pops
+    // into it: the callee may hand it on by that one first.
+    for (auto [i, v] : llvm::enumerate(op.getArgOperands()))
+        if (i != arg && (seen.contains(v) || v == root)) return false;
+    // Handing it on is harmless once the element is in: whoever gets the
+    // address then gets it from this thread, after the pop. So none may come
+    // before the pop within one lifetime of the local.
+    auto childIn = [](Operation *o, Block *b) {
+        while (o && o->getBlock() != b) o = o->getParentOp();
+        return o;
+    };
+    for (Operation *u : at) {
+        Operation *loop = nullptr;  // the innermost loop around both
+        for (Operation *p = op->getParentOp(); p && p != f; p = p->getParentOp())
+            if (isa<cir::LoopOpInterface>(p) && p->isAncestor(u)) {
+                loop = p;
+                break;
+            }
+        if (loop) {
+            // Every turn makes the local anew before the pop.
+            bool anew = false;
+            auto starts = [&](Operation *m) {
+                if (!loop->isProperAncestor(m)) return;
+                Operation *c = childIn(op, m->getBlock());
+                anew |= c && c != m && m->isBeforeInBlock(c);
+            };
+            if (local) {
+                starts(local);
+                for (Operation *m : local.getResult().getUsers())
+                    if (isa<cir::LifetimeStartOp>(m)) starts(m);
+            }
+            if (!anew) return false;
+        }
+        if (u == op) continue;
+        Operation *common = op->getParentOp();
+        while (!common->isProperAncestor(u)) common = common->getParentOp();
+        Region *ru = nullptr, *rp = nullptr;
+        for (Region &r : common->getRegions()) {
+            if (r.isAncestor(u->getParentRegion())) ru = &r;
+            if (r.isAncestor(op->getParentRegion())) rp = &r;
+        }
+        if (ru != rp) {
+            if (isa<cir::IfOp, cir::TernaryOp>(common)) continue;  // one or the other
+            if (isa<cir::CleanupScopeOp, cir::TryOp>(common) && rp->getRegionNumber() < ru->getRegionNumber()) continue;
+            return false;
+        }
+        Operation *pu = nullptr, *pp = nullptr;
+        for (Block &b : *ru) {
+            if (Operation *x = childIn(u, &b)) pu = x;
+            if (Operation *x = childIn(op, &b)) pp = x;
+        }
+        if (!pu || !pp || pu->getBlock() != pp->getBlock() || !pp->isBeforeInBlock(pu)) return false;
+    }
+    if (local) return true;
+    // A parameter: every caller's own until its call, which counts as one
+    // that hands it on if this function does.
+    auto uses = SymbolTable::getSymbolUses(f, module);
+    if (!uses || replacedElsewhere(f) || isEntryPoint(f) || exposedFunctions.contains(f) ||
+        (query->namesFunction && query->namesFunction(f)))
+        return false;  // called from code not seen, with an object of its own
+    bool any = SymbolTable::symbolKnownUseEmpty(f, module);  // nobody calls it: the pop never runs
+    for (const SymbolTable::SymbolUse &u : *uses) {
+        auto c = dyn_cast<cir::CallOp>(u.getUser());
+        if (!c || c.isIndirect() || lookupCallee(c) != f || !ownUntilHere(c, *param, whole, depth + 1)) return false;
+        any = true;
+    }
+    return any;
+}
+
+// Whether another thread may come by the address of a destination: every
+// object reached, through what its locations hold, from what threads share.
+// What is left is a local, or memory a thread allocated, that only the
+// thread's own locals lead to.
+std::optional<std::string> PointsTo::Builder::sharedDestination() {
+    if (destinations.empty()) return std::nullopt;
+    llvm::DenseMap<Object, const char *> shared;
+    std::vector<std::pair<Object, const char *>> work;
+    auto reach = [&](Object o, const char *why) {
+        if (shared.try_emplace(o, why).second) work.push_back({o, why});
+    };
+    bool all = false;  // a shared place holds "anything"
+    auto reachAll = [&](const LocSet &ls, const char *why) {
+        for (Loc l : ls) {
+            if (l == s.anything) all = true;
+            else reach(s.objectOf(l), why);
+        }
+    };
+    llvm::DenseSet<Object> locals;
+    for (auto &[op, o] : allocas) locals.insert(o);
+    for (auto &[op, o] : temporaries) locals.insert(o);  // a value of the thread's own
+    llvm::DenseSet<Object> global;
+    for (auto &g : globals) global.insert(g.second);
+    // Allocated memory is shared once something shared leads to it: a
+    // thread comes by its address no other way.
+    llvm::DenseSet<Object> allocated;
+    for (auto &[op, o] : heaps) allocated.insert(o);
+    for (Object o = 0; o < s.numObjects(); ++o)
+        if (!locals.contains(o) && !allocated.contains(o))
+            reach(o, global.contains(o) ? "a global leads to it" : "code the pass does not see may name it");
+    // An integer made back into a pointer is one to anything the module
+    // made an integer of.
+    if (intToPtr) reachAll(s.pointsTo(exposedNode()), "its address is made an integer");
+    for (Node n : startedWith) reachAll(s.pointsTo(n), "a thread or a callback is started with its address");
+    if (elementsNode != kNone) reachAll(s.pointsTo(elementsNode), "an element leads to it");
+    reachAll(s.pointsTo(outside), "code the pass does not see may name it");
+    for (size_t i = 0; i < work.size() && !all; ++i) {
+        const auto [o, why] = work[i];
+        for (auto &[off, l] : s.fieldsOf(o)) reachAll(s.holds(l), why);
+    }
+    for (auto &[n, site, arg, cells] : destinations) {
+        std::optional<bool> own;
+        // Nothing at all: the call never runs, or the sets lost it.
+        if (s.pointsTo(n).empty() && !(!cells && ownUntilHere(site, arg)) && !cells) {
+            auto f = site ? site->getParentOfType<cir::FuncOp>() : cir::FuncOp();
+            return (f ? where(f) : std::string("a call")) + " has an element put into memory, which another thread may reach (the "
+                   "analysis does not know which)";
+        }
+        for (Loc l : s.pointsTo(n)) {
+            const char *why = l == s.anything ? "its address may be any"
+                              : isMade(l)     ? "it may be memory of code the pass does not see"
+                              : all           ? "the analysis cannot tell what other threads reach"
+                                              : shared.lookup(s.objectOf(l));
+            if (!why) continue;
+            if (!own) own = !cells && ownUntilHere(site, arg);
+            if (*own) break;
+            auto f = site ? site->getParentOfType<cir::FuncOp>() : cir::FuncOp();
+            return (f ? where(f) : std::string("a call")) + " has an element put into " +
+                   (l == s.anything || isMade(l) ? std::string("memory") : locationName(l)) +
+                   ", which another thread may reach (" + why + ")";
+        }
+    }
+    return std::nullopt;
+}
+
 EscapeResult PointsTo::Builder::answer() {
     EscapeResult r;
     LocSet objects;
@@ -3032,6 +3548,7 @@ EscapeResult PointsTo::Builder::answer() {
         return r;
     }
     for (Node n : objectNodes) objects |= s.pointsTo(n);
+    if (!s.stopped()) r.sharedDestination = sharedDestination();
     // Stopped early, the sets are incomplete, but the outside may name
     // anything: refused whatever the objects are.
     if (objects.empty() && !s.stopped()) return r;
