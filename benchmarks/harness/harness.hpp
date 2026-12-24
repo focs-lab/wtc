@@ -14,7 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <dlfcn.h>
+#include <fcntl.h>
 #include <fstream>
 #include <linux/perf_event.h>
 #include <map>
@@ -291,13 +291,20 @@ struct perf_session {
 inline perf_session g_perf;
 
 // Allocator counts, when the run has the counting preload
-// (harness/alloccount.cpp); found at run time, so nothing links to it.
+// (harness/alloccount.cpp). It leaves the address of its three counters in
+// the environment and they are read as data: a dlsym here would be a call of
+// code nobody sees in every program measured, and the compiler would have to
+// refuse what it could otherwise prove of the program.
 inline void add_alloc_counts(std::map<std::string, std::string>& out) {
-    using counts_fn = void (*)(unsigned long*, unsigned long*, unsigned long*);
-    auto f = reinterpret_cast<counts_fn>(dlsym(RTLD_DEFAULT, "wtc_alloc_counts"));
-    if (!f) return;
-    unsigned long allocs = 0, frees = 0, bytes = 0;
-    f(&allocs, &frees, &bytes);
+    const char* at = std::getenv("WTC_ALLOC_COUNTS");
+    if (!at) return;
+    unsigned long counts[3];
+    const int mem = open("/proc/self/mem", O_RDONLY | O_CLOEXEC);
+    const bool got = mem >= 0 && pread(mem, counts, sizeof counts, static_cast<off_t>(std::strtoull(at, nullptr, 16))) ==
+                                     static_cast<ssize_t>(sizeof counts);
+    if (mem >= 0) close(mem);
+    if (!got) return;
+    const unsigned long allocs = counts[0], frees = counts[1], bytes = counts[2];
     out["allocs"] = std::to_string(allocs);
     out["frees"] = std::to_string(frees);
     out["alloc_bytes"] = std::to_string(bytes);

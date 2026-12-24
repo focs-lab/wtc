@@ -7,8 +7,9 @@
 // is counted and passed on to glibc's own entry points (__libc_*), which do
 // not come back into this file. operator new and delete reach malloc and
 // free through libstdc++, aligned new through aligned_alloc, so they are
-// counted too. The harness finds wtc_alloc_counts at run time and writes the
-// totals into the results line; without the preload nothing changes.
+// counted too. The counters' address is left in the environment, where the
+// harness finds it and writes the totals into the results line; without the
+// preload nothing changes.
 //
 // The counters are atomics every allocating thread touches, so counting
 // perturbs the timing it would explain: runs with the preload are kept apart
@@ -17,6 +18,8 @@
 #include <atomic>
 #include <cerrno>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 
 extern "C" {
 void* __libc_malloc(std::size_t);
@@ -28,7 +31,10 @@ void* __libc_memalign(std::size_t, std::size_t);
 
 namespace {
 
-std::atomic<unsigned long> g_allocs{0}, g_frees{0}, g_bytes{0};
+// Read by the harness as three numbers, in this order.
+std::atomic<unsigned long> g_counts[3];
+static_assert(sizeof g_counts == 3 * sizeof(unsigned long), "the harness reads plain numbers");
+std::atomic<unsigned long>&g_allocs = g_counts[0], &g_frees = g_counts[1], &g_bytes = g_counts[2];
 
 void count_alloc(std::size_t n) {
     g_allocs.fetch_add(1, std::memory_order_relaxed);
@@ -84,10 +90,14 @@ int posix_memalign(void** out, std::size_t align, std::size_t n) {
     return 0;
 }
 
-void wtc_alloc_counts(unsigned long* allocs, unsigned long* frees, unsigned long* bytes) {
-    *allocs = g_allocs.load(std::memory_order_relaxed);
-    *frees = g_frees.load(std::memory_order_relaxed);
-    *bytes = g_bytes.load(std::memory_order_relaxed);
+}
+
+namespace {
+
+__attribute__((constructor)) void tell_the_harness() {
+    char at[2 * sizeof(void*) + 1];
+    std::snprintf(at, sizeof at, "%lx", reinterpret_cast<unsigned long>(&g_counts[0]));
+    setenv("WTC_ALLOC_COUNTS", at, 1);
 }
 
 }
