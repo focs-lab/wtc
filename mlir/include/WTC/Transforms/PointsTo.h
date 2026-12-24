@@ -105,7 +105,8 @@
 // pointer to it was converted from a pointer to another type (a placement
 // new-expression is such a conversion, and so is a cast of storage malloc
 // returns, which the analysis cannot tell from a static_cast; storage
-// reused, [basic.life]).
+// reused, [basic.life]). An object made there makes the objects it holds,
+// its bases and members, for which no constructor need run.
 // Calling a member function on, or reaching a member through, storage that
 // holds no object of the class is undefined behaviour ([class.mfct.non.static],
 // [basic.lval]). Classes are compared by name, so that the record types a

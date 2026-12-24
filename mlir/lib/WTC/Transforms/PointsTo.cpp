@@ -332,7 +332,21 @@ private:
     }
     // dst holds what src holds that may be an object of `c`.
     void filter(Node src, Node dst, cir::RecordType c);
-    void constructs(Node self, cir::RecordType c, bool conversion = false);
+    // `t` a record, or an array of them.
+    void constructs(Node self, Type t, bool conversion = false);
+    // The objects of classes an object of class c holds, itself first: its
+    // bases and members, at any depth, every element of an array, by class
+    // and offset. An object made in storage of another type makes them all,
+    // where no constructor of theirs need run. Empty: more than kParts.
+    static constexpr unsigned kParts = 4096;
+    const std::vector<std::pair<unsigned, uint64_t>> &partsOf(Type t);
+    bool addParts(Type t, uint64_t base, std::vector<std::pair<unsigned, uint64_t>> &out, unsigned depth);
+    // By type, not by class: two files may each have a class of one name in
+    // an anonymous namespace.
+    llvm::DenseMap<Type, std::vector<std::pair<unsigned, uint64_t>>> parts;
+    // By class and object: a collapsed object holds them all at one place.
+    llvm::DenseSet<std::pair<unsigned, Object>> constructedIn;
+    llvm::DenseSet<Object> anyClass;  // an object of too many parts was made in it
     // Whether two types are one, records by name (as the filters compare
     // classes).
     static bool sameType(Type a, Type b, unsigned depth = 0);
@@ -1123,6 +1137,9 @@ bool PointsTo::Builder::mayBe(Loc l, cir::RecordType c, bool bytes) {
     const unsigned id = classOf(c);
     if (constructed.contains({id, l})) return true;
     const Object o = s.objectOf(l);
+    if (anyClass.contains(o)) return true;
+    // One location now stands for all of it, and for all that was made there.
+    if (s.isCollapsed(o) && constructedIn.contains({id, o})) return true;
     if (functionOf.count(o)) return false;
     // A type_info defined here is an object of a class derived from
     // std::type_info (one of the C++ ABI's), of which ClangIR gives no
@@ -1149,14 +1166,55 @@ bool PointsTo::Builder::mayBe(Loc l, cir::RecordType c, bool bytes) {
 
 void PointsTo::Builder::filter(Node src, Node dst, cir::RecordType c) { s.filter(src, dst, classOf(c)); }
 
-void PointsTo::Builder::constructs(Node self, cir::RecordType c, bool conversion) {
-    const unsigned id = classOf(c);
-    s.onLocation(self, [this, id, conversion](Loc l) {
+bool PointsTo::Builder::addParts(Type t, uint64_t base, std::vector<std::pair<unsigned, uint64_t>> &out,
+                                 unsigned depth) {
+    if (depth > 32) return false;
+    if (auto a = dyn_cast<cir::ArrayType>(t)) {
+        Type e = a.getElementType();
+        while (auto inner = dyn_cast<cir::ArrayType>(e)) e = inner.getElementType();
+        if (!isa<cir::RecordType>(e)) return true;
+        const uint64_t es = sizeOf(a.getElementType());
+        for (uint64_t i = 0; i < a.getSize(); ++i)
+            if (!addParts(a.getElementType(), base + i * es, out, depth + 1)) return false;
+        return true;
+    }
+    auto r = dyn_cast<cir::RecordType>(t);
+    if (!r || r.isIncomplete()) return true;
+    if (out.size() >= kParts) return false;
+    out.push_back({classOf(r), base});
+    for (unsigned i = 0; i < r.getNumElements(); ++i)
+        if (!addParts(r.getElementType(i), base + (r.isUnion() ? 0 : memberOffset(r, i)), out, depth + 1)) return false;
+    return true;
+}
+
+const std::vector<std::pair<unsigned, uint64_t>> &PointsTo::Builder::partsOf(Type t) {
+    if (auto it = parts.find(t); it != parts.end()) return it->second;
+    std::vector<std::pair<unsigned, uint64_t>> out;
+    if (!addParts(t, 0, out, 0)) out.clear();
+    return parts[t] = std::move(out);
+}
+
+void PointsTo::Builder::constructs(Node self, Type t, bool conversion) {
+    s.onLocation(self, [this, t, conversion](Loc l) {
+        const bool known = l != s.anything && !isMade(l) && l != abi && l != runtimeStorage;
         // A conversion stands for a placement new, which makes no object
         // in a constant; a type_info's is the conversion to its own class.
-        if (conversion && constants.contains(s.objectOf(l)) && !typeInfos.contains(s.objectOf(l))) return;
+        if (known && conversion && constants.contains(s.objectOf(l)) && !typeInfos.contains(s.objectOf(l))) return;
         // What filters held back at that location passes now.
-        if (constructed.insert({id, l}).second) s.allow(id, l);
+        auto made = [&](unsigned id, Loc at) {
+            if (constructed.insert({id, at}).second) s.allow(id, at);
+        };
+        const auto &within = partsOf(t);
+        if (!known) {
+            if (auto c = dyn_cast<cir::RecordType>(t)) made(classOf(c), l);
+            return;
+        }
+        const Object o = s.objectOf(l);
+        if (within.empty()) anyClass.insert(o);  // asked again by releaseHeld
+        for (auto [part, off] : within) {
+            constructedIn.insert({part, o});
+            if (const Loc at = s.location(o, int64_t(s.offsetOf(l) + off)); at != kNone) made(part, at);
+        }
     });
 }
 
@@ -2561,11 +2619,14 @@ void PointsTo::Builder::visit(Operation *op, cir::FuncOp f) {
             // [basic.life]), and so is storage malloc returns, which the
             // analysis cannot tell from a static_cast.
             if (cxx && c.getKind() == cir::CastKind::bitcast)
-                if (auto to = dyn_cast<cir::PointerType>(c.getResult().getType()))
-                    if (auto rec = dyn_cast<cir::RecordType>(to.getPointee()); rec && filtered(rec)) {
+                if (auto to = dyn_cast<cir::PointerType>(c.getResult().getType())) {
+                    // A union, or an array, makes what it holds as a class does.
+                    Type made = to.getPointee(), one = made;
+                    while (auto a = dyn_cast<cir::ArrayType>(one)) one = a.getElementType();
+                    if (auto rec = dyn_cast<cir::RecordType>(one); rec && !rec.isIncomplete() && s.settings().typeFilters) {
                         auto from = dyn_cast<cir::PointerType>(c.getSrc().getType());
-                        if (!from || !sameClass(from.getPointee(), rec))
-                            constructs(N(c.getSrc()), rec, /*conversion=*/true);
+                        if (!from || (one == made ? !sameClass(from.getPointee(), rec) : from.getPointee() != made))
+                            constructs(N(c.getSrc()), made, /*conversion=*/true);
                     }
                 }
             return s.copy(N(c.getSrc()), result());
