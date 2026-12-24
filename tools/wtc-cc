@@ -422,51 +422,53 @@ elif (( LIFT )); then
   step lift-scan "$WTCOPT" "$WORK/$base.cir" "--wtc-lift-locked-queues=rewrite=false instantiations=$WORK/$base.inst${LIFTPASSOPTS:+ $LIFTPASSOPTS}" \
     -o /dev/null 2>/dev/null
   if [ -s "$WORK/$base.inst" ]; then
-    while IFS= read -r line; do
-      [ -n "$line" ] || continue
-      placed=0
-      for i in "${!UNITS[@]}"; do
-        if (( ${#UNITS[@]} == 1 )) ||
-           { printf '#include "lifted.hpp"\n#include "%s"\n%s\n' "${UNITS[$i]}" "$line" |
-             "$CLANGXX" -std=c++17 -I"$ROOT/shim" -I"$(dirname "${UNITS[$i]}")" "${PASSTHRU[@]}" -fsyntax-only -w -x c++ - \
-               >/dev/null 2>&1; }; then
-          EXTRA[$i]+="$line"$'\n'; placed=1; break
-        fi
+    # Whether file i, what it has already, and these lines compile.
+    builds() { # i lines
+      printf '#include "lifted.hpp"\n#include "%s"\n%s%s\n' "${UNITS[$1]}" "${EXTRA[$1]}" "$2" |
+        "$CLANGXX" -std=c++17 -I"$ROOT/shim" -I"$(dirname "${UNITS[$1]}")" "${PASSTHRU[@]}" -fsyntax-only -w -x c++ - \
+          2>"$WORK/$base.one.err"
+    }
+    # A line goes after the first file it compiles in: as it is, or, for an
+    # element no class copies, by the pass (", false>"), which may say it can
+    # be copied and not compile, with that said (shim/queue.hpp,
+    # never_copied). One that compiles in none is left out: the queue of that
+    # type stays as written, with the compiler's reason.
+    place() { # line
+      local line=$1 moved="" type i form why=""
+      if [[ $line == *", false>;" ]]; then
+        type=${line#*<}; type=${type%, false>;}
+        moved="template <> struct wtc::never_copied<$type::value_type> : std::true_type {}; $line"
+      fi
+      for form in "$line" "$moved"; do
+        [ -n "$form" ] || continue
+        for i in "${!UNITS[@]}"; do
+          if builds "$i" "$form"; then EXTRA[$i]+="$form"$'\n'; return 0; fi
+          # The first file's reason that is about the type, not its absence.
+          if [ -z "$why" ] || [[ $why == *undeclared* || $why == *"no type named"* || $why == *"unknown type"* ||
+             $why == *"no template named"* ]]; then
+            why=$(grep -m1 'error:' "$WORK/$base.one.err" | sed 's/.*error: //')
+          fi
+        done
       done
-      (( placed )) || { echo "wtc-cc: no source file can instantiate: $line" >&2; exit 2; }
-    done < "$WORK/$base.inst"
+      line=${line#template struct wtc::}; line=${line%;}
+      echo "wtc-cc: --lift: the runtime cannot be built for ${line%, false>}; its queue stays as written: $why" >&2
+      return 1
+    }
+    # With one file, all of them are tried at once first: the common case,
+    # and one compilation less for each.
+    if (( ${#UNITS[@]} == 1 )); then
+      EXTRA[0]=$(cat "$WORK/$base.inst")$'\n'
+    else
+      while IFS= read -r line; do [ -z "$line" ] || place "$line" || true; done < "$WORK/$base.inst"
+    fi
     if emit_cir 2>"$WORK/$base.rt.err"; then
       cat "$WORK/$base.rt.err" >&2
     else
       # The runtime cannot be built with some of the program's types as its
-      # files mean them. Each is tried alone, those that cannot are left
-      # out, and their classes stay as written.
+      # files mean them.
       kept=0
-      for i in "${!UNITS[@]}"; do
-        [ -n "${EXTRA[$i]}" ] || continue
-        all=${EXTRA[$i]}; EXTRA[$i]=""
-        while IFS= read -r line; do
-          [ -n "$line" ] || continue
-          builds() {
-            printf '#include "lifted.hpp"\n#include "%s"\n%s\n' "${UNITS[$i]}" "$1" |
-              "$CLANGXX" -std=c++17 -I"$ROOT/shim" -I"$(dirname "${UNITS[$i]}")" "${PASSTHRU[@]}" -fsyntax-only -w \
-                -x c++ - 2>"$WORK/$base.one.err"
-          }
-          # An element no class copies, by the pass (", false>"), which may
-          # say it can be copied and not compile (shim/queue.hpp, never_copied).
-          moved=""
-          if [[ $line == *", false>;" ]]; then
-            type=${line#*<}; type=${type%, false>;}
-            moved="template <> struct wtc::never_copied<$type::value_type> : std::true_type {}; $line"
-          fi
-          if builds "$line"; then EXTRA[$i]+="$line"$'\n'; kept=1
-          elif [ -n "$moved" ] && builds "$moved"; then EXTRA[$i]+="$moved"$'\n'; kept=1
-          else
-            what=${line#template struct wtc::}; what=${what%;}
-            echo "wtc-cc: --lift: the runtime cannot be built for ${what%, false>}; its queue stays as written: $(grep -m1 'error:' "$WORK/$base.one.err" | sed 's/.*error: //')" >&2
-          fi
-        done <<< "$all"
-      done
+      for i in "${!UNITS[@]}"; do EXTRA[$i]=""; done
+      while IFS= read -r line; do [ -z "$line" ] || ! place "$line" || kept=1; done < "$WORK/$base.inst"
       if (( kept )) && emit_cir 2>"$WORK/$base.rt2.err"; then
         cat "$WORK/$base.rt2.err" >&2
       else

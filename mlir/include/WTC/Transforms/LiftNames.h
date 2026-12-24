@@ -60,12 +60,18 @@ inline std::string shortName(cir::FuncOp f) {
     return n.context.empty() ? n.base : n.context + "::" + n.base;
 }
 
-inline std::string squashSpaces(llvm::StringRef x) {
-    std::string out;
-    for (char ch : x)
-        if (ch != ' ') out += ch;
-    return out;
-}
+// A name in one spelling, spaces removed. The front end spells a record's
+// template arguments as the source would, and the demangler a symbol's its
+// own way: `const char *` and `char const*`, `16UL` and `16ul`, `'a'` and
+// `(char)97` are the same. The qualifiers go after the type they qualify,
+// suffixes to lower case, characters to their numbers. An enumerator
+// (`Col::G`, `(Col)1`), the address of a function and a floating-point
+// value stay as each spells them (spelledApart).
+std::string squashSpaces(llvm::StringRef x);
+
+// Whether a demangled name has an argument the two spell differently, so
+// that no comparison of names can say what it is not.
+bool spelledApart(llvm::StringRef demangled);
 
 inline bool isMemberOf(cir::FuncOp f, cir::RecordType rec) {
     Name n = nameOf(f.getSymName());

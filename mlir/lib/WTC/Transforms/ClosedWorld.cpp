@@ -56,8 +56,12 @@ bool ClosedWorld::namesFunction(cir::FuncOp f) const {
 
 std::string ClosedWorld::mentioning(StringRef cls) const {
     const std::string want = squashSpaces(cls);
+    // An argument the front end and the demangler spell each its own way (an
+    // enumerator, a function's address) does not say which instance of the
+    // template a symbol is of: it may be this one.
+    const std::string family = want.substr(0, want.find('<'));
     for (const std::string &s : demangled)
-        if (mentions(s, want)) return s;
+        if (mentions(s, want) || (family.size() < want.size() && spelledApart(s) && mentions(s, family))) return s;
     return "";
 }
 
