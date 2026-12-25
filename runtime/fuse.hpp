@@ -126,9 +126,10 @@ class Fuse {
 public:
     using Body = void (*)(void*);
 
-    // `wanted` may be kept where the consumer's code reads it for itself.
-    constexpr Fuse() : wanted_(own_wanted_) {}
-    explicit constexpr Fuse(std::atomic<int>& wanted) : wanted_(wanted) {}
+    // `anyWanted` may be kept where the consumers' code reads it for itself:
+    // one of the program's is to go to its own thread.
+    constexpr Fuse() : anyWanted_(wanted_) {}
+    explicit constexpr Fuse(std::atomic<int>& anyWanted) : anyWanted_(anyWanted) {}
 
     // On the consumer's own thread: runs body(arg), here and wherever it is
     // entered, and returns when it has ended.
@@ -217,11 +218,25 @@ public:
         if (visiting_ && !kept_ && pushed_.load(std::memory_order_seq_cst) != arrived_) yielded_ = true;
         if (yielded_ || (!visiting_ && idle_) || asked_ >= kAsks || ++points_ > kMost ||
             ((idle_ || asked_) && since(visiting_ ? kVisit : kBrief))) {
+            // A pop that tries for long before it says that there is nothing:
+            // each push would pay for that. Two threads are better then.
+            if (drags_ >= kDragsMost && !visiting_ && !owned_) {
+                apart_.store(true, std::memory_order_relaxed);
+                resting_.store(true, std::memory_order_relaxed);
+                yielded_ = true;
+            }
             // With a lock that knows its owner it goes when that is let go.
             if (owned_) due_ = true;
             else handBack(looked_);
         }
         looked_ = pushed_.load(std::memory_order_seq_cst);
+        // How long a question takes is measured now and then. A push has two
+        // as a rule, so that is not each time the same one.
+        asked_at_ = 0;
+        if (++turn_ == 7) {
+            turn_ = 0;
+            if (!visiting_) asked_at_ = __builtin_ia32_rdtsc();
+        }
     }
 
     // Before the consumer yields, or sleeps (`longer`): it says that it has
@@ -253,6 +268,7 @@ public:
         if (!inside() || queue_ != queue) return;
         if (what == kNothing) {
             idle_ = true;
+            if (asked_at_) drags_ = __builtin_ia32_rdtsc() - asked_at_ > kDrags ? drags_ + 1 : 0;
             return;
         }
         if (pop && what != kStays) took_ = true;
@@ -314,7 +330,8 @@ public:
         return stack_ && here >= stack_ && here < stack_ + kGuard + kStack;
     }
     // In a child that the consumer forks it is still the one that forked.
-    pthread_t self() const { return inside() || (child_ && onStack()) ? real_ : pthread_self(); }
+    bool runs() const { return inside() || (child_ && onStack()); }
+    pthread_t self() const { return runs() ? real_ : pthread_self(); }
     // For a call to which 0 is the thread it is made on.
     pid_t id() const { return inside() ? tid_ : 0; }
 
@@ -325,7 +342,8 @@ private:
     // ticks of the time-stamp counter once it finds nothing: microseconds on
     // the producer's thread, a tenth of a millisecond on its own.
     static constexpr unsigned kMost = 4096, kAsks = 64;
-    static constexpr std::uint64_t kBrief = 20'000, kVisit = 300'000;
+    static constexpr std::uint64_t kBrief = 20'000, kVisit = 300'000, kDrags = 300'000;
+    static constexpr unsigned kDragsMost = 4;  // measured in a row
     static constexpr long kRestLeast = 50'000, kRestMost = 1'000'000, kAway = 20'000'000;  // nanoseconds
 
     // Until it ends, or for so long.
@@ -335,8 +353,14 @@ private:
         syscall(SYS_futex, &over_, FUTEX_WAIT_PRIVATE, 0, &t, nullptr, 0);
     }
 
-    void handBack(std::uint64_t known) {
+    // Another that is wanted still is asked for again in a millisecond.
+    void unwant() {
         wanted_.store(0, std::memory_order_relaxed);
+        anyWanted_.store(0, std::memory_order_relaxed);
+    }
+
+    void handBack(std::uint64_t known) {
+        unwant();
         due_ = false;
         seen_.store(known, std::memory_order_seq_cst);
         leave();
@@ -374,7 +398,10 @@ private:
             lookedAt_ = now, spent_ = spent;
             return;
         }
-        if (!stays_ && (spent - spent_ > kTooLong || now - lookedAt_ > kMuchTooLong)) wanted_.store(1, std::memory_order_relaxed);
+        if (!stays_ && (spent - spent_ > kTooLong || now - lookedAt_ > kMuchTooLong)) {
+            wanted_.store(1, std::memory_order_relaxed);
+            anyWanted_.store(1, std::memory_order_relaxed);
+        }
         if (now - lookedAt_ > kSayAfter && !said_) {
             said_ = true;
             static const char what[] =
@@ -405,7 +432,7 @@ private:
         if (!inside() || owned_ || visiting_) return false;
         if (blocked() != *blocks_) {
             // Asked again in a millisecond, not in the handler's every round.
-            wanted_.store(0, std::memory_order_relaxed);
+            unwant();
             return false;
         }
         const long now = nanoseconds(CLOCK_MONOTONIC);
@@ -531,6 +558,8 @@ private:
     unsigned points_ = 0, asked_ = 0;  // since it was entered; questions since it last found something
     bool idle_ = false;                // it found nothing last
     bool visiting_ = false;            // on its own thread
+    unsigned drags_ = 0, turn_ = 0;  // questions that took long and found nothing, in a row
+    std::uint64_t asked_at_ = 0;
     int strikes_ = 0;                  // times it was taken away, in a row
     long lastStrike_ = 0;
     const std::uint64_t* blocks_ = nullptr;
@@ -540,8 +569,8 @@ private:
     std::uint64_t lastBeats_ = 0, lastEntries_ = 0;  // what its own thread saw last
     long lookedAt_ = 0, spent_ = 0;
     std::atomic<std::uint64_t> beats_{0};  // times it came to its queue, or yielded
-    std::atomic<int> own_wanted_{0};
-    std::atomic<int>& wanted_;             // it is to go to its own thread
+    std::atomic<int> wanted_{0};           // it is to go to its own thread
+    std::atomic<int>& anyWanted_;
     std::atomic<bool> apart_{false};       // it stays on its own thread
     std::atomic<pid_t> by_{0};
     bool kept_ = false;                // there since it yielded or slept in its work

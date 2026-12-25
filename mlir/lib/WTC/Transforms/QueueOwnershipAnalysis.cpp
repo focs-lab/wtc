@@ -743,7 +743,7 @@ private:
     // The queues as the fusion report reads them, while the walk lives.
     // False where --fuse asks for what cannot be done.
     bool reportFusions(const llvm::DenseMap<Key, Topology> &verdictOf);
-    bool markFused(const FusionQueue &q, const FusionAnswer &answer);
+    bool markFused(const FusionQueue &q, const FusionAnswer &answer, unsigned which);
     Option<bool> explain{*this, "explain", llvm::cl::init(false),
                          llvm::cl::desc("Print what the points-to analysis did")};
     ClosedWorld world;
@@ -2449,7 +2449,7 @@ void QueueOwnershipAnalysisPass::reportFacts(const llvm::DenseMap<Key, Topology>
 
 // The calls --wtc-fuse rewrites get an attribute each. What it rests on
 // (runtime/fuse.hpp) is asked here.
-bool QueueOwnershipAnalysisPass::markFused(const FusionQueue &q, const FusionAnswer &answer) {
+bool QueueOwnershipAnalysisPass::markFused(const FusionQueue &q, const FusionAnswer &answer, unsigned which) {
     std::string why;
     Operation *at = q.at;
     if (!q.known) why = "which threads push and pop is not known";
@@ -2479,13 +2479,22 @@ bool QueueOwnershipAnalysisPass::markFused(const FusionQueue &q, const FusionAns
         d.attachNote(at->getLoc()) << "here";
         return false;
     }
-    auto mark = [&](Operation *op, llvm::StringRef what) { op->setAttr(kFuseAttrName, StringAttr::get(&getContext(), what)); };
-    for (const FusionAccess &a : q.pushes) mark(a.op, "push");
+    // What a consumer takes with goes before what it looks with: two may run
+    // the same code.
+    auto mark = [&](Operation *op, llvm::StringRef what) {
+        auto was = op->getAttrOfType<StringAttr>(kFuseAttrName);
+        if (!was || was.getValue() != "pop") op->setAttr(kFuseAttrName, StringAttr::get(&getContext(), what));
+    };
+    auto number = [&](Operation *op) {
+        op->setAttr(kFuseWhichAttrName, IntegerAttr::get(IntegerType::get(&getContext(), 32), which));
+    };
+    for (const FusionAccess &a : q.pushes) number(a.op);
     const auto queue = TypeAttr::get(answer.queue ? answer.queue : cir::VoidType::get(&getContext()));
     for (const FusionAccess &a : q.pops) mark(a.op, "pop"), a.op->setAttr(kFuseQueueAttrName, queue);
     for (Operation *op : answer.looks) mark(op, "look"), op->setAttr(kFuseQueueAttrName, queue);
     for (Operation *op : answer.rounds) mark(op, "round");
     for (Operation *op : answer.guards) mark(op, "guard");
+    number(q.spawn);
     mark(q.spawn, answer.stays ? "spawn-stays" : "spawn");
     return true;
 }
@@ -2527,22 +2536,37 @@ bool QueueOwnershipAnalysisPass::reportFusions(const llvm::DenseMap<Key, Topolog
         queues.push_back(std::move(q));
     }
     PathFields fields(module);
-    std::vector<std::pair<size_t, FusionAnswer>> asked;
-    for (size_t i = 0; i < queues.size(); ++i) {
-        const llvm::StringRef label(queues[i].label);
-        const bool it = !fuseQueue.empty() &&
-                        (label.contains(fuseQueue) ||
-                         (label.starts_with("@") && ("@" + llvm::demangle(label.drop_front().str())).find(fuseQueue) != std::string::npos));
-        if (!fusionReport && !it) continue;
-        FusionAnswer a = reportFusion(module, queues, i, fields, it);
-        if (it) asked.push_back({i, std::move(a)});
+    llvm::SmallVector<llvm::StringRef> names;
+    llvm::StringRef(fuseQueue).split(names, ',', -1, /*KeepEmpty=*/false);
+    llvm::SmallVector<size_t> fused;
+    for (llvm::StringRef name : names) {
+        llvm::SmallVector<size_t> its;
+        for (size_t i = 0; i < queues.size(); ++i) {
+            const llvm::StringRef label(queues[i].label);
+            if (label.contains(name) || (label.starts_with("@") && llvm::StringRef("@" + llvm::demangle(label.drop_front().str())).contains(name)))
+                its.push_back(i);
+        }
+        if (its.size() != 1 || llvm::is_contained(fused, its[0])) {
+            auto d = module.emitError() << "wtc: fuse: "
+                                        << (its.empty()       ? "no queue's name has "
+                                            : its.size() == 1 ? "a queue is named twice, by "
+                                                              : "several queues' names have ")
+                                        << name << (its.size() == 1 ? "" : " in it");
+            for (const FusionQueue &q : queues) d.attachNote(q.at->getLoc()) << "queue " << q.label;
+            return false;
+        }
+        fused.push_back(its[0]);
+        queues[its[0]].fused = true;
     }
-    if (fuseQueue.empty()) return true;
-    if (asked.size() == 1) return markFused(queues[asked[0].first], asked[0].second);
-    auto d = module.emitError() << "wtc: fuse: " << (asked.empty() ? "no queue's name has " : "several queues' names have ")
-                                << fuseQueue.getValue() << " in it";
-    for (const FusionQueue &q : queues) d.attachNote(q.at->getLoc()) << "queue " << q.label;
-    return false;
+    if (fused.size() > 8) return module.emitError() << "wtc: fuse: more than eight queues", false;
+    for (size_t i = 0; i < queues.size(); ++i) {
+        const auto *at = llvm::find(fused, i);
+        const bool it = at != fused.end();
+        if (!fusionReport && !it) continue;
+        const FusionAnswer a = reportFusion(module, queues, i, fields, it);
+        if (it && !markFused(queues[i], a, static_cast<unsigned>(at - fused.begin()))) return false;
+    }
+    return true;
 }
 
 void QueueOwnershipAnalysisPass::writeVerdicts(bool capExceeded) {

@@ -9,7 +9,10 @@ Two threads that poll one queue pay for every element's way from core to
 core. Where the consumer is rarely busy, it is quicker to run it where the
 element is. `--fuse NAME` does that for the queue whose name in the fusion
 report (fusion-report.md) has NAME in it, and changes nothing in the
-program's own code.
+program's own code. It may be given up to eight times, or as NAME,NAME. Where
+one's consumer pushes to the next, a push runs the whole chain, each consumer
+on top of the one before, and each goes to its own thread, and stays there, by
+itself.
 
 The consumer becomes a coroutine with a stack of its own. The producer's
 thread enters it after each push; it comes back when it has found nothing,
@@ -50,6 +53,9 @@ the program looks after itself:
   queue, and wants it. The consumer changes over at its next round, or when it
   lets go of a mutex, and goes on on its own thread as in the program as
   written.
+- Where the pop itself tries for a tenth of a millisecond or more before it
+  says that there is nothing, each push would pay for that. After some of
+  those the two run on a thread each as well.
 - It comes back when it has caught up. The third time within a second it does
   not: from then on the two run on a thread each, as written.
 - It stays where it is while it holds a lock that knows its owner (a recursive
@@ -114,7 +120,10 @@ millisecond at most, crosses as before.
 - a consumer that comes to the queue, yields or sleeps with a lock held, or
   takes one that is not seen to be let go before: a guard that is a local is, a lock class of
   the program's own is not;
-- a consumer that may take a lock anywhere, where the producer holds one at
+- several queues that go round in a ring, request and reply say: each push
+  would run on top of the other. Either of them alone is taken;
+- a consumer that may take a lock anywhere, or the consumers of the fused
+  queues it pushes to in turn, where the producer holds one at
   the push or takes one that is not seen to be let go before; a program that
   calls `flockfile`;
 - the address of a part of the queue, a counter say, kept outside it;
@@ -158,7 +167,7 @@ And what differs:
 - the processor time of the consumer's thread is not the consumer's, and a
   thread the consumer starts inherits the processors its producer may use;
 - the stack is 8 MB, whatever the thread's was. x86-64 Linux with libstdc++
-  only; one consumer in a program. AddressSanitizer is not told of the
+  only; eight consumers in a program at most. AddressSanitizer is not told of the
   stacks; ThreadSanitizer is.
 
 ## Tried on
@@ -166,14 +175,23 @@ And what differs:
 `tick_to_trade` of `low-latency-cpp-examples` (d5a859b) and
 `MarketMicrostructureEngine` (c6bbd0f), neither with a line changed, on 25
 December 2026. Timings on a shared machine, so only the order of size counts.
-The first program's own mean latency at half a million ticks a second went from
-between 550 and 1200 ns to about 50, part of it because the program stamps a
-tick only when it gets to it; once in some thirty runs it was 130 before, where
-the two threads had come to lie side by side. The second handles a million
-events as fast as they are made: 0.5 to 0.8 s in place of 0.6 to 1.1. `mds_t2t` of
-`market-data-simulator` (cb7ab00), which measures itself, sends an order 230
-ns after the tick, by the median, in place of 990 to 1730, with the first of
-its two queues so, and 680 to 1290 with the second; the orders are the same.
+What it gains hangs on where the two threads run. By the programs' own
+measure, the median, on a machine with other work on it:
+
+| | as written | fused |
+|---|---|---|
+| `tick_to_trade`, threads on cores that share a cache | 90 to 120 ns | 41 to 50 ns |
+| the same, wherever the system puts them (mean) | 550 to 1200 ns | 50 ns |
+| the same, one core for both | 3 ms | 50 ns |
+| `mds_t2t` of `market-data-simulator` (cb7ab00), sharing a cache | 250 to 300 ns | 220 to 240 ns |
+| the same, wherever the system puts them | 990 to 1730 ns | 230 ns |
+| the same, its three threads on two cores | 3 ms | 220 to 240 ns |
+
+`mds_t2t` has two queues; that is with the first of them fused, and the orders
+it sends are the same. Where cores are short a `sched_yield` in the loop that
+polls helps little, for the producer spins till its next tick is due as well.
+`MarketMicrostructureEngine` handles a million events as fast as they are made:
+0.5 to 0.8 s in place of 0.6 to 1.1.
 
 Seven attackers, one after the other, wrote 806 programs to break it. Of them
 514 do what the original does, eight of those more than ten times slower; 284
@@ -184,9 +202,10 @@ another object file, one keeps the text of `strerror`, one asks for its
 thread's processor time, and one has a thread started that inherits its
 processors. Some that measure themselves, their drops and latencies, came out
 otherwise on a busy machine and alike on a calmer one. An eighth
-found two more that hang and say so, a mutex whose holder waits for the
-producer and a producer that changes its signal mask; both are mended, and what
-mended them has not been attacked.
+wrote 102 against several queues at once: 13 went wrong, by a lock held at a
+push and taken two consumers on, by a mutex whose holder waits for the
+producer, and by a producer that changes its signal mask. These are now right
+or refused. What mended them has not been attacked.
 
 The smallest of each kind are in `test/Integration/Fuse`. The
 queues of rigtorp, folly, Boost.Lockfree and moodycamel (`ReaderWriterQueue`)

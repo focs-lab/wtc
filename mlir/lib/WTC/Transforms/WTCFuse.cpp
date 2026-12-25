@@ -4,7 +4,7 @@
 // marked the calls (fuse=, kFuseAttrName):
 //
 //   spawn   wtc_fuse_next() before it: the std::thread it starts is the one;
-//   push    wtc_fuse_pushed() after it;
+//   push    wtc_fuse_pushed(which) after it;
 //   pop     wtc_fuse_point(1, queue) before it, wtc_fuse_found(1, queue, what)
 //           after it;
 //   look    the same with 0;
@@ -76,13 +76,15 @@ public:
     void runOnOperation() override {
         ModuleOp module = getOperation();
         MLIRContext *ctx = &getContext();
-        llvm::SmallVector<Operation *> marked;
+        llvm::SmallVector<Operation *> marked, numbered;
         module.walk([&](Operation *op) {
             if (op->hasAttr(kFuseAttrName)) marked.push_back(op);
+            if (op->hasAttr(kFuseWhichAttrName)) numbered.push_back(op);
         });
-        if (marked.empty()) return;
+        if (numbered.empty()) return;
 
         const SymbolNames names(module);
+        unsigned spawns = 0;
         auto s32 = cir::IntType::get(ctx, 32, /*isSigned=*/true);
         auto nothing = cir::VoidType::get(ctx);
         auto boolean = cir::BoolType::get(ctx);
@@ -108,15 +110,26 @@ public:
             after.setInsertionPointAfter(op);
             by(after, -1);
         };
+        auto which = [&](OpBuilder &b, Operation *op) -> Value {
+            const auto n = op->getAttrOfType<IntegerAttr>(kFuseWhichAttrName).getInt();
+            return cir::ConstantOp::create(b, op->getLoc(), s32, cir::IntAttr::get(s32, n));
+        };
+        // First the pushes: what else is put after one comes ahead of that.
+        for (Operation *call : numbered) {
+            auto what = call->getAttrOfType<StringAttr>(kFuseAttrName);
+            if (what && what.getValue().starts_with("spawn")) continue;
+            OpBuilder b(call);
+            b.setInsertionPointAfter(call);
+            cir::CallOp::create(b, call->getLoc(), declare("wtc_fuse_pushed", cir::FuncType::get({s32}, nothing)), Type{},
+                                ValueRange{which(b, call)});
+            call->removeAttr(kFuseWhichAttrName);
+        }
         for (Operation *call : marked) {
             const StringRef what = call->getAttrOfType<StringAttr>(kFuseAttrName).getValue();
             call->removeAttr(kFuseAttrName);
             OpBuilder b(call);
             const Location loc = call->getLoc();
-            if (what == "push") {
-                b.setInsertionPointAfter(call);
-                cir::CallOp::create(b, loc, declare("wtc_fuse_pushed", cir::FuncType::get({}, nothing)), Type{}, ValueRange{});
-            } else if (what == "round") {
+            if (what == "round") {
                 if (auto f = dyn_cast<cir::FuncOp>(call)) b.setInsertionPointToStart(&f.getBody().front());
                 else if (isa<cir::LabelOp>(call)) b.setInsertionPointAfter(call);
                 else {
@@ -127,9 +140,13 @@ public:
                 }
                 cir::CallOp::create(b, loc, declare("wtc_fuse_round", cir::FuncType::get({}, nothing)), Type{}, ValueRange{});
             } else if (what == "spawn" || what == "spawn-stays") {
+                ++spawns;
                 if (what == "spawn-stays")
-                    cir::CallOp::create(b, loc, declare("wtc_fuse_stays", cir::FuncType::get({}, nothing)), Type{}, ValueRange{});
-                cir::CallOp::create(b, loc, declare("wtc_fuse_next", cir::FuncType::get({}, nothing)), Type{}, ValueRange{});
+                    cir::CallOp::create(b, loc, declare("wtc_fuse_stays", cir::FuncType::get({s32}, nothing)), Type{},
+                                        ValueRange{which(b, call)});
+                cir::CallOp::create(b, loc, declare("wtc_fuse_next", cir::FuncType::get({s32}, nothing)), Type{},
+                                    ValueRange{which(b, call)});
+                call->removeAttr(kFuseWhichAttrName);
             } else if (what == "guard") {
                 guard(call);
             } else {
@@ -216,7 +233,8 @@ public:
             if (failed(SymbolTable::replaceAllSymbolUses(f, StringAttr::get(ctx, to), module)))
                 return module.emitError() << "wtc: fuse: a use of " << from << " cannot be told", signalPassFailure();
         }
-        module.emitRemark() << "wtc: fuse: the consumer runs on its producer's thread, entered after each push";
+        module.emitRemark() << "wtc: fuse: " << (spawns == 1 ? "the consumer runs on its producer's thread" : "the consumers run on their producers' threads")
+                            << ", entered after each push";
     }
 };
 

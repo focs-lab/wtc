@@ -90,12 +90,25 @@ private:
         for (Operation *op : a.chain) fs.push_back(op->getParentOfType<cir::FuncOp>());
         return fs;
     }
+    // The queues whose consumers may run within a push to this one: its own,
+    // and those its consumer feeds in turn, where they are fused too.
+    llvm::SmallVector<const FusionQueue *> onTop() const {
+        llvm::SmallVector<const FusionQueue *> out{&q};
+        for (size_t i = 0; i < out.size(); ++i)
+            for (const FusionQueue &o : queues)
+                if (o.fused && !llvm::is_contained(out, &o) && llvm::any_of(o.pushes, [&](const FusionAccess &p) {
+                        return llvm::any_of(out[i]->pops, [&](const FusionAccess &a) { return a.thread == p.thread; });
+                    }))
+                    out.push_back(&o);
+        return out;
+    }
     // All the consumer's thread may run: what the functions the pops are
     // reached through call too, for a call through a pointer to a member
     // function is not followed (PathFields.h).
-    llvm::DenseSet<Operation *> consumers() const {
+    llvm::DenseSet<Operation *> consumers() const { return consumers(q); }
+    llvm::DenseSet<Operation *> consumers(const FusionQueue &of) const {
         llvm::DenseSet<Operation *> all;
-        for (const FusionAccess &a : q.pops) {
+        for (const FusionAccess &a : of.pops) {
             for (Operation *f : pf.from(a.entry)) all.insert(f);
             for (cir::FuncOp f : through(a))
                 for (Operation *g : pf.from(f)) all.insert(g);
@@ -948,11 +961,16 @@ void Report::locks(const llvm::DenseSet<Operation *> &all) {
     // The consumer: no point while it holds one, nor where it yields.
     auto isPoint = [&](Operation *op) { return comesToQueue(op) || (isa<cir::CallOp>(op) && waiting.rests(op)); };
     Operation *consumerLocks = nullptr;
+    // One that runs on top of the consumer runs within the push as well.
+    llvm::DenseSet<Operation *> above;
+    for (const FusionQueue *o : onTop())
+        for (Operation *f : consumers(*o)) above.insert(f);
     for (cir::FuncOp f : pf.live) {
-        if (!all.contains(f)) continue;
+        if (!above.contains(f)) continue;
         f.walk([&](cir::CallOp c) {
             if (!held(c)) return;
             if (!consumerLocks || isSystemFunction(consumerLocks->getParentOfType<cir::FuncOp>())) consumerLocks = c;
+            if (!all.contains(f)) return;
             if ((!reach.contains(f) && !waiting.rests(f)) || isSystemFunction(f)) return;
             const CriticalSection *s = closes(c) ? begins(c) : nullptr;
             if (!s) return refuse("its consumer takes a lock that is not seen to be let go before it comes back to the queue", c);
@@ -1054,6 +1072,11 @@ void Report::looks() {
     findRounds(all);
     bound(all);
     waitingPop();
+    // Each push would be made on top of the one that takes it.
+    for (const FusionQueue *o : onTop())
+        for (const FusionAccess &a : o->pops)
+            if (o != &q && llvm::any_of(q.pushes, [&](const FusionAccess &p) { return p.thread == a.thread; }))
+                refuse("the queues to fuse go round in a ring, from its consumer back to its producer; leave one out", o->at);
     keptParts();
     bareLoops(all);
     locks(all);

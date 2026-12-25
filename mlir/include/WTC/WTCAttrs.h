@@ -52,11 +52,14 @@ inline constexpr llvm::StringLiteral kProducersViaAttrName = "wtc.producers_via"
 inline constexpr llvm::StringLiteral kConsumersViaAttrName = "wtc.consumers_via";
 inline constexpr llvm::StringLiteral kSpawnViaAttrName = "wtc.spawn_via";
 
-// On the calls --wtc-fuse rewrites (docs/fuse.md): "push", "pop", "look"
-// (the consumer asks the queue something else) or "spawn".
+// On the calls --wtc-fuse rewrites (docs/fuse.md): "pop", "look" (the consumer
+// asks the queue something else), "spawn" and others (WTCFuse.cpp).
 inline constexpr llvm::StringLiteral kFuseAttrName = "wtc.fuse";
 // On its pops and looks: the queue's class, to find the queue's address by.
 inline constexpr llvm::StringLiteral kFuseQueueAttrName = "wtc.fuse_queue";
+// On its pushes and its spawn: which of the fused queues it is. A push to one
+// may be a look of another's consumer.
+inline constexpr llvm::StringLiteral kFuseWhichAttrName = "wtc.fuse_which";
 // On a queue's root, how many threads each side stands for, as a Count
 // reads it back (WTC/Progress.h): "1", "4", "nthreads", "unbounded".
 // Absent means unknown, which is unbounded.

@@ -54,6 +54,8 @@ struct FusionQueue {
     // The call in the program's own code that starts the consumer's
     // std::thread, where it runs once; null otherwise.
     Operation *spawn = nullptr;
+    // --fuse names it: its consumer runs on top of a push to it.
+    bool fused = false;
 };
 
 // What --fuse asks of a queue the report has looked at.

@@ -117,7 +117,8 @@
 #                      each push (--wtc-fuse, docs/fuse.md). For a consumer
 #                      that is rarely busy. An error where the report finds
 #                      something in the way; what it says to look at is on
-#                      your word
+#                      your word. Repeatable, or NAME,NAME: where one's
+#                      consumer pushes to the next, all run on one thread
 #   --census           call wtc_rc_note at the entry of shared_ptr's reference
 #                      counts (--wtc-census), for the thread census in
 #                      tools/census; the symbol is weak and left for the
@@ -177,7 +178,7 @@ while [ $# -gt 0 ]; do
     --census) CENSUS=1; shift ;;
     --report-facts) REPORT_FACTS=1; shift ;;
     --report-fusion) REPORT_FUSION=1; shift ;;
-    --fuse) FUSE=$2; shift 2 ;;
+    --fuse) FUSE+=${FUSE:+,}$2; shift 2 ;;
     --report-path) REPORT_PATHS+=("$2"); shift 2 ;;
     -c) COMPILE_ONLY=1; shift ;;
     --wtc-opt-arg) OPTARGS+=("$2"); shift 2 ;;
