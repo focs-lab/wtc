@@ -270,9 +270,10 @@ public:
     }
 
     // Before a call that waits for what comes from outside, which may be what
-    // its producer sends after the push. Having found an element it goes on.
-    void beforeInput() {
-        if (idle_ && inside() && !visiting_) rest(true);
+    // its producer sends after the push. `waits` where nothing has come, or
+    // that is not known: then, having found an element, it goes on.
+    void beforeInput(bool waits, bool known = false) {
+        if (waits && (known || idle_) && inside() && !visiting_) rest(true);
     }
 
     // What that came to.

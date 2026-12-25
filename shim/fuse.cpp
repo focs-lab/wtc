@@ -103,7 +103,19 @@ bool rest(bool longer) {
     return c && c->rest(longer);
 }
 void beforeInput() {
-    if (auto* c = current()) c->beforeInput();
+    if (auto* c = current()) c->beforeInput(true);
+}
+// Of a descriptor it can be asked whether something has come: a consumer that
+// reads one byte for each element, as from a semaphore, waits as well when it
+// has found the last.
+void beforeInput(int d) {
+    auto* c = current();
+    if (!c) return;
+    const int error = errno;
+    pollfd f{d, POLLIN, 0};
+    const bool waits = poll(&f, 1, 0) == 0;
+    errno = error;
+    c->beforeInput(waits, true);
 }
 void round() {
     if (auto* c = current()) c->round();
@@ -284,16 +296,18 @@ int wtc_fuse_epoll_pwait(int d, epoll_event* e, int n, int ms, const sigset_t* s
     return rest(ms != 0), epoll_pwait(d, e, n, ms, s);
 }
 // These wait for as long as nothing comes.
-ssize_t wtc_fuse_read(int d, void* b, size_t n) { return beforeInput(), read(d, b, n); }
-ssize_t wtc_fuse_readv(int d, const iovec* v, int n) { return beforeInput(), readv(d, v, n); }
-ssize_t wtc_fuse_recv(int d, void* b, size_t n, int f) { return beforeInput(), recv(d, b, n, f); }
-ssize_t wtc_fuse_recvfrom(int d, void* b, size_t n, int f, sockaddr* a, socklen_t* l) { return beforeInput(), recvfrom(d, b, n, f, a, l); }
-ssize_t wtc_fuse_recvmsg(int d, msghdr* m, int f) { return beforeInput(), recvmsg(d, m, f); }
-int wtc_fuse_accept(int d, sockaddr* a, socklen_t* l) { return beforeInput(), accept(d, a, l); }
-int wtc_fuse_accept4(int d, sockaddr* a, socklen_t* l, int f) { return beforeInput(), accept4(d, a, l, f); }
+ssize_t wtc_fuse_read(int d, void* b, size_t n) { return beforeInput(d), read(d, b, n); }
+ssize_t wtc_fuse_readv(int d, const iovec* v, int n) { return beforeInput(d), readv(d, v, n); }
+ssize_t wtc_fuse_recv(int d, void* b, size_t n, int f) { return beforeInput(d), recv(d, b, n, f); }
+ssize_t wtc_fuse_recvfrom(int d, void* b, size_t n, int f, sockaddr* a, socklen_t* l) { return beforeInput(d), recvfrom(d, b, n, f, a, l); }
+ssize_t wtc_fuse_recvmsg(int d, msghdr* m, int f) { return beforeInput(d), recvmsg(d, m, f); }
+int wtc_fuse_accept(int d, sockaddr* a, socklen_t* l) { return beforeInput(d), accept(d, a, l); }
+int wtc_fuse_accept4(int d, sockaddr* a, socklen_t* l, int f) { return beforeInput(d), accept4(d, a, l, f); }
 char* wtc_fuse_fgets(char* b, int n, FILE* f) { return beforeInput(), fgets(b, n, f); }
 ssize_t wtc_fuse_getline(char** b, size_t* n, FILE* f) { return beforeInput(), getline(b, n, f); }
 size_t wtc_fuse_fread(void* b, size_t s, size_t n, FILE* f) { return beforeInput(), fread(b, s, n, f); }
+// What getline() is with optimisation, in glibc's headers.
+ssize_t wtc_fuse_getdelim(char** b, size_t* n, int c, FILE* f) { return beforeInput(), getdelim(b, n, c, f); }
 int wtc_fuse_fgetc(FILE* f) { return beforeInput(), fgetc(f); }
 int wtc_fuse_getc(FILE* f) { return beforeInput(), getc(f); }
 int wtc_fuse_getchar() { return beforeInput(), getchar(); }

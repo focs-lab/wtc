@@ -45,6 +45,8 @@ constexpr std::pair<llvm::StringLiteral, llvm::StringLiteral> kRenamed[] = {
     {"accept4", "wtc_fuse_accept4"},
     {"fgets", "wtc_fuse_fgets"},
     {"getline", "wtc_fuse_getline"},
+    {"getdelim", "wtc_fuse_getdelim"},
+    {"__getdelim", "wtc_fuse_getdelim"},
     {"fread", "wtc_fuse_fread"},
     {"fgetc", "wtc_fuse_fgetc"},
     {"getc", "wtc_fuse_getc"},

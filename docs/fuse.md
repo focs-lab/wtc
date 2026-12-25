@@ -69,8 +69,9 @@ more. Not helped, only told of:
 
 - a consumer that waits while it holds a lock that knows its owner;
 - a consumer that waits inside a library or another object file. Ahead of
-  `read`, `recv`, `accept`, `fgets` and the like it goes to its own thread if
-  it has found nothing; ahead of others, a stream's `>>` say, it does not;
+  `read`, `recv` and `accept` it goes to its own thread if nothing has come,
+  and ahead of `fgets`, `getline` and the like if it has found nothing in its
+  queue; ahead of others, a stream's `>>` say, it does not;
 - one that waits by a `longjmp` back;
 - any consumer in a program that is linked with other libraries or objects
   than the C and C++ ones: their code may keep things of the thread it was
