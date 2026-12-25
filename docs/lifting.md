@@ -95,8 +95,11 @@ Known differences, outside the contract:
 - **An element's own move and assignment leave the mutex.** The original
   ran them inside its critical section, one at a time; the substitute runs
   them on the pushing and the popping thread, at the same time as others'.
-  State they share between elements (a static total that `operator=` adds
-  to) must have a lock of its own or be atomic. The pass does not check it.
+  State they share between elements must have a lock of its own or be
+  atomic. A class whose operations run code of the element's that writes a
+  global, or counts behind a pointer the element keeps, is refused, unless
+  the function that does it takes a lock; other sharing, and code in another
+  object file, is not seen.
 - **An element that cannot be made empty** (no default constructor) is
   assigned to the pop's destination while the queue holds its cell, and
   what the assignment runs, the old element's destructor among it, must
@@ -110,11 +113,6 @@ Known differences, outside the contract:
   the original did not run there.
   A push holds the element on the pushing thread's stack for a moment,
   which one of megabytes may not have room for.
-- **The mutex of the queue is no lock of the element's.** The original ran
-  the element's moves, copies and destruction with the mutex held. State
-  they share (a static count the assignment keeps, a reference count that
-  is not atomic) and that only this mutex guarded has no lock in the
-  substitute.
 - **Wake-ups.** The original woke a waiter on every push, or every waiter
   at once; the substitute wakes one registered sleeper per push. Only
   timing tells.
@@ -152,6 +150,7 @@ version lifted unfaithfully:
 | (d) F wakes one pop at the last termination, with a signal, where the substitute wakes them all | a C termination that signals the pops' variable | with two pops asleep and a pop that does not pass the wake-up on, the original leaves one asleep for ever; the substitute's close woke both, and the program finished (31 Oct) |
 | (c) F has an element put into V, which another thread may reach | a pop into a global, a member, an element of an array, a local captured by reference in two threads | consumers wrote one variable with no lock: a double free of a `shared_ptr`, a value older than the last (24 Dec 2026). With a bounded queue used as a channel, a push that waited for room returned before the pop that made it had written its element, and the producer read the old one |
 | (e) F assigns the element to an object of another type | a pop of a `shared_ptr<D>` into a `shared_ptr<B>`, of a string into a `std::optional` | the build failed on the runtime's call (24 Dec 2026) |
+| (e) the element's own code, which F runs with the mutex held, changes X, and nothing else guards that | an `operator=` that adds to a static total, a copy that counts itself in a plain `long` | the substitute moves elements without the mutex, and a total that is right with an atomic lost up to 7000 of 80000: a data race the original did not have (25 Dec 2026) |
 | (d) the program may cancel a thread (pthread_cancel) | a consumer cancelled while it waits | the substitute's wait is no cancellation point, and the join after it waited for ever (24 Dec 2026) |
 | (e) init converts its slot count, parameter N, to M bits | a C ring whose `size` is an `unsigned char` or a `short` under an `int` parameter | 260 slots, 4 in the original, were 260 in the substitute, whose pushes did not wait (24 Dec 2026) |
 | (d) init takes the number of producers in a type that holds more than the substitute's int; init converts it; the end count is compared with it in a type that does not hold both | `UINT_MAX` or `SIZE_MAX` producers, for a queue that never finishes | the substitute's count was -1, and the queue finished from the start (24 Dec 2026) |

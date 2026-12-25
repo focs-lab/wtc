@@ -4,6 +4,7 @@
 #include "WTC/Transforms/LiftWaits.h"
 #include "WTC/Transforms/LiftedBounded.h"
 #include "WTC/Transforms/Passes.h"
+#include "WTC/Transforms/PathFields.h"
 #include "WTC/Transforms/Refusal.h"
 #include "WTC/Transforms/Utils.h"
 
@@ -108,6 +109,18 @@ using namespace mlir::wtc;
 // end of the file (a lambda, an anonymous namespace) is refused.
 
 namespace {
+
+// Whether two addresses are spelled alike.
+bool sameAddress(Value a, Value b, unsigned depth = 0) {
+    if (a == b) return true;
+    Operation *x = a.getDefiningOp(), *y = b.getDefiningOp();
+    if (!x || !y || depth > 12 || x->getName() != y->getName() || x->getNumOperands() != y->getNumOperands() ||
+        x->getAttrDictionary() != y->getAttrDictionary() || !isa<cir::LoadOp, cir::GetMemberOp, cir::GetGlobalOp, cir::CastOp>(x))
+        return false;
+    for (auto [v, w] : llvm::zip(x->getOperands(), y->getOperands()))
+        if (!sameAddress(v, w, depth + 1)) return false;
+    return true;
+}
 
 // Ring: a record the pass reads as a bounded FIFO ring (LiftedBounded.h).
 enum class Kind { Unknown, StdQueue, StdDeque, StdList, StdVector, StdPriorityQueue, Ring, Other };
@@ -292,6 +305,66 @@ struct Candidate {
 llvm::DenseMap<std::pair<Type, unsigned>, std::string> *gMemberNames = nullptr;
 // The module's critical sections, for the duration of one run.
 const CriticalSections *gSections = nullptr;
+
+// What the code of the element's class changes that other elements may share,
+// where a method of the queue's class calls it, by name; empty if nothing: a
+// global, or a number behind a pointer the element keeps, counted up or down.
+// The substitute runs that code without the mutex. An atomic is its own
+// guard, and a function that takes a lock is taken to have one.
+std::string changedUnderLock(cir::FuncOp method, cir::RecordType queueClass, Type container) {
+    auto ring = dyn_cast<cir::RecordType>(container);
+    llvm::SmallVector<cir::FuncOp> todo{method};
+    llvm::DenseSet<Operation *> seen{method};
+    std::string what;
+    while (!todo.empty() && what.empty()) {
+        cir::FuncOp f = todo.pop_back_val();
+        const bool elements = f != method && !isSystemFunction(f) && !isMemberOf(f, queueClass) &&
+                              !(ring && isMemberOf(f, ring));
+        bool locks = false;
+        if (elements)
+            f.walk([&](cir::CallOp c) {
+                if (cir::FuncOp g = lookupCallee(c)) {
+                    const StringRef n = g.getSymName();
+                    locks |= n.starts_with("pthread_mutex_lock") || n.starts_with("pthread_spin_lock") ||
+                             n.starts_with("_ZNSt10lock_guard") || n.starts_with("_ZNSt11unique_lock") ||
+                             n.starts_with("_ZNSt11scoped_lock") || n.starts_with("_ZNSt5mutex4lock");
+                }
+            });
+        if (locks) continue;
+        f.walk([&](Operation *op) {
+            if (f == method && !gSections->enclosing(op)) return;  // outside the mutex as written
+            if (auto c = dyn_cast<cir::CallOp>(op)) {
+                if (cir::FuncOp g = lookupCallee(c); g && !g.getBody().empty() && seen.insert(g).second) todo.push_back(g);
+                return;
+            }
+            auto st = dyn_cast<cir::StoreOp>(op);
+            if (!elements || !st || st.getMemOrder() || !what.empty()) return;
+            // Up to the object the address is in, through its members.
+            Value at = st.getAddr();
+            while (Operation *d = at.getDefiningOp()) {
+                if (!isa<cir::GetMemberOp, cir::GetElementOp, cir::PtrStrideOp, cir::CastOp, cir::BaseClassAddrOp>(d)) break;
+                at = d->getOperand(0);
+            }
+            if (auto gg = at.getDefiningOp<cir::GetGlobalOp>()) {
+                if (!gg.getTls()) what = llvm::demangle(gg.getName().str());
+                return;
+            }
+            auto kept = at.getDefiningOp<cir::LoadOp>();
+            if (!kept || kept.getAddr().getDefiningOp<cir::AllocaOp>()) return;
+            // Written as it was, but for a step: a count.
+            Value v = st.getValue();
+            while (auto cast = v.getDefiningOp<cir::CastOp>()) v = cast.getSrc();
+            Operation *by = v.getDefiningOp();
+            if (!by || !isa<cir::AddOp, cir::SubOp, cir::IncOp, cir::DecOp>(by)) return;
+            for (Value o : by->getOperands()) {
+                while (auto cast = o.getDefiningOp<cir::CastOp>()) o = cast.getSrc();
+                if (auto was = o.getDefiningOp<cir::LoadOp>(); was && sameAddress(was.getAddr(), st.getAddr()))
+                    what = "a count behind a pointer (" + shortName(f) + ")";
+            }
+        });
+    }
+    return what;
+}
 
 StringRef Candidate::memberName(unsigned i) const {
     auto it = gMemberNames->find({rec, i});
@@ -1691,6 +1764,10 @@ void LiftLockedQueuesPass::runOnOperation() {
         for (cir::FuncOp f : c.ctors) objectFns.insert(f);
         for (cir::FuncOp f : c.dtors) objectFns.insert(f);
         const Type element = c.frontElem ? c.frontElem : c.elem;
+        for (const Method &m : c.methods)
+            if (const std::string what = changedUnderLock(m.f, c.rec, c.rec.getElementType(c.q)); !what.empty())
+                c.refuse("(e) the element's own code, which " + shortName(m.f) + " runs with the mutex held, changes " + what +
+                         ", and nothing else guards that");
         llvm::DenseMap<Operation *, unsigned> outs;
         bool waits = false;
         for (const Method &m : c.methods) {
