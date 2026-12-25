@@ -554,4 +554,18 @@ others take is what to look for
 (`test/Transforms/DeclaredTopology/named-queue-lock.cpp`).
 
 What the user names is trusted: an operation left out of the list is not
-counted.
+counted. But it has to be there. A class of which the program has no
+function, and a side none of whose functions it has, are errors: nothing
+would be checked, and the build would pass as if something had been (until
+26 December 2026 it did). A note gives the class that may have been
+meant, one in a namespace that was left out or spelled almost the same, or
+the functions the class does have. One name of several that is not found is
+a warning. A member function that nothing calls is in no module and looks
+the same as one that does not exist.
+
+Several files given to `wtc-cc` together are one program, and it is enough
+that one of them uses the class. A file compiled with `-c`, or linked with
+object files, is not all of the program: there the same is a warning, so that
+one command line can serve files that include the class's header and files
+that do not. What such a build does not say is that the class was checked
+somewhere (`test/Transforms/DeclaredTopology/named-queue-missing.cpp`).

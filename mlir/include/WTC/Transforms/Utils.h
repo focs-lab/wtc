@@ -189,7 +189,7 @@ struct LibraryQueueFunction {
     explicit operator bool() const { return role != LibraryQueueRole::None; }
 };
 // A queue class of the program's own, that the user names: the class as
-// demangled, without template arguments, the member functions that push and
+// demangled, without template arguments (spaces do not count), the member functions that push and
 // those that pop, and which side is one thread's.
 struct NamedQueue {
     std::string cls;
@@ -199,6 +199,18 @@ struct NamedQueue {
 // Read from `Class:push[,push...]:pop[,pop...][:spsc|mpsc|spmc]`, several
 // separated by `;`. The error, or none.
 std::optional<std::string> parseNamedQueues(llvm::StringRef text, std::vector<NamedQueue> &out);
+// What the user named and no function in the module bears: a class, or the
+// functions of one side. Nothing is then checked where the user asked for a
+// check, so it is to be reported; `nothing` when that is so of the class or
+// of a whole side, and not of one name beside others that are found. A
+// member function nothing uses is not in a module, so it looks the same as
+// one that does not exist.
+struct NamedQueueGap {
+    std::string what;
+    bool nothing = true;
+    std::vector<std::string> notes;  // what is there that may have been meant
+};
+std::vector<NamedQueueGap> namedQueueGaps(ModuleOp module, llvm::ArrayRef<NamedQueue> named);
 // Read from the name each time it is asked; a pass that asks often keeps
 // its own answers (QueueOwnershipAnalysis does, per run).
 LibraryQueueFunction libraryQueueFunction(cir::FuncOp f, llvm::ArrayRef<NamedQueue> named = {});

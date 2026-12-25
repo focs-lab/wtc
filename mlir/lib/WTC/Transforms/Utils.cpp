@@ -11,6 +11,7 @@
 
 #include <cstdlib>
 #include <functional>
+#include <set>
 
 namespace mlir::wtc {
 
@@ -470,6 +471,7 @@ std::optional<std::string> parseNamedQueues(StringRef text, std::vector<NamedQue
             return "'" + e.str() + "' is not Class:push[,push...]:pop[,pop...][:spsc|mpsc|spmc]";
         NamedQueue q;
         q.cls = fields[0].str();
+        llvm::erase(q.cls, ' ');  // "(anonymous namespace)::Ring", "Outer<int, 4>::Ring"
         auto names = [](StringRef list, std::vector<std::string> &to) {
             llvm::SmallVector<StringRef, 4> parts;
             list.split(parts, ',', -1, /*KeepEmpty=*/false);
@@ -488,49 +490,144 @@ std::optional<std::string> parseNamedQueues(StringRef text, std::vector<NamedQue
     return std::nullopt;
 }
 
+namespace {
+// A member function read from its mangled name: what it is a member of, as
+// C++ names it and without the spaces, and its own name.
+struct MemberName {
+    std::string spelled, context, base;
+    bool ctorOrDtor = false;
+};
+} // namespace
+
+static std::optional<MemberName> memberName(StringRef mangled) {
+    if (!mangled.starts_with("_Z")) return std::nullopt;
+    const std::string name = mangled.str();
+    llvm::ItaniumPartialDemangler d;
+    if (d.partialDemangle(name.c_str()) || !d.isFunction()) return std::nullopt;
+    MemberName m;
+    size_t n = 0;
+    char *c = d.getFunctionDeclContextName(nullptr, &n);
+    m.spelled = m.context = c ? c : "";
+    std::free(c);
+    llvm::erase(m.context, ' ');
+    n = 0;
+    char *b = d.getFunctionBaseName(nullptr, &n);
+    m.base = b ? b : "";
+    std::free(b);
+    m.ctorOrDtor = d.isCtorOrDtor();
+    return m;
+}
+
+// Whether a class is the one named: itself, not one nested in it, so that
+// nothing follows its template arguments.
+static bool isNamed(StringRef context, const NamedQueue &q) {
+    if (context == q.cls) return true;
+    if (!context.starts_with(q.cls + "<")) return false;
+    unsigned depth = 0;
+    for (size_t i = q.cls.size(); i < context.size(); ++i) {
+        if (context[i] == '<') ++depth;
+        else if (context[i] == '>' && --depth == 0) return i + 1 == context.size();
+    }
+    return true;
+}
+
 // A member function of a class the user named.
 static LibraryQueueFunction namedQueueFunction(StringRef mangled, llvm::ArrayRef<NamedQueue> named) {
     LibraryQueueFunction r;
-    if (named.empty() || !mangled.starts_with("_Z")) return r;
-    const std::string name = mangled.str();
-    llvm::ItaniumPartialDemangler d;
-    if (d.partialDemangle(name.c_str()) || !d.isFunction()) return r;
-    size_t n = 0;
-    char *c = d.getFunctionDeclContextName(nullptr, &n);
-    const std::string context = c ? c : "";
-    std::free(c);
+    if (named.empty()) return r;
+    const std::optional<MemberName> m = memberName(mangled);
+    if (!m) return r;
     for (const NamedQueue &q : named) {
-        if (context != q.cls && !StringRef(context).starts_with(q.cls + "<")) continue;
-        // The class itself, not one nested in it: nothing follows its
-        // template arguments.
-        unsigned depth = 0;
-        size_t end = context.size();
-        for (size_t i = q.cls.size(); i < context.size(); ++i) {
-            if (context[i] == '<') ++depth;
-            else if (context[i] == '>' && --depth == 0) {
-                end = i + 1;
-                break;
-            }
-        }
-        if (end != context.size()) continue;
-        n = 0;
-        char *b = d.getFunctionBaseName(nullptr, &n);
-        const std::string base = b ? b : "";
-        std::free(b);
+        if (!isNamed(m->context, q)) continue;
         r.member = true;
         r.sync = LibraryQueueSync::ByType;
         r.manyProducers = !q.oneProducer;
         r.manyConsumers = !q.oneConsumer;
-        if (d.isCtorOrDtor() && !StringRef(base).starts_with("~")) {
+        if (m->ctorOrDtor && !StringRef(m->base).starts_with("~")) {
             r.role = LibraryQueueRole::Construct;
-        } else if (llvm::is_contained(q.pushes, base)) {
+        } else if (llvm::is_contained(q.pushes, m->base)) {
             r.role = LibraryQueueRole::Push;
-        } else if (llvm::is_contained(q.pops, base)) {
+        } else if (llvm::is_contained(q.pops, m->base)) {
             r.role = LibraryQueueRole::Pop;
         }
-        return r;
+        if (r) return r;  // the class may be named again, with other functions
     }
     return r;
+}
+
+// A class's name without its template arguments, and the last part of it.
+static StringRef withoutArguments(StringRef cls) {
+    if (!cls.ends_with(">")) return cls;
+    unsigned depth = 0;
+    for (size_t i = cls.size(); i-- > 0;) {
+        if (cls[i] == '>') ++depth;
+        else if (cls[i] == '<' && --depth == 0) return cls.take_front(i);
+    }
+    return cls;
+}
+static StringRef lastPart(StringRef cls) {
+    unsigned depth = 0;
+    for (size_t i = cls.size(); i-- > 1;) {
+        if (cls[i] == '>' || cls[i] == ')') ++depth;
+        else if (cls[i] == '<' || cls[i] == '(') --depth;
+        else if (depth == 0 && cls[i] == ':' && cls[i - 1] == ':') return cls.drop_front(i + 1);
+    }
+    return cls;
+}
+
+std::vector<NamedQueueGap> namedQueueGaps(ModuleOp module, llvm::ArrayRef<NamedQueue> named) {
+    std::vector<NamedQueueGap> gaps;
+    if (named.empty()) return gaps;
+    // The functions of each class named, and the names of all classes.
+    std::vector<std::set<std::string>> functions(named.size());
+    std::vector<bool> there(named.size());
+    std::set<std::string> classes;
+    for (cir::FuncOp f : module.getOps<cir::FuncOp>()) {
+        const std::optional<MemberName> m = memberName(f.getSymName());
+        if (!m || m->context.empty()) continue;
+        for (size_t i = 0; i < named.size(); ++i) {
+            if (!isNamed(m->context, named[i])) continue;
+            there[i] = true;
+            if (!m->ctorOrDtor) functions[i].insert(m->base);
+        }
+        if (!StringRef(m->context).starts_with("std::") && !StringRef(m->context).starts_with("__gnu_cxx::"))
+            classes.insert(withoutArguments(m->spelled).str());
+    }
+    auto list = [](const auto &names) {
+        std::string s;
+        for (const std::string &n : names) s += (s.empty() ? "'" : ", '") + n + "'";
+        return s;
+    };
+    for (size_t i = 0; i < named.size(); ++i) {
+        const NamedQueue &q = named[i];
+        if (!there[i]) {
+            NamedQueueGap g{"no function of a class '" + q.cls + "' is here", true, {}};
+            // The same name in a namespace or a class that was not given, or
+            // one a slip of the hand away.
+            const StringRef last = lastPart(q.cls);
+            for (const std::string &c : classes) {
+                const StringRef other = lastPart(c);
+                if (other == last || (last.size() > 3 && other.edit_distance(last, true, 2) <= 2))
+                    g.notes.push_back("there is a class '" + c + "'");
+                if (g.notes.size() == 4) break;
+            }
+            gaps.push_back(std::move(g));
+            continue;
+        }
+        for (const auto *side : {&q.pushes, &q.pops}) {
+            std::vector<std::string> missing;
+            for (const std::string &n : *side)
+                if (!functions[i].count(n)) missing.push_back(n);
+            if (missing.empty()) continue;
+            const bool all = missing.size() == side->size();
+            NamedQueueGap g{"no " + std::string(side == &q.pushes ? "push" : "pop") + " of '" + q.cls + "' named " +
+                                list(missing) + " is here", all, {}};
+            g.notes.push_back(functions[i].empty() ? "none of its functions is, but for those that build and destroy it"
+                                                   : "its functions here: " + list(functions[i]));
+            gaps.push_back(std::move(g));
+        }
+    }
+    return gaps;
 }
 
 LibraryQueueFunction libraryQueueFunction(cir::FuncOp f, llvm::ArrayRef<NamedQueue> named) {

@@ -98,7 +98,9 @@
 #                      Class:push[,push...]:pop[,pop...][:spsc|mpsc|spmc],
 #                      the class as C++ names it without its template
 #                      arguments; repeatable. One thread on each side unless
-#                      it says otherwise. A second one is an error; the code
+#                      it says otherwise. A second one is an error, and so is a
+#                      class or a side of it that is nowhere in the program
+#                      (with -c or object files linked, a warning); the code
 #                      does not change
 #   --report-path F    say what memory the path from the function F on touches
 #                      and which other threads' code touches it too

@@ -726,6 +726,7 @@ private:
                        "Class:push[,push...]:pop[,pop...][:spsc|mpsc|spmc], several separated by ;"),
         llvm::cl::init("")};
     std::vector<NamedQueue> namedQueues;
+    bool namedQueuesAreHere();
     Option<unsigned long> workBudget{
         *this, "work-budget", llvm::cl::init(ClosedWorldOptions::kDefaultWorkBudget),
         llvm::cl::desc("The steps the points-to analysis may take to show that no queue escapes; spent, "
@@ -2885,6 +2886,28 @@ static void addStdFunctionCalls(ModuleOp module, PointsTo::CallTargets &calls) {
     }
 }
 
+// A class or an operation the user named that no function here bears leaves
+// nothing to check, and a check that has looked at nothing must not pass for
+// one that found nothing wrong. Where this is all of the program, that is an
+// error. Where other files of it are not seen (one compiled with -c, or
+// linked with files compiled apart), the class may be used in those alone,
+// and one command line may serve them all: a warning.
+bool QueueOwnershipAnalysisPass::namedQueuesAreHere() {
+    const bool all = !openWorld && namedElsewhereFile.empty();
+    bool good = true;
+    for (const NamedQueueGap &g : namedQueueGaps(module, namedQueues)) {
+        const bool fatal = g.nothing && all;
+        InFlightDiagnostic d = fatal ? module.emitError() : module.emitWarning();
+        d << "wtc: named-queues: " << g.what
+          << (!g.nothing ? "; those named beside it are checked without it"
+              : all      ? ", so nothing was checked for it"
+                         : ", so nothing was checked for it in this file; other files of the program are not seen");
+        for (const std::string &n : g.notes) d.attachNote() << n;
+        good &= !fatal;
+    }
+    return good;
+}
+
 void QueueOwnershipAnalysisPass::runOnOperation() {
     module = getOperation();
     namedQueues.clear();
@@ -2930,6 +2953,7 @@ void QueueOwnershipAnalysisPass::runOnOperation() {
         for (llvm::StringRef l : lines)
             if (!(l = l.trim()).empty()) namedElsewhere.insert(l);
     }
+    if (!namedQueuesAreHere()) return signalPassFailure();
     if (failed(world.init(module, ClosedWorldOptions{openWorld, namedElsewhereFile, definedElsewhereFile, workBudget,
                                                      explain})))
         return signalPassFailure();
