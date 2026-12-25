@@ -165,6 +165,7 @@ public:
         visit(true);
 
         long rest = kRestLeast, away = 0;
+        bool left = false;
         for (std::uint64_t entries = 0; !over_.load(std::memory_order_acquire);) {
             if (!resting_.load(std::memory_order_acquire)) sleep(rest);
             if (over_.load(std::memory_order_acquire)) break;
@@ -177,8 +178,9 @@ public:
             // Now and then though the producer enters it all the time: it may
             // have work of its own for when there is nothing.
             away += rest;
-            if (now == entries || lying || away > kAway || resting_.load(std::memory_order_acquire)) visit(), away = 0;
-            rest = lying ? kRestLeast : rest * 2 < kRestMost ? rest * 2 : kRestMost;
+            if (now == entries || lying || away > kAway || resting_.load(std::memory_order_acquire)) left = visit(), away = 0;
+            // One that has just left may hold what its producer waits for.
+            rest = lying || left ? kRestLeast : rest * 2 < kRestMost ? rest * 2 : kRestMost;
             entries = entries_.load(std::memory_order_relaxed);
         }
         // Whoever ran it last has let go of its stack.
@@ -213,10 +215,16 @@ public:
         beats_.store(beats_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         if (apart_.load(std::memory_order_relaxed)) return;
         // Its own thread is at it, and the producer pushes: that one's turn,
-        // but not where it has slept in its work, before it has caught up.
+        // but not where it has slept in its work, before it has caught up. The
+        // first few it takes all the same, for a push that came alone would
+        // wait for the next; then it leaves.
         if (idle_) kept_ = false;
-        if (visiting_ && !kept_ && pushed_.load(std::memory_order_seq_cst) != arrived_) yielded_ = true;
-        if (yielded_ || (!visiting_ && idle_) || asked_ >= kAsks || ++points_ > kMost ||
+        if (visiting_ && !kept_) {
+            const std::uint64_t now = pushed_.load(std::memory_order_seq_cst);
+            if (now - arrived_ > kFew) yielded_ = true;
+            else if (now != arrived_ && idle_ && looked_ == now) leaves_ = true;
+        }
+        if (yielded_ || leaves_ || (!visiting_ && idle_) || asked_ >= kAsks || ++points_ > kMost ||
             ((idle_ || asked_) && since(visiting_ ? kVisit : kBrief))) {
             // A pop that tries for long before it says that there is nothing:
             // each push would pay for that. Two threads are better then.
@@ -343,8 +351,9 @@ private:
     // the producer's thread, a tenth of a millisecond on its own.
     static constexpr unsigned kMost = 4096, kAsks = 64;
     static constexpr std::uint64_t kBrief = 20'000, kVisit = 300'000, kDrags = 300'000;
+    static constexpr std::uint64_t kFew = 16;  // pushes
     static constexpr unsigned kDragsMost = 4;  // measured in a row
-    static constexpr long kRestLeast = 50'000, kRestMost = 1'000'000, kAway = 20'000'000;  // nanoseconds
+    static constexpr long kRestLeast = 50'000, kRestMost = 1'000'000, kAway = 2'000'000;  // nanoseconds
 
     // Until it ends, or for so long.
     void sleep(long nanoseconds) {
@@ -457,20 +466,23 @@ private:
     // producer that pushes meanwhile is given the time to take over; else a
     // stream of pushes would keep the consumer here, on another core than its
     // elements.
-    void visit(bool holding = false) {
+    // Returns whether it left as soon as it had caught up.
+    bool visit(bool holding = false) {
         for (;; holding = false) {
             const Left left = run(true, holding);
-            if (left == kDone || over_.load(std::memory_order_acquire)) return;
+            if (left == kLeft) return true;
+            if (left == kDone || over_.load(std::memory_order_acquire)) return false;
             if (left == kTook) continue;
             const std::uint64_t entries = entries_.load(std::memory_order_relaxed);
             for (int i = 0; i < 1000 && entries_.load(std::memory_order_relaxed) == entries; ++i) __builtin_ia32_pause();
-            if (entries_.load(std::memory_order_relaxed) != entries) return;
+            if (entries_.load(std::memory_order_relaxed) != entries) return false;
         }
     }
 
-    // How it left: for the producer's sake, or after taking something, with
-    // more perhaps; or neither, or another thread is at it.
-    enum Left { kDone, kTook, kYielded };
+    // How it left: having caught up with a push or two; or for the producer's
+    // sake; or after taking something, with more perhaps; or none of these, or
+    // another thread is at it.
+    enum Left { kDone, kTook, kYielded, kLeft };
     Left run(bool visiting, bool holding = false) {
         Left left = kDone;
         do {
@@ -482,11 +494,11 @@ private:
                     resting_.store(false, std::memory_order_relaxed);
                     kept_ = true;
                 }
-                yielded_ = took_ = false;
+                yielded_ = took_ = leaves_ = false;
                 arrived_ = pushed_.load(std::memory_order_seq_cst);
                 enter();
                 entries_.store(entries_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-                left = yielded_ ? kYielded : took_ ? kTook : kDone;
+                left = yielded_ ? kYielded : leaves_ ? kLeft : took_ ? kTook : kDone;
             }
             held_.store(false, std::memory_order_seq_cst);
             if (!visiting && resting_.load(std::memory_order_relaxed)) wake(1);
@@ -574,7 +586,7 @@ private:
     std::atomic<bool> apart_{false};       // it stays on its own thread
     std::atomic<pid_t> by_{0};
     bool kept_ = false;                // there since it yielded or slept in its work
-    bool yielded_ = false, took_ = false, child_ = false;
+    bool yielded_ = false, took_ = false, leaves_ = false, child_ = false;
 #ifdef WTC_FUSE_TSAN
     void *fiber_ = nullptr, *caller_ = nullptr;
 #endif

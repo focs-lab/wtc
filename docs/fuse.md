@@ -27,7 +27,7 @@ the consumer does. What the consumer does before it first comes to the queue
 is done there, and so is its sleeping. Else that thread rests, and looks in
 every 50 microseconds to every millisecond: where nobody has run the
 consumer since, it does, for as long as there is something to take; and every
-20 milliseconds whatever the producer does. So a consumer that waits for
+2 milliseconds whatever the producer does. So a consumer that waits for
 something other than a push gets on, only later. A yield in the midst of its
 work is let go for some microseconds; if it goes on waiting, it is on its own
 thread that it does, and that keeps it until it has caught up.
