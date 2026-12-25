@@ -26,6 +26,9 @@
 
 #include "../runtime/fuse.hpp"
 
+#include <cstdarg>
+#include <cstdlib>
+#include <err.h>
 #include <poll.h>
 #include <sys/epoll.h>
 #include <sys/select.h>
@@ -209,6 +212,25 @@ int wtc_fuse_rwlock_unlock(pthread_rwlock_t* l) {
     owns(-1);
     round();
     return r;
+}
+
+// What is destroyed at the end may wait for the producer, so the consumer ends
+// the program on its own thread.
+void wtc_fuse_exit(int status) { rest(true), exit(status); }
+void wtc_fuse_quick_exit(int status) { rest(true), quick_exit(status); }
+void wtc_fuse_err(int status, const char* format, ...) {
+    const int error = errno;
+    rest(true);
+    errno = error;
+    va_list l;
+    va_start(l, format);
+    verr(status, format, l);
+}
+void wtc_fuse_errx(int status, const char* format, ...) {
+    rest(true);
+    va_list l;
+    va_start(l, format);
+    verrx(status, format, l);
 }
 
 int wtc_fuse_pthread_sigmask(int how, const sigset_t* set, sigset_t* old) {

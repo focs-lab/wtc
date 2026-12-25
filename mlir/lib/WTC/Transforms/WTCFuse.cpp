@@ -35,6 +35,10 @@ namespace {
 constexpr std::pair<llvm::StringLiteral, llvm::StringLiteral> kRenamed[] = {
     {"_ZNSt6thread15_M_start_threadESt10unique_ptrINS_6_StateESt14default_deleteIS1_EEPFvvE", "wtc_fuse_start_thread"},
     {"pthread_self", "wtc_fuse_pthread_self"},
+    {"exit", "wtc_fuse_exit"},
+    {"quick_exit", "wtc_fuse_quick_exit"},
+    {"err", "wtc_fuse_err"},
+    {"errx", "wtc_fuse_errx"},
     {"pthread_sigmask", "wtc_fuse_pthread_sigmask"},
     {"sigprocmask", "wtc_fuse_sigprocmask"},
     {"__errno_location", "wtc_fuse_errno"},

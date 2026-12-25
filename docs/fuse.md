@@ -159,9 +159,12 @@ And what differs:
   The C library has such too: the text that `inet_ntoa` or `strerror`
   returned is overwritten by the other side's, if it is kept until the next
   element or the consumer changes threads before it is done with it;
-- `exit()` in the consumer destroys the thread-locals of the thread it runs
-  on, which may be the producer's; a signal the producer blocks is blocked
-  for the consumer too;
+- `exit()`, `quick_exit()`, `err()` and `errx()` in the consumer are done on
+  its own thread, for what is destroyed then may wait for the producer. Where
+  a library ends the program (`error()`, an `exit()` in another object file)
+  that is the producer's thread, whose thread-locals are destroyed;
+- a signal the producer blocks is blocked for the consumer too, and for a
+  process it starts;
 - a call through a pointer to a member function is not followed, except the
   one the thread is started with, so what is refused above is not found in it;
 - the processor time of the consumer's thread is not the consumer's, and a
@@ -197,7 +200,7 @@ Seven attackers, one after the other, wrote 806 programs to break it. Of them
 514 do what the original does, eight of those more than ten times slower; 284
 are refused; and eight go wrong, each as said above. Three hang, and say so:
 one reads an `eventfd`, one waits by a `longjmp`, one in a function called
-through a pointer to a member. One calls `exit()`, one has a thread-local in
+through a pointer to a member. One called `exit()` (mended since), one has a thread-local in
 another object file, one keeps the text of `strerror`, one asks for its
 thread's processor time, and one has a thread started that inherits its
 processors. Some that measure themselves, their drops and latencies, came out
