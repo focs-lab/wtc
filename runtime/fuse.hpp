@@ -167,8 +167,17 @@ public:
         long rest = kRestLeast, away = 0;
         bool left = false;
         for (std::uint64_t entries = 0; !over_.load(std::memory_order_acquire);) {
-            if (!resting_.load(std::memory_order_acquire)) sleep(rest);
+            // A bell that rings from here on is not slept through.
+            const int bell = bell_.load(std::memory_order_seq_cst);
+            if (!resting_.load(std::memory_order_seq_cst) && !apart_.load(std::memory_order_seq_cst) && !over_.load(std::memory_order_seq_cst))
+                sleep(rest, bell);
             if (over_.load(std::memory_order_acquire)) break;
+            if (kElastic && !apart_.load(std::memory_order_relaxed) && tooMuch()) {
+                partNow();
+                // From now on nobody else runs it: at once.
+                for (int i = 0; held_.load(std::memory_order_acquire) && i < 100'000; ++i) __builtin_ia32_pause();
+                rest = kRestLeast;
+            }
             if (held_.load(std::memory_order_acquire)) {
                 look();
                 continue;
@@ -192,14 +201,22 @@ public:
     }
 
     // The producer, after each push.
-    void pushed() {
+    // `within` says whether the producer is a consumer too, whose own work is
+    // then in the time it has to itself.
+    void pushed(bool (*within)() = nullptr) {
+        // Apart it looks for itself, and needs no fence here.
+        if (apart_.load(std::memory_order_relaxed)) {
+            pushed_.store(pushed_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+            return;
+        }
         pushed_.store(pushed_.load(std::memory_order_relaxed) + 1, std::memory_order_seq_cst);
         if (started_.load(std::memory_order_acquire) && !resting_.load(std::memory_order_relaxed) &&
             !apart_.load(std::memory_order_relaxed)) {
             const Who& me = who();
             by_.store(me.tid, std::memory_order_relaxed);
             blocks_ = &me.blocks;
-            run(false);
+            if (kElastic) runTimed(within);
+            else run(false);
         }
     }
 
@@ -213,7 +230,11 @@ public:
         else if (queue_ != queue) return;
         // Come to another queue it has not come back to this one.
         beats_.store(beats_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-        if (apart_.load(std::memory_order_relaxed)) return;
+        if (apart_.load(std::memory_order_relaxed)) {
+            asked_at_ = 0;  // that was asked elsewhere
+            if (kElastic) pointApart();
+            return;
+        }
         // Its own thread is at it, and the producer pushes: that one's turn,
         // but not where it has slept in its work, before it has caught up. The
         // first few it takes all the same, for a push that came alone would
@@ -295,6 +316,7 @@ public:
         if (pop && what != kStays) took_ = true;
         if (what == kStays) idle_ = false;
         if (what == kSomething) {
+            if (timed_ && visiting_) timed_ = false, busyAt_ = __builtin_ia32_rdtsc();
             idle_ = popped_ = false, asides_ = 0;
             asked_ = 0;
             since_ = 0;
@@ -369,10 +391,10 @@ private:
     static constexpr long kRestLeast = 50'000, kRestMost = 1'000'000, kAway = 2'000'000;  // nanoseconds
 
     // Until it ends, or for so long.
-    void sleep(long nanoseconds) {
+    void sleep(long nanoseconds, int bell) {
         const timespec t{0, nanoseconds};
-        static_assert(sizeof(over_) == sizeof(int));
-        syscall(SYS_futex, &over_, FUTEX_WAIT_PRIVATE, 0, &t, nullptr, 0);
+        static_assert(sizeof(bell_) == sizeof(int));
+        syscall(SYS_futex, &bell_, FUTEX_WAIT_PRIVATE, bell, &t, nullptr, 0);
     }
 
     // Another that is wanted still is asked for again in a millisecond.
@@ -466,7 +488,130 @@ private:
         handBack(pushed_.load(std::memory_order_seq_cst));
         return true;
     }
-    void wake(int n) { syscall(SYS_futex, &over_, FUTEX_WAKE_PRIVATE, n, nullptr, nullptr, 0); }
+    // As many cores as the load needs (--fuse-elastic). A consumer that takes
+    // much of its producer's time is better off on its own thread, and there
+    // its producer is; one that is seldom busy is not. Which it is changes, so
+    // both are measured: the producer times one push in four and parts from it
+    // at once, for a queue may be growing outside; the consumer's own thread
+    // asks every millisecond, for one that does not come out at all; and
+    // apart it times one element in sixteen, and joins its producer again
+    // when it has been calm for most of a tenth of a second, or has not got a
+    // processor of its own there.
+#ifdef WTC_FUSE_ELASTIC
+    static constexpr bool kElastic = true;
+#else
+    static constexpr bool kElastic = false;
+#endif
+    static constexpr std::uint64_t kWindow = 3'000'000;  // ticks
+    static constexpr std::uint64_t kOver = 30'000;       // ticks, some 12 us
+    static constexpr unsigned kInDebt = 3, kCalm = 100, kOnce = 8;  // times
+    static constexpr long kLost = 3'000'000;             // nanoseconds
+    static constexpr std::uint64_t kAgainLeast = 60'000'000, kAgainMost = 6'000'000'000;  // ticks: some 20 ms to 2 s
+
+    // The producer enters it.
+    void runTimed(bool (*within)()) {
+        if (pushTurn_++ & 3) {
+            run(false);
+            return;
+        }
+        const std::uint64_t from = __builtin_ia32_rdtsc();
+        run(false);
+        // Four pushes, of which this one stands for all. How far the consumer
+        // is over its share of that time is added up, and a pause of the
+        // producer's pays it off: a burst is not work for two. A source of
+        // events may have been waiting in the time it had to itself, so more
+        // is asked of it than of a consumer.
+        const std::uint64_t in = 4 * (__builtin_ia32_rdtsc() - from), all = from - timedAt_;
+        const bool first = !timedAt_, stage = within && within();
+        timedAt_ = from;
+        stage_.store(stage, std::memory_order_relaxed);
+        const std::uint64_t share = all / 10 * (stage ? 4 : 6);
+        debt_ = first || debt_ + in < share ? 0 : debt_ + in - share;
+        // One element may cost more than that, so it is to last as well.
+        inDebt_ = debt_ ? inDebt_ + 1 : 0;
+        if (debt_ < kOver || inDebt_ < kInDebt || apart_.load(std::memory_order_relaxed) || !worthATry()) return;
+        debt_ = inDebt_ = 0;
+        parted_.store(true, std::memory_order_relaxed);
+        apart_.store(true, std::memory_order_seq_cst);
+        wake(1);
+    }
+    // Its own thread asks, while another runs the consumer.
+    bool tooMuch() {
+        const std::uint64_t now = __builtin_ia32_rdtsc();
+        if (now - windowAt_ <= kWindow) return false;
+        const std::uint64_t inside = insideFor_.load(std::memory_order_relaxed), entries = entries_.load(std::memory_order_relaxed);
+        // One that does not come out is not counted yet.
+        const bool stuck = entries == entriesThen_ && held_.load(std::memory_order_acquire);
+        const bool much = stuck || inside - insideThen_ > (now - windowAt_) / 10 * (stage_.load(std::memory_order_relaxed) ? 5 : 7);
+        const bool first = !windowAt_;
+        windowAt_ = now, insideThen_ = inside, entriesThen_ = entries;
+        // One entry in eight is timed: where they are rare one of them says
+        // little.
+        much_ = much && !first ? much_ + 1 : 0;
+        if (much_ < 3 || !worthATry()) return false;
+        much_ = 0;
+        return true;
+    }
+    void partNow() {
+        countCalm();
+        apart_.store(true, std::memory_order_seq_cst);
+    }
+    void countCalm() {
+        calm_ = windows_ = 0, lost_ = 0, busy_ = busyAt_ = 0, busyOfLate_ = 512, calmAt_ = __builtin_ia32_rdtsc();
+        real_ns_ = nanoseconds(CLOCK_MONOTONIC), own_ns_ = nanoseconds(CLOCK_THREAD_CPUTIME_ID);
+    }
+    // Where there are more threads than processors another one that polls only
+    // takes time from the rest. The last time it was so; it is tried again,
+    // later each time.
+    bool worthATry() const { return __builtin_ia32_rdtsc() >= notBefore_.load(std::memory_order_relaxed); }
+    // It polls without pause, so what it did not have of the time since the
+    // last window others had. A few milliseconds of late are too many.
+    bool starved() {
+        const long real = nanoseconds(CLOCK_MONOTONIC), own = nanoseconds(CLOCK_THREAD_CPUTIME_ID);
+        const long lost = real - real_ns_ - (own - own_ns_);
+        real_ns_ = real, own_ns_ = own;
+        lost_ += lost - lost_ / 16;
+        if (++windows_ == kCalm) again_ = kAgainLeast;
+        return lost_ > kLost;
+    }
+    void join() {
+        apart_.store(false, std::memory_order_seq_cst);
+        windowAt_ = 0;
+        handBack(looked_);
+    }
+    // The consumer comes to its queue, apart.
+    void pointApart() {
+        if (!visiting_) {  // that was decided just now, and it is still here
+            if (!owned_) yielded_ = true, handBack(looked_);
+            return;
+        }
+        if (strikes_ >= 3 || drags_ >= kDragsMost) return;  // for good
+        if (parted_.load(std::memory_order_relaxed)) parted_.store(false, std::memory_order_relaxed), countCalm();
+        timed_ = (++apartTurn_ & 15) == 0;
+        if ((apartTurn_ & 15) != 1) return;
+        const std::uint64_t now = __builtin_ia32_rdtsc();
+        if (busyAt_) busy_ += 16 * (now - busyAt_), busyAt_ = 0;
+        if (now - calmAt_ < kWindow) return;
+        // Of late, not only since the last time: where elements are rare one
+        // that is timed stands for sixteen. And where threads wait for a
+        // processor one now and then seems to take long that does not.
+        busyOfLate_ += (static_cast<std::int64_t>(1024 * busy_ / (now - calmAt_)) - busyOfLate_) / 8;
+        calm_ = busyOfLate_ < 256 ? calm_ + 1 : calm_ > kOnce ? calm_ - kOnce : 0;
+        calmAt_ = now, busy_ = 0;
+        if (owned_) return;
+        if (starved()) {
+            notBefore_.store(now + again_, std::memory_order_relaxed);
+            again_ = again_ * 4 < kAgainMost ? again_ * 4 : kAgainMost;
+            join();
+        } else if (calm_ >= kCalm && idle_) {
+            join();
+        }
+    }
+
+    void wake(int n) {
+        bell_.fetch_add(1, std::memory_order_seq_cst);
+        syscall(SYS_futex, &bell_, FUTEX_WAKE_PRIVATE, n, nullptr, nullptr, 0);
+    }
 
     // Whether it has found nothing for so long.
     bool since(std::uint64_t ticks) {
@@ -509,8 +654,11 @@ private:
                 }
                 yielded_ = took_ = leaves_ = false;
                 arrived_ = pushed_.load(std::memory_order_seq_cst);
+                const std::uint64_t n = entries_.load(std::memory_order_relaxed);
+                const std::uint64_t from = kElastic && !visiting && (n & 7) == 0 ? __builtin_ia32_rdtsc() : 0;
                 enter();
-                entries_.store(entries_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+                if (from) insideFor_.store(insideFor_.load(std::memory_order_relaxed) + 8 * (__builtin_ia32_rdtsc() - from), std::memory_order_relaxed);
+                entries_.store(n + 1, std::memory_order_relaxed);
                 left = yielded_ ? kYielded : leaves_ ? kLeft : took_ ? kTook : kDone;
             }
             held_.store(false, std::memory_order_seq_cst);
@@ -587,6 +735,20 @@ private:
     bool visiting_ = false;            // on its own thread
     unsigned drags_ = 0, turn_ = 0;  // questions that took long and found nothing, in a row
     std::uint64_t asked_at_ = 0;
+    std::atomic<std::uint64_t> insideFor_{0};  // ticks the consumer had of its producer's time
+    std::uint64_t windowAt_ = 0, insideThen_ = 0, entriesThen_ = 0;  // when its own thread last asked, and then
+    std::uint64_t calmAt_ = 0, busy_ = 0, busyAt_ = 0;               // the same, apart
+    std::int64_t busyOfLate_ = 0;  // of 1024
+    unsigned much_ = 0, calm_ = 0, apartTurn_ = 0, windows_ = 0;
+    long real_ns_ = 0, own_ns_ = 0, lost_ = 0;
+    std::uint64_t again_ = kAgainLeast;           // how long not to part once it has found no processor
+    std::atomic<std::uint64_t> notBefore_{0};
+    bool timed_ = false;
+    std::atomic<bool> parted_{false};    // by the producer, and its own thread is to count from now
+    std::atomic<bool> stage_{false};     // its producer is a consumer too
+    unsigned pushTurn_ = 0;              // the producer's
+    unsigned inDebt_ = 0;
+    std::uint64_t timedAt_ = 0, debt_ = 0;
     int strikes_ = 0;                  // times it was taken away, in a row
     long lastStrike_ = 0;
     const std::uint64_t* blocks_ = nullptr;
@@ -607,6 +769,7 @@ private:
 #endif
     std::atomic<bool> started_{false};
     std::atomic<int> over_{0};
+    std::atomic<int> bell_{0};  // rung to wake its own thread
     alignas(64) std::atomic<bool> held_{false};
     std::atomic<bool> resting_{false};       // it sleeps next, on its own thread
     std::atomic<std::uint64_t> seen_{0};     // pushes known of when it last left

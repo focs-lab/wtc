@@ -159,7 +159,9 @@ void wtc_fuse_start_thread(void* thread, State** of, void (*depends)()) {
     wtc_fuse_real_start(thread, of, depends);
 }
 
-void wtc_fuse_pushed(int which) { consumers[which].pushed(); }
+void wtc_fuse_pushed(int which) {
+    consumers[which].pushed([] { return current() != nullptr; });
+}
 void wtc_fuse_point(int pop, const void* queue) {
     if (auto* c = current()) c->point(pop != 0, queue);
 }

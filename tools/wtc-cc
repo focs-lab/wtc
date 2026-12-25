@@ -119,6 +119,10 @@
 #                      something in the way; what it says to look at is on
 #                      your word. Repeatable, or NAME,NAME: where one's
 #                      consumer pushes to the next, all run on one thread
+#   --fuse-elastic     with --fuse: a consumer that takes much of its
+#                      producer's time goes to its own thread, and comes back
+#                      when it is calm, so that the program takes as many
+#                      cores as its load needs
 #   --census           call wtc_rc_note at the entry of shared_ptr's reference
 #                      counts (--wtc-census), for the thread census in
 #                      tools/census; the symbol is weak and left for the
@@ -156,7 +160,7 @@ ROOT=$(cd "$HERE/.." && pwd)
 
 SRCS=()
 KEEP=""; SPECIALIZE=1; LIFT=0; TSAN=0; CENSUS=0; COMPILE_ONLY=0; FORCE=""; FORCE_INLINE=""; TOOLCHAIN=""; OUT="a.out"; SRC=""
-REPORT_PATHS=(); REPORT_FACTS=0; REPORT_FUSION=0; FUSE=""; CHECK_QUEUES=""; BATCH_COST=""; BATCH_HOST=""; BATCH_NS=""; DELEGATE=""; DELEGATE_UNIFORM=0; INFERRED_ERRORS=0
+REPORT_PATHS=(); REPORT_FACTS=0; REPORT_FUSION=0; FUSE=""; FUSE_ELASTIC=0; CHECK_QUEUES=""; BATCH_COST=""; BATCH_HOST=""; BATCH_NS=""; DELEGATE=""; DELEGATE_UNIFORM=0; INFERRED_ERRORS=0
 PASSTHRU=(); LINKARGS=(); OPTARGS=(); UNREAD=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -179,6 +183,7 @@ while [ $# -gt 0 ]; do
     --report-facts) REPORT_FACTS=1; shift ;;
     --report-fusion) REPORT_FUSION=1; shift ;;
     --fuse) FUSE+=${FUSE:+,}$2; shift 2 ;;
+    --fuse-elastic) FUSE_ELASTIC=1; shift ;;
     --report-path) REPORT_PATHS+=("$2"); shift 2 ;;
     -c) COMPILE_ONLY=1; shift ;;
     --wtc-opt-arg) OPTARGS+=("$2"); shift 2 ;;
@@ -611,6 +616,7 @@ if grep -q '@wtc_fuse_next' "$WORK/$base.wtc.cir"; then
   RTFLAGS=()
   for a in "${PASSTHRU[@]}"; do case "$a" in -mllvm) ;; -O*|-g*|-DWTC_*|-fPIC|-fpic|-fPIE|-fpie|-m?*) RTFLAGS+=("$a") ;; esac; done
   (( TSAN )) && RTFLAGS+=(-fsanitize=thread)
+  (( FUSE_ELASTIC )) && RTFLAGS+=(-DWTC_FUSE_ELASTIC)
   # Code that is neither the unit's nor the C or C++ library's may keep things
   # of the thread it is called on: the consumer is then not asked to change
   # threads. With -c what will be linked is not known.

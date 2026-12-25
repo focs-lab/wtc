@@ -86,15 +86,53 @@ the handler has its signal blocked (no `SA_NODEFER`).
 ## Whether to
 
 The gain is the crossing; the price is that the producer does both jobs. So
-it is for a consumer that is rarely busy. Nothing here decides that: build
-both and measure. Two attempts to switch between the two forms by load were
-worse than either form too often, and were dropped.
+it is for a consumer that is rarely busy, or for `--fuse-elastic` (below)
+where it is at times. Build both and measure.
 
 Work that the consumer does when it has found nothing is done within the push
 as well, and its producer waits for that.
 
 An element that comes while the consumer's own thread is at it, once a
 millisecond at most, crosses as before.
+
+## As many cores as the load needs
+
+On one thread the two have one core between them. When there is more to do
+than that the program falls behind, where as written it would not. With
+`--fuse-elastic` the consumer then goes to its own thread, and comes back when
+it is calm:
+
+- The producer times one push in four. The consumer may have three fifths of
+  its time, or two fifths where the producer is itself a consumer. Where it is
+  some 12 microseconds over that for a dozen pushes, with no pause to make up
+  for it, it parts
+  from its producer at once. A burst that is shorter is worked off in place.
+- The consumer's own thread asks the same every millisecond, for a consumer
+  that finds so much that it does not come out.
+- On its own thread the consumer times one element in sixteen. Where it has
+  had less than a quarter of its time to do for most of a tenth of a second,
+  it joins its producer again.
+- Where it does not get a processor of its own there, for the machine or the
+  container is short of them, it goes back at once and tries again later, each
+  time later: from 20 milliseconds to two seconds.
+
+A pipeline of threads that poll thus takes one core while little happens and
+one for each stage when much does. A program of three threads with 300 ns of
+work in each of two stages, on four free cores that share a cache of a shared
+machine, so only as an order of size:
+
+| load, of one core | cores, as written | elastic | median, as written | elastic |
+|---|---|---|---|---|
+| 0.1 | 3.0 | 1.0 to 1.8 | 0.82 us | 0.70 us |
+| 0.4 | 3.0 | 1.2 to 2.0 | 0.80 us | 0.70 to 0.81 us |
+| 0.6 | 3.0 | 3.0 | 0.78 us | 0.78 us |
+| 1.6 | 3.0 | 3.0 | 0.78 us | 0.82 us |
+
+Where the load steps up from 0.1 to 1.6 the slowest element of the next five
+milliseconds took 37 to 104 us, once 203, and 4 to 20 as written. With 64 elements at once
+every millisecond it took 1.0 to 1.3 cores and 0.2 us by the median, and 2
+cores and 3.4 us as written. A consumer that sleeps
+until a push wakes it took 1.5 cores and 3 to 4 us at a load of 0.1.
 
 ## Refused, with an error
 
