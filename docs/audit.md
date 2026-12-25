@@ -207,6 +207,21 @@ implementation guarantees (`decisions/0004`), but no ordering attribute: a
 transformation that would move memory accesses across an operation has
 only the contract's happens-before to go on.
 
+**A queue orders nothing against other objects, and nothing says so where it
+matters (26 Dec).** The contract withholds it (`decisions/0003`), and a
+program written against `wtc::queue` that rests on it is outside the
+contract; but on x86-64 the general-purpose push is a full barrier and the
+rings' is not, so such a program can work as written and fail once
+specialised. The usual shape is a flag beside the queue: the consumer sets
+"asleep", looks at the queue once more and sleeps, the producer pushes and
+then reads the flag, and both miss the other. Two queues are enough:
+each of two threads pushes to one and finds the other empty. A program
+that needs the order puts `std::atomic_thread_fence(seq_cst)` between the
+push and the read, and between the flag's store and the pop. The compiler
+gives no remark. Whether the rings should have the barrier by default is
+not decided. The program's own queues, replaced with `--lift`, keep the
+order (`docs/lifting.md`, "The order the mutex gave").
+
 **The ring's block size was chosen by measurement, not derived.** Below a few
 thousand slots the ring has a slow regime; `runtime/spsc_ring.hpp` records
 what was measured and why the default is what it is.

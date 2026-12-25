@@ -23,8 +23,12 @@
 // two elements would be lost. With WTC_CHECK such a push aborts.
 //
 // Semantics preserved from the generic queue: FIFO; push never blocks and
-// never fails; try_pop never blocks and returns false only when the queue
-// was empty at some instant during the call; no capacity.
+// never fails; try_pop never blocks and returns false only when every
+// element whose push happens before the call has been popped; no capacity.
+// Not preserved, because the generic queue does not promise it: a push is no
+// barrier. Its thread may read another object before the element is seen,
+// where the generic push, on x86-64, holds that read back
+// (decisions/0003, C5 in docs/correctness.md; mutex_order.hpp).
 //
 // Two ways to pop. try_pop moves the element out into the caller's object.
 // try_pop_borrow leaves it where it is and returns its address: the

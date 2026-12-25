@@ -22,7 +22,7 @@ library up to first-class operations of an MLIR dialect, proves which
 threads touch each object and how, and lowers back down to an
 implementation chosen for this program rather than for the general case.
 Whatever it cannot prove keeps the general implementation. What it takes for
-granted, and the one kind of valid program it is known to get wrong, are in
+granted, and the kinds of valid programs it is known to get wrong, are in
 [`docs/audit.md`](docs/audit.md).
 
 | | |
@@ -594,6 +594,10 @@ Of these builds, ferret's and CTPL's can be made on main: spdlog's queue
 is refused (its analysis spends the work budget), and dedup's for its
 assertions. g3log's queue lifted on 30 October too, but its queue class serves one object per sink
 and is many to many, and ClangIR's build of it fails at run time.
+All of these were timed before 26 December 2026, when each operation of a
+lifted queue or wait got a barrier it had been missing
+([`docs/lifting.md`](docs/lifting.md), "The order the mutex gave"), and have
+not been timed since.
 
 ### Delegating a hot mutex
 

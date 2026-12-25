@@ -3,7 +3,7 @@
 A sketch of the correctness argument, in the form a paper's section would
 take: what the analyses prove, what each implementation promises under
 those facts, and why a program whose queues the compiler has changed does
-everything the original did and nothing else. The contract is
+what the original may do under the queue's contract and nothing else. The contract is
 `decisions/0003`; progress is `decisions/0004`; the run-time choice is
 `decisions/0005`; the invariants of each implementation are stated at the
 top of its header under `runtime/`; the shim that carries the tag is
@@ -37,10 +37,18 @@ for an object if, in every execution satisfying the implementation's
 precondition: (C1) every element pushed is popped at most once and, if the
 object is drained, exactly once; (C2) the operations on the object are
 linearisable with respect to a sequential FIFO queue whose `try_pop` on an
-empty queue returns empty; (C3) elements pushed by one thread are popped in
+empty queue returns empty, in an order that agrees with happens-before
+(and with no clock: an operation another thread has finished, but that does
+not happen before this one, may not be seen yet); (C3) elements pushed by one thread are popped in
 the order that thread pushed them; (C4) the push of an element
 happens-before the pop that returns it; (C5) nothing is ordered against
 other objects. This is the contract of `decisions/0003`, option 2.
+
+C5 is a limit a program can meet with nothing but queues. Of two threads,
+one pushes to `a` and pops from `b`, the other pushes to `b` and pops from
+`a`; both pops may answer empty, though each queue is linearisable. C2 speaks
+of one queue, and linearisable queues compose only where the order they
+agree with is one order in time, which happens-before is not.
 
 ## 2. The facts the analyses prove
 
@@ -79,6 +87,11 @@ construction, the number of threads on that side equals the value of `n`
 read at the construction (`decisions/0005`).
 
 ## 3. Each implementation is a contract queue under its precondition
+
+In these sketches an operation is before or after another, or has finished
+when another begins, where the one happens before the other. Around a lifted
+queue it may be read of the order of the barriers instead
+(`docs/lifting.md`, "The order the mutex gave").
 
 **Lemma 1 (spsc ring).** `spsc_ring<T>` is a contract queue whenever
 exactly one thread ever pushes, exactly one ever pops, and no push is
@@ -294,7 +307,18 @@ to 4 cover: `spsc` (`spsc_ring`), `spsc_inline`, `spmc` (`spmc_queue`) and
 fetch-and-add on the segment's counter that Lemma 4 describes), from the
 general-purpose queue. If every changed object's new implementation has
 its precondition satisfied in every execution of `P'`, then every
-observable behaviour of `P'` is an observable behaviour of `P`.
+observable behaviour of `P'` is one `P` may have with contract queues in
+place of its general-purpose ones; and if `P` is correct with any contract
+queue, so is `P'`.
+
+The theorem does not say that `P'` does only what `P` does on a given
+machine. A program that rests on order between a queue and another object
+(C5) may be right as written on x86-64, where the general-purpose push takes
+its cell with a locked instruction, a full barrier, and wrong once the
+queue is a ring, whose push is a plain store: a consumer that sets a flag
+"asleep", looks at the queue again and sleeps, beside a producer that
+pushes and then reads the flag, can sleep with an element in the queue. The
+compiler neither refuses such a program nor warns of it.
 
 *Sketch.* The programs differ only in the implementation behind each
 changed object's operations, and each of these implementations is a
@@ -302,14 +326,13 @@ contract queue under its precondition (Lemmas 1 to 4), as is the
 general-purpose queue without one (Lemma 5). Take an execution of `P'`. For
 each changed object, C2 gives a linearisation of its operations consistent
 with a sequential FIFO queue; replacing the implementation's internal steps
-by those of the general-purpose queue with the same linearisation yields an
+by those of a contract queue with the same linearisation yields an
 execution in which every pop returns the same value or the same empty
 answer (C1 to C3), and in which every push still happens-before the pop of
-its element (C4). The program's own accesses are unchanged, and no ordering
-between objects was relied on in `P` beyond what C5 withholds from every
-implementation including the general-purpose one, so the happens-before
-relation restricted to the program's accesses is preserved. Hence the
-execution of `P'` is, in its observable behaviour, an execution of `P`.
+its element (C4). The program's own accesses are unchanged, and the
+happens-before relation restricted to them is the one C4 gives, which is all
+a contract queue promises (C5). Hence the execution of `P'` is, in its
+observable behaviour, an execution of `P` with contract queues.
 
 The proof needs the precondition, which is where the analyses come in.
 
@@ -348,7 +371,10 @@ implementations and mechanisms below; each has tests (`runtime/test`,
   `docs/delegation.md`;
 - the lifting of a program's own queue classes and waits (`wtc::lifted`,
   `shim/lifted.hpp`), whose contract and legality proof are in
-  `docs/lifting.md`.
+  `docs/lifting.md`. C5 is not enough there: the original was correct by
+  the C++ standard, with a mutex that orders every two operations on the
+  queue. The lifted operations add the barriers that keep this ("The order
+  the mutex gave", and the argument for it, in that file).
 
 **Lemma 6 (the precondition holds).** If Fact T gives one thread on a side
 of an object, every execution of `P'` has at most one thread on that side;
@@ -463,11 +489,12 @@ A reviewer should see each soundness obligation and the lemma it serves.
 - **The element's destructor** runs at a different time under
   `spsc_inline`; the shim restricts that tag to trivially destructible
   elements, so the difference is unobservable.
-- **Ordering across objects** (C5) is promised by no implementation,
-  including the original mutex queue once the general-purpose
-  implementation became the segmented queue (22 Oct 2026); a program that
-  relied on the mutex's incidental total order is outside the contract as
-  written.
+- **Ordering across objects** (C5) is promised by no implementation of
+  `wtc::queue`, the general-purpose one included since it became the
+  segmented queue (22 Oct 2026). A program that rests on it is outside the
+  contract, and the substitution can break one that worked (after Theorem
+  1). Lifting is different: it replaces a queue that did promise it, and
+  keeps it (`docs/lifting.md`, "The order the mutex gave").
 - **The transfer form** has no observable difference from the shared form
   beyond the absence of an allocation; it is the program's own object that
   receives the element.
