@@ -76,17 +76,17 @@ What the contract takes as given:
 - **The queue's semantics.** Under its mutex the original class is a
   linearisable FIFO queue. The substitute is linearisable and FIFO per
   producer, and each push happens before the pop that returns its element
-  (`decisions/0003`): the results its operations return are results the
-  original's mutex allows for the same operations.
+  (`decisions/0003`).
+- **The order the mutex gave.** Two operations under one mutex are ordered
+  whatever they answer, and so is what their threads do before the first
+  and after the second. A program correct by the C++ standard may rest on
+  that between the queue and another queue, or a flag, so the substitute
+  keeps it ("The order the mutex gave", below). The answers of all the
+  lifted queues of a program, taken together, are answers their mutexes
+  allow.
 
 Known differences, outside the contract:
 
-- **An operation that passes no element orders nothing.** A pop that found
-  the queue empty, and a close, synchronise with nothing but the queue. A
-  program that read other state after such an operation, relying on the
-  original's mutex to have ordered it after an unrelated critical section,
-  is outside the contract; condition (c) refuses the common form of it,
-  other state guarded by the same mutex.
 - **Failure ends the program.** The original's push could throw
   `std::bad_alloc` from the container, and an element's move or copy could
   throw out of a push or a pop. The substitute's allocation failure, and
@@ -120,6 +120,106 @@ Known differences, outside the contract:
   is built ("The bound", below), and its overrun count is approximate
   while an overrun is in flight; the class's getter lifts only where the
   count is handed back and decides nothing.
+
+### The order the mutex gave
+
+Until 26 Dec 2026 this file listed among the known differences that an
+operation that passes no element orders nothing. That was no difference to
+allow: the program it changes is correct, and was found by an ordinary
+shape, a consumer that sets "asleep", looks at the queue once more and
+sleeps, beside a producer that pushes and then looks whether it sleeps.
+Lifted, both could miss the other, and the consumer slept for good with an
+element in the queue.
+
+**What a correct program may rest on.** Critical sections of one mutex are in
+one order, and each happens before the next ([thread.mutex]). So of two
+operations on one queue, what the first one's thread did before it is seen by
+the second one's after it, whether or not either had an element to pass:
+
+| one thread | the other | both cannot be |
+|---|---|---|
+| `a.push(1); b.try_pop()` | `b.push(1); a.try_pop()` | both pops found nothing |
+| `q.push(1); s = asleep` | `asleep = 1; q.try_pop()` | `s` is 0 and the pop found nothing |
+| `x = 1; q.try_pop(); r = y` | `y = 1; q.push(1); s = x` | `r` and `s` are 0, though both operations succeed |
+
+`x`, `y` and `asleep` may be atomics read and written relaxed: it is the mutex
+that orders them. What a program may **not** rest on is a mutex as a fence
+beside a thread that does not take it: two threads that pass through two
+different mutexes are ordered by neither. The substitute orders those too,
+which takes nothing from the program.
+
+**Why the runtime's queues do not give it.** Each is linearisable alone and
+orders a push before its pop. The push of the ring ends with a release
+store, which may wait in the processor's store buffer while its thread reads
+the next object, on x86 too; and a pop reads the count before the store the
+thread made ahead of it is seen. Linearisable queues compose only where "came
+before" is one order for all of them.
+
+**What restores it** (`runtime/mutex_order.hpp`): a sequentially consistent
+fence before each operation and one after it. All such fences are in one
+order S. Give each operation the stretch of S between its two. If the stretch
+of A ends before that of B begins, B's loads see A's stores or later ones
+(two fences ordered in S, [atomics.order]), so B sees A as finished: this is
+all "finished before it began" is used for in the lemmas of
+`docs/correctness.md`, and each queue is linearisable with its operations'
+points inside their stretches. The points of all operations of all queues
+then lie on one line, S. Take as the order in which the original's sections
+took each mutex the order of their points. What A's thread did before A comes
+before A's first fence, what B's did after B comes after B's last, and A's
+point before B's puts the one fence before the other in S: so B's thread sees
+what A's did. No read of the lifted program contradicts the order chosen, for
+any chain of operations on any queues, and the run is one of the original's.
+
+**On x86-64 one fence an operation is enough,** and it is a locked
+instruction. Stores there are seen in the order they are made, by all other
+threads at once, and loads are made in order; only a load passes an earlier
+store. An operation needs a barrier from the stores before it to the read
+that decides its answer, and from the store it is seen by to the loads after
+it. A push nothing refuses reads nothing to decide: a barrier after it (the
+one it makes to look for a sleeper, where its class has a pop that waits). A
+pop, and every operation of a bounded queue, may be refused by what it
+reads: a barrier before it. What a bounded operation is then seen by is a
+locked instruction and so a barrier, as is the claim of an element where
+several threads pop; with one consumer no answer of another thread's depends
+on what the pop of an unbounded queue writes. The fences are in
+`wtc::lifted` and `wtc::lifted_bounded`, around the queue whatever its tag,
+and in the C queues' operations, whose counts of the operations under way
+are locked instructions at both ends already.
+
+**A lifted wait** has the barrier where it took the mutex, and the sections
+that still take it have the mutex's own: glibc takes and gives up a mutex
+with a locked instruction. That is a property of x86-64 and its C library
+and not of a mutex in C++. Elsewhere a lifted wait is not claimed to keep
+this order (the queues are, by the fences on both sides).
+
+**What the argument does not cover.** Fences order what threads see and do
+not make an empty answer *happen before* a push, in the words of the C++
+model. Plain memory ordered by nothing but such an answer (a thread writes
+`x`, finds the queue empty and says so in a relaxed flag; another pushes,
+reads the flag, then reads `x`) is therefore formally a race in the lifted
+program. The compiler makes it after the front end has read the source, no
+pass of LLVM's moves a memory access across the barrier, and on the
+processor the order holds; but ThreadSanitizer, which knows nothing of
+fences, may report it (`wtc-cc --lift --tsan`).
+
+**What it costs.** Much of what lifting gained where one thread does nothing
+but push and another nothing but pop. A push has to wait until its store is
+seen, and the line it writes is the consumer's. A class with a pop that
+waits paid for the push's barrier before. The timed results in the README
+are from before the barriers.
+
+**What could be left out.** The barrier matters only to a thread that
+reads, between this operation and its next barrier, something another thread
+writes. The check `--wtc-batch-pushes` makes of a loop (nothing between two
+pushes synchronises or may wait) says so for a run of pushes, which then
+needs one barrier, after the last. Not built.
+
+Tests: `runtime/test/mutex_order_test.cpp` runs the three shapes and the
+bounded queues' on every tag, and again without the barriers, where it must
+catch each; `test/Integration/Lifted/order_between_objects.cpp` and
+`LiftedWait/order.cpp` run them through the compiler.
+
+### Refusals
 
 Every refusal names the condition it fails, (a) to (f) below. Refusals
 added on 30 and 31 Oct 2026, after two reviews found shapes the first
@@ -1173,9 +1273,11 @@ Kept:
   it out lifts only for a trivially copyable type, where the two are the
   same. A move-only element lifts.
 
-Changed: the known differences listed under "The contract" above
-(ordering of an operation that passes no element, failure, element
-lifetimes, wake-ups), as decisions/0003 states for every substitution.
+- **The order the mutex gave** its operations in the whole program, those
+  that pass no element among them.
+
+Changed: the known differences listed under "The contract" above (failure,
+element lifetimes, wake-ups).
 
 ## The bound
 
@@ -1662,16 +1764,14 @@ and notification guarantee: the queue's push, or the stop flag's store,
 is sequenced before the eventcount's fence in the notify, and the
 waiter's look after the fence of its announcement.
 
-Changed, outside the contract (as for every substitution, decisions/0003):
+Kept on x86-64: the order of the waiting section against the sections that
+still take the mutex ("The order the mutex gave", above).
 
-- **The mutex orders less.** The original's waiting thread took the mutex
-  around its predicate and the code next to it, and a section that
-  notified was ordered after it. The lifted waiter takes it no longer: its
-  section orders nothing against the others but through the atomics and
-  the queue it touches. A program that read, after a push, state the
-  waiter wrote in its section and relied on the mutex for the order (not
-  on an atomic) is outside the contract; (k) refuses the common forms of
-  it, plain members read or written in the wait's section.
+Changed, outside the contract:
+
+- **The sections overlap.** The waiting thread takes the mutex no longer, so
+  its section and another run at the same time. Plain members read or
+  written in the wait's section, which would race, are refused by (k).
 - **Wake-ups.** A notification wakes a sleeper only when one is
   registered; a waiter may spin before it sleeps (the policy, below).
   Only timing tells, and the CPU time and context switches the process
@@ -2003,8 +2103,10 @@ the other counter can only have moved the way that keeps the answer
 true ("What the bound guarantees", above). A queue lifted from C keeps
 every operation on the one word.
 
-Changed, as for every substitution (decisions/0003): the mutex's total
-order and its ordering of operations that pass no element; failure on
+The order the mutex gave the operations in the whole program is kept ("The
+order the mutex gave", above).
+
+Changed: failure on
 allocation ends the program (init's own check of it, the one assertion
 allowed in the struct's functions, ends it too); a push wakes one sleeper
 when one is registered rather than signalling every time; a termination

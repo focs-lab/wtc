@@ -15,6 +15,7 @@
 
 #include "topology.hpp"
 #include "../runtime/bounded_ring.hpp"
+#include "../runtime/mutex_order.hpp"
 #include "../runtime/waiter.hpp"
 
 namespace {
@@ -70,10 +71,21 @@ struct c_queue {
 // sleepers after their effect is visible (waiter.hpp, "Lifetime"), and
 // destroy waits until none is under way. The count is taken before the
 // effect, so whoever has seen the effect sees it counted until it ends.
+//
+// The two counts are also the barriers that keep the order the mutex gave
+// the operation in the program (runtime/mutex_order.hpp): on x86-64 a
+// read-modify-write is a full one, whatever order it asks for, and
+// elsewhere a fence follows the first and comes before the second.
 struct active {
     std::atomic<int>& n;
-    explicit active(std::atomic<int>& n) : n(n) { n.fetch_add(1, std::memory_order_relaxed); }
-    ~active() { n.fetch_sub(1, std::memory_order_release); }
+    explicit active(std::atomic<int>& n) : n(n) {
+        n.fetch_add(1, std::memory_order_relaxed);
+        wtc::rt::full_fence_elsewhere();
+    }
+    ~active() {
+        wtc::rt::full_fence_elsewhere();
+        n.fetch_sub(1, std::memory_order_release);
+    }
     active(const active&) = delete;
     active& operator=(const active&) = delete;
 };

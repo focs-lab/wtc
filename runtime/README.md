@@ -23,6 +23,7 @@ Every implementation carries, in its header comment:
 | `spmc_queue.hpp` | `wtc::queue<T>` | exactly one thread ever pushes, any number pop, the copy or move a push runs does not push to the same queue, and the destructor runs after all are done |
 | `stream_gate.hpp` | nothing: whether a single consumer waits for a batch, shared by the ring and the single-consumer form | none |
 | `element.hpp` | nothing: an element moved where an exception has nowhere to go ends the program, written out because ClangIR loses some `noexcept`s | none |
+| `mutex_order.hpp` | nothing: the barriers around the operations of a queue that takes the place of one under a mutex (`shim/lifted.hpp`, `shim/c_queue.cpp`), which keep the order the mutex gave them in the whole program | none |
 | `own_push.hpp` | nothing: with `WTC_CHECK`, catches an element whose copy or move pushes to the one-producer queue it is entering | none |
 | `hazard.hpp` | nothing: hazard pointers for the segmented queues, one slot for pops, one for a push and one for each of up to four pushes nested in it through elements' code (a fifth aborts), one for a push whose elements run no code, and the records by which the wait-free ring's thread slots tell a live thread from one that has exited; a thread's first operation takes a record without allocating unless more than 256 are held at once or the pthread key that gives it back at exit is not among glibc's first 32, and a fork's child gets back the records of the threads that did not survive (not after `_Fork()` or a raw clone, which run no atfork handler); a program and its shared objects share the one domain where the dynamic linker can bind them to one copy of its symbols (the header lists where it cannot; `WTC_CHECK` catches a queue passed there) | none |
 | `waiter.hpp` | nothing: how a pop that waits for an element waits (spin, park, or spin then park), and the wake-up a publish owes a sleeping consumer, shared by every queue above; also a wait whose loop is the caller's (`begin`, `step`, `end`), for a program's own wait lifted off its condition variable (`shim/lifted.hpp`) | none |
@@ -32,9 +33,11 @@ Every implementation carries, in its header comment:
 | `delegate.hpp`, through `shim/delegate.cpp` | a critical section of one mutex, run under it by the thread that reaches it while the mutex is free or lightly contended, and by a server thread for the mutex while it is contended (`--wtc-delegate-sections`) | the section does not depend on the thread that runs it, waits for no thread but by locks it lets go again, takes no recursive mutex and lets no exception out (`docs/delegation.md`) |
 
 `spsc_ring<Slot, kSlots>` is an unbounded wait-free ring of blocks of 128 KiB
-each. It keeps the generic queue's semantics exactly: FIFO, `push` never
+each. It keeps the generic queue's contract: FIFO, `push` never
 blocks or fails, `try_pop` never blocks and says empty only when the queue
-was empty. The consumer keeps its distance from a streaming producer: when it
+was empty. It orders nothing against other objects, as no queue here does,
+and unlike the generic queue's, on x86-64, its push is no full barrier
+(`decisions/0003`). The consumer keeps its distance from a streaming producer: when it
 catches up and finds fewer than a batch of elements published it waits,
 boundedly (about 64 pauses), for the batch, but only while
 `stream_gate.hpp` reads the producer as streaming (an element faster than a
@@ -312,6 +315,14 @@ discards and overruns under contention, where every push must have
 arrived, been refused or been overrun, once. Its waiters with the wake-ups
 dropped must leave a producer asleep against room, and a second producer
 on a queue built for one must be caught by `WTC_CHECK`.
+
+`mutex_order_test` runs two threads against each other on lifted queues,
+round after round, each doing one operation and then looking for what the
+other did: between two queues, a queue and a flag, and around operations
+that both succeed, on every tag, bounded and not, the C queues and a lifted
+wait. That neither sees the other must never happen. Built without the
+barriers of `mutex_order.hpp`, each kind of case must be caught
+(`mutex_order_none_is_caught`; x86-64, not under a sanitizer).
 
 `c_queue_test` runs the runtime of lifted C queues through its C entry
 points: every answer of the single and batched forms, the queue's contents

@@ -13,6 +13,7 @@
 
 #include "bounded.hpp"
 #include "queue.hpp"
+#include "../runtime/mutex_order.hpp"
 
 namespace wtc {
 
@@ -77,6 +78,10 @@ template <class T, class Pop>
 // under its mutex together with a broadcast and never cleared, is the
 // queue's close(). No wait is ever turned into spinning without end.
 //
+// Each operation keeps the order the class's mutex gave it among all the
+// program does, not only among the queue's own operations: rt::order_push
+// and rt::order_look (runtime/mutex_order.hpp). wtc::queue's own do not.
+//
 // Copies: some class pushes by copying. A type may say it can be copied
 // and not compile when it is (a struct with a vector of unique_ptr), so the
 // copying push is there only for a class that uses it.
@@ -89,6 +94,10 @@ struct lifted {
                   "the container's storage holds the pointer to the queue");
 
     static Q* get(C* at) { return *std::launder(reinterpret_cast<Q**>(at)); }
+
+    // Whether a push looks for a sleeper to wake, and so ends with a fence.
+    // Asked before the push, as it does itself.
+    static bool wakes(Q* q) { return q->policy() != wait_policy::spin; }
 
     // Read by the pass from its body: whether copying an element out is
     // the same as moving it, which is what wtc::queue's pops do. It returns
@@ -121,21 +130,33 @@ struct lifted {
     }
 
     [[clang::annotate("wtc_queue_push"), clang::annotate("wtc_lifted_push_move")]]
-    static void push(C* at, T&& v) { get(at)->push(std::move(v)); }
+    static void push(C* at, T&& v) {
+        Q* q = get(at);
+        const rt::order_push order(wakes(q));
+        q->push(std::move(v));
+    }
 
     // A class that copies its element in. Instantiated with the rest for
     // every C, also for an element that cannot be copied, whose class
     // never copies it in and never calls this.
     [[clang::annotate("wtc_queue_push"), clang::annotate("wtc_lifted_push_copy")]]
     static void push_copy(C* at, const T& v) {
-        if constexpr (Copies && std::is_copy_constructible_v<T>) get(at)->push(v);
-        else std::abort();
+        if constexpr (Copies && std::is_copy_constructible_v<T>) {
+            Q* q = get(at);
+            const rt::order_push order(wakes(q));
+            q->push(v);
+        } else {
+            std::abort();
+        }
     }
 
     // The element is moved out. Used for a class that copies it out only
     // when copy_ok(), where the two are the same.
     [[clang::annotate("wtc_queue_try_pop_into"), clang::annotate("wtc_lifted_try_pop_move")]]
-    static bool try_pop(C* at, T& out) { return pop_then_assign(out, [&](T& o) { return get(at)->try_pop(o); }); }
+    static bool try_pop(C* at, T& out) {
+        const rt::order_look order;
+        return pop_then_assign(out, [&](T& o) { return get(at)->try_pop(o); });
+    }
 
     // The original's "wait until not empty [or stopped]; take the front":
     // an element, after waiting for as long as there is none; false only
@@ -144,6 +165,7 @@ struct lifted {
     // false" after a wait for "not empty or stopped".
     [[clang::annotate("wtc_queue_pop_wait"), clang::annotate("wtc_lifted_pop_wait_move")]]
     static bool pop_wait(C* at, T& out) {
+        const rt::order_look order;
         return pop_then_assign(out, [&](T& o) {
             Q* q = get(at);
             if (q->try_pop(o)) return true;
@@ -154,7 +176,10 @@ struct lifted {
 
     // The original's "set the stop flag under the mutex, wake every waiter".
     [[clang::annotate("wtc_lifted_close")]]
-    static void close(C* at) { get(at)->close(); }
+    static void close(C* at) {
+        const rt::order_push order(/*fenced=*/true);  // waiter::close
+        get(at)->close();
+    }
 };
 
 // The same for a class whose container is a bounded ring (spdlog's
@@ -192,6 +217,7 @@ struct lifted_bounded {
     // pass never calls them (the class pushed by moving).
     template <class F>
     static void copy(C* at, const T& v, F&& f) {
+        const rt::order_look order;
         if constexpr (Copies && std::is_copy_constructible_v<T>) f(get(at), v);
         else (void)at, (void)v, (void)f, std::abort();
     }
@@ -215,7 +241,10 @@ struct lifted_bounded {
 
     [[clang::annotate("wtc_queue_push_wait"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_push_wait_move")]]
-    static void push_wait(C* at, T&& v) { get(at)->push_wait(std::move(v)); }
+    static void push_wait(C* at, T&& v) {
+        const rt::order_look order;
+        get(at)->push_wait(std::move(v));
+    }
 
     [[clang::annotate("wtc_queue_push_wait"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_push_wait_copy")]]
@@ -223,7 +252,10 @@ struct lifted_bounded {
 
     [[clang::annotate("wtc_queue_try_push"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_try_push_move")]]
-    static bool try_push(C* at, T&& v) { return get(at)->try_push(std::move(v)); }
+    static bool try_push(C* at, T&& v) {
+        const rt::order_look order;
+        return get(at)->try_push(std::move(v));
+    }
 
     [[clang::annotate("wtc_queue_try_push"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_try_push_copy")]]
@@ -235,7 +267,10 @@ struct lifted_bounded {
 
     [[clang::annotate("wtc_queue_push_overrun"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_push_overrun_move")]]
-    static void push_overrun(C* at, T&& v) { get(at)->push_overrun(std::move(v)); }
+    static void push_overrun(C* at, T&& v) {
+        const rt::order_look order;
+        get(at)->push_overrun(std::move(v));
+    }
 
     [[clang::annotate("wtc_queue_push_overrun"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_push_overrun_copy")]]
@@ -243,7 +278,10 @@ struct lifted_bounded {
 
     [[clang::annotate("wtc_queue_push"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_push_overrun_unreachable_move")]]
-    static void push_overrun_unreachable(C* at, T&& v) { get(at)->push_overrun(std::move(v)); }
+    static void push_overrun_unreachable(C* at, T&& v) {
+        const rt::order_look order;
+        get(at)->push_overrun(std::move(v));
+    }
 
     [[clang::annotate("wtc_queue_push"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_push_overrun_unreachable_copy")]]
@@ -254,6 +292,7 @@ struct lifted_bounded {
     [[clang::annotate("wtc_queue_try_pop_into"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_try_pop_move")]]
     static bool try_pop(C* at, T& out) {
+        const rt::order_look order;
         const rt::hazard::inside popping(get(at));
         return get(at)->try_pop(out);
     }
@@ -261,6 +300,7 @@ struct lifted_bounded {
     [[clang::annotate("wtc_queue_pop_wait"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_pop_wait_move")]]
     static bool pop_wait(C* at, T& out) {
+        const rt::order_look order;
         const rt::hazard::inside popping(get(at));
         return get(at)->pop_wait(out);
     }
@@ -269,6 +309,7 @@ struct lifted_bounded {
     [[clang::annotate("wtc_queue_pop_wait_for"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_pop_wait_for_ns")]]
     static bool pop_wait_for_ns(C* at, T& out, std::chrono::nanoseconds d) {
+        const rt::order_look order;
         const rt::hazard::inside popping(get(at));
         return get(at)->pop_wait_for(out, d);
     }
@@ -276,6 +317,7 @@ struct lifted_bounded {
     [[clang::annotate("wtc_queue_pop_wait_for"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_pop_wait_for_us")]]
     static bool pop_wait_for_us(C* at, T& out, std::chrono::microseconds d) {
+        const rt::order_look order;
         const rt::hazard::inside popping(get(at));
         return get(at)->pop_wait_for(out, d);
     }
@@ -283,6 +325,7 @@ struct lifted_bounded {
     [[clang::annotate("wtc_queue_pop_wait_for"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_pop_wait_for_ms")]]
     static bool pop_wait_for_ms(C* at, T& out, std::chrono::milliseconds d) {
+        const rt::order_look order;
         const rt::hazard::inside popping(get(at));
         return get(at)->pop_wait_for(out, d);
     }
@@ -290,21 +333,34 @@ struct lifted_bounded {
     [[clang::annotate("wtc_queue_pop_wait_for"), clang::annotate("wtc_queue_bounded"),
       clang::annotate("wtc_lifted_pop_wait_for_s")]]
     static bool pop_wait_for_s(C* at, T& out, std::chrono::seconds d) {
+        const rt::order_look order;
         const rt::hazard::inside popping(get(at));
         return get(at)->pop_wait_for(out, d);
     }
 
     [[clang::annotate("wtc_lifted_close")]]
-    static void close(C* at) { get(at)->close(); }
+    static void close(C* at) {
+        const rt::order_push order(/*fenced=*/true);  // waiter::close
+        get(at)->close();
+    }
 
     [[clang::annotate("wtc_lifted_size")]]
-    static std::size_t size(C* at) { return get(at)->size(); }
+    static std::size_t size(C* at) {
+        const rt::order_look order;
+        return get(at)->size();
+    }
 
     [[clang::annotate("wtc_lifted_overrun_counter")]]
-    static std::size_t overrun_counter(C* at) { return get(at)->overrun_counter(); }
+    static std::size_t overrun_counter(C* at) {
+        const rt::order_look order;
+        return get(at)->overrun_counter();
+    }
 
     [[clang::annotate("wtc_lifted_reset_overrun_counter")]]
-    static void reset_overrun_counter(C* at) { get(at)->reset_overrun_counter(); }
+    static void reset_overrun_counter(C* at) {
+        const rt::order_push order;
+        get(at)->reset_overrun_counter();
+    }
 };
 
 // The wait of a lifted wait, chosen when the class is built
@@ -387,10 +443,16 @@ struct lifted_wait {
     static void destroy(std::condition_variable* at) { delete get(at); }
 
     // The wait's lock, built without taking the mutex: the lock object
-    // stays, and its destructor finds nothing to unlock.
+    // stays, and its destructor finds nothing to unlock. The waiting section
+    // begins here and ends in end, and keeps between them the order the
+    // mutex gave it against the sections that still take it
+    // (runtime/mutex_order.hpp): taking a mutex and giving it up are each a
+    // full barrier on x86-64. Elsewhere they need not be, and the order of
+    // those sections is not claimed (docs/lifting.md).
     [[clang::annotate("wtc_lifted_wait_defer")]]
     static void defer(std::unique_lock<std::mutex>* lock, std::mutex* m) {
         ::new (static_cast<void*>(lock)) std::unique_lock<std::mutex>(*m, std::defer_lock);
+        rt::full_fence();
     }
 
     [[clang::annotate("wtc_lifted_wait_begin")]]
@@ -400,7 +462,10 @@ struct lifted_wait {
     static void step(std::condition_variable* at, state* st) { get(at)->step(*st); }
 
     [[clang::annotate("wtc_lifted_wait_end")]]
-    static void end(std::condition_variable* at, state* st) { get(at)->end(*st); }
+    static void end(std::condition_variable* at, state* st) {
+        get(at)->end(*st);
+        rt::full_fence_elsewhere();
+    }
 
     [[clang::annotate("wtc_lifted_notify_one")]]
     static void notify_one(std::condition_variable* at) { get(at)->notify(1); }

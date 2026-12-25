@@ -350,6 +350,22 @@ target_link_libraries(lifted_policy_test PRIVATE wtc_rt_flags)
 target_compile_options(lifted_policy_test PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-attributes>)
 add_test(NAME lifted_policy COMMAND lifted_policy_test)
 
+# The order a lifted queue keeps with the rest of the program, between two
+# queues and between a queue and a flag, on every tag; and the same without
+# the barriers that keep it, which must be caught (mutex_order_test.cpp).
+add_executable(mutex_order_test mutex_order_test.cpp ../../shim/c_queue.cpp)
+target_link_libraries(mutex_order_test PRIVATE wtc_rt_flags)
+target_compile_options(mutex_order_test PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-attributes>)
+add_test(NAME mutex_order COMMAND mutex_order_test 100000)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64" AND NOT WTC_RT_SANITIZE)
+  add_executable(mutex_order_none mutex_order_test.cpp ../../shim/c_queue.cpp)
+  target_link_libraries(mutex_order_none PRIVATE wtc_rt_flags)
+  target_compile_options(mutex_order_none PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-attributes>)
+  target_compile_definitions(mutex_order_none PRIVATE WTC_TEST_NO_MUTEX_ORDER=1)
+  add_test(NAME mutex_order_none_is_caught COMMAND mutex_order_none 500000 expect)
+  set_tests_properties(mutex_order_none_is_caught PROPERTIES RUN_SERIAL TRUE)
+endif()
+
 add_executable(waiter_loop_drop_wakeups waiter_loop_test.cpp)
 target_link_libraries(waiter_loop_drop_wakeups PRIVATE wtc_rt_flags)
 target_compile_options(waiter_loop_drop_wakeups PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-attributes>)

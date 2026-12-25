@@ -184,3 +184,24 @@ lifted program cannot rely on them: a consumer woken by `notify_one`
 takes the element that woke it, and nothing else gets there first. Here
 a consumer that never slept can take it, and the one woken goes back to
 sleep. Which consumer takes an element was never part of the contract.
+
+## Update, 26 Dec 2026: what a lifted queue owes beyond this contract
+
+The contract was drawn for programs written against `wtc::queue`, and was
+then applied to the queues a program writes itself under a mutex and
+`--lift` replaces. There it is too little: such a program is correct by the
+C++ standard, and may use an empty pop as a signal, or two queues, or a flag
+beside one. So `wtc::lifted`, `wtc::lifted_bounded` and the lifted C queues
+promise more than the operations they are raised to: two operations on one
+queue are ordered whatever they answer, and so is what their threads do
+before and after (`docs/lifting.md`, "The order the mutex gave";
+`runtime/mutex_order.hpp`). The operations of the dialect promise what they
+did, and a pass that replaces a call of a lifted queue's function by another
+must keep the barriers that are in it.
+
+For `wtc::queue` nothing changes. "Linearisable" above is a word about one
+queue: two linearisable queues used together may give answers no order of all
+the operations explains (`docs/correctness.md`, after Definition 2).
+Whether the implementations for one producer should have the barrier by
+default, which the general-purpose push has on x86-64 without promising it,
+is open.
