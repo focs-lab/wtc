@@ -229,7 +229,7 @@ public:
     // is the queue's non-blocking pop, called by this thread only.
     template <class TryPop>
     bool wait(TryPop&& try_pop) {
-        return wait_until(try_pop, /*limited=*/false, 0);
+        return wait_until(try_pop, /*limited=*/false, 0, {});
     }
 
     // The same with a time limit: false also when the limit passes with the
@@ -239,9 +239,9 @@ public:
     bool wait_for(TryPop&& try_pop, std::chrono::nanoseconds limit) {
         if (try_pop()) return true;
         if (limit.count() <= 0) return false;
-        if (static_cast<std::uint64_t>(limit.count()) > kForeverNs) return wait_until(try_pop, false, 0);
+        if (static_cast<std::uint64_t>(limit.count()) > kForeverNs) return wait_until(try_pop, false, 0, {});
         const std::uint64_t until = ticks() + to_ticks(static_cast<std::uint64_t>(limit.count()));
-        return wait_until(try_pop, /*limited=*/true, until);
+        return wait_until(try_pop, /*limited=*/true, until, std::chrono::steady_clock::now() + limit);
     }
 
     // After every publish, with the number of elements it made visible: wakes
@@ -402,8 +402,19 @@ private:
 #endif
     }
 
+    // Whether the time is up. It is kept in ticks, whose rate was measured in
+    // some microseconds; the clock has the last word, so that a wait never
+    // ends early by what that measurement was out.
+    static bool time_is_up(std::uint64_t& until, std::uint64_t now, std::chrono::steady_clock::time_point deadline) {
+        if (!passed(until, now)) return false;
+        const auto left = deadline - std::chrono::steady_clock::now();
+        if (left.count() <= 0) return true;
+        until = now + to_ticks(static_cast<std::uint64_t>(std::chrono::nanoseconds(left).count()));
+        return false;
+    }
+
     template <class TryPop>
-    bool wait_until(TryPop& try_pop, bool limited, std::uint64_t until) {
+    bool wait_until(TryPop& try_pop, bool limited, std::uint64_t until, std::chrono::steady_clock::time_point deadline) {
         // Spin: poll with a pause between looks for the budget, then, for a
         // spin waiter, yield between looks for as long as it takes.
         if (policy_ != wait_policy::park) {
@@ -417,7 +428,7 @@ private:
                 if (try_pop()) return true;
                 if (was_closed) return false;
                 const std::uint64_t now = ticks();
-                if (limited && passed(until, now)) return false;
+                if (limited && time_is_up(until, now, deadline)) return false;
                 if (now - start < budget) {
                     relax();
                 } else if (policy_ == wait_policy::spin || now - start < to_ticks(yield_ns_)) {
@@ -435,7 +446,7 @@ private:
             std::uint64_t left_ns = 0;
             if (limited) {
                 const std::uint64_t now = ticks();
-                if (passed(until, now)) return false;
+                if (time_is_up(until, now, deadline)) return false;
                 left_ns = to_ns(until - now);
                 if (left_ns == 0) left_ns = 1;
             }
