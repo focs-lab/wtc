@@ -738,7 +738,33 @@ void Report::findPoints(const llvm::DenseSet<Operation *> &all) {
     }
 }
 
-// The memory an address names, as it is spelled: a variable, and the members
+// Whether the program ends right after, come what may: what an assertion says
+// before exit().
+static bool lastWords(Operation *op) {
+    auto leaves = [](Operation *o) {
+        return o->walk([](Operation *x) {
+                     return isa<cir::ReturnOp, cir::GotoOp, cir::BreakOp, cir::ContinueOp, cir::ThrowOp>(x) ? WalkResult::interrupt() : WalkResult::advance();
+                 }).wasInterrupted();
+    };
+    for (; op && !isa<cir::FuncOp>(op); op = op->getParentOp()) {
+        if (leaves(op)) return false;
+        for (Operation *o = op->getNextNode(); o && !leaves(o); o = o->getNextNode())
+            if (auto c = dyn_cast<cir::CallOp>(o))
+                if (cir::FuncOp g = lookupCallee(c); g && (g.getSymName() == "exit" || g.getSymName() == "abort")) return true;
+    }
+    return false;
+}
+
+// A loop that lets time pass, by the processor's clock or a pause: perhaps
+// till what another thread writes to a plain variable is seen.
+static bool passesTime(Operation *loop) {
+    return loop->walk([](cir::LLVMIntrinsicCallOp in) {
+                   const StringRef n = in.getIntrinsicName();
+                   return n.contains("pause") || n.contains("rdtsc") || n.contains("fence") || n.contains("clflush") ? WalkResult::interrupt()
+                                                                                                                       : WalkResult::advance();
+               }).wasInterrupted();
+}
+
 // A pop that waits for an element would wait on the producer's thread.
 void Report::waitingPop() {
     llvm::SmallVector<cir::CallOp> takes;
@@ -748,11 +774,18 @@ void Report::waitingPop() {
         if (auto call = dyn_cast<cir::CallOp>(op)) takes.push_back(call);
     const std::string why = "what its consumer does to the queue has a loop in it, and may wait there for an element";
     for (cir::CallOp call : takes)
-        for (cir::FuncOp g : pf.targets(call))
-            for (Operation *f : pf.from(g)) {
+        for (cir::FuncOp g : pf.targets(call)) {
+            llvm::SetVector<Operation *> fs;
+            fs.insert(g);
+            for (size_t i = 0; i < fs.size(); ++i)
+                fs[i]->walk([&](cir::CallOp c) {
+                    for (cir::FuncOp t : pf.targets(c))
+                        if (!isSystemFunction(t) || !lastWords(c)) fs.insert(t);
+                });
+            for (Operation *f : fs) {
                 if (!jumpsOnce(f)) refuse(why, f);
                 f->walk([&](Operation *op) {
-                    if (goesRound(op) && !WaitLoops::ends(op)) refuse(why, op);
+                    if (goesRound(op) && (waiting.hears(op) || passesTime(op)) && !WaitLoops::ends(op)) refuse(why, op);
                     auto c = dyn_cast<cir::CallOp>(op);
                     cir::FuncOp to = c ? lookupCallee(c) : cir::FuncOp();
                     if (!to) return;
@@ -763,10 +796,12 @@ void Report::waitingPop() {
                     if (n.starts_with("pthread_mutex_") || n.starts_with("pthread_spin_")) return;
                     if (auto b = externalBlocking(to);
                         b && (b->kind == BlockingKind::Waits || b->kind == BlockingKind::Sleeps ||
-                              b->kind == BlockingKind::InputOutput))
+                              b->kind == BlockingKind::InputOutput) &&
+                        !(b->kind == BlockingKind::InputOutput && n != "read" && lastWords(op)))
                         refuse("what its consumer does to the queue may wait there: it " + b->what, op);
                 });
             }
+        }
     // It must say somehow that there is nothing. A wtc::queue's does.
     if (llvm::any_of(q.pops, [](const FusionAccess &a) { return isa<QueuePopOp>(a.op); })) return;
     for (cir::CallOp call : takes)

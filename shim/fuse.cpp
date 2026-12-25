@@ -32,6 +32,8 @@
 #include <poll.h>
 #include <sys/epoll.h>
 #include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
 
 // std::thread::_State, which is private: what a thread runs, and how it is
 // destroyed, in the order of its virtual functions. Not in the unnamed
@@ -99,6 +101,9 @@ void owns(int by) {
 bool rest(bool longer) {
     auto* c = current();
     return c && c->rest(longer);
+}
+void beforeInput() {
+    if (auto* c = current()) c->beforeInput();
 }
 void round() {
     if (auto* c = current()) c->round();
@@ -278,6 +283,21 @@ int wtc_fuse_epoll_wait(int d, epoll_event* e, int n, int ms) { return rest(ms !
 int wtc_fuse_epoll_pwait(int d, epoll_event* e, int n, int ms, const sigset_t* s) {
     return rest(ms != 0), epoll_pwait(d, e, n, ms, s);
 }
+// These wait for as long as nothing comes.
+ssize_t wtc_fuse_read(int d, void* b, size_t n) { return beforeInput(), read(d, b, n); }
+ssize_t wtc_fuse_readv(int d, const iovec* v, int n) { return beforeInput(), readv(d, v, n); }
+ssize_t wtc_fuse_recv(int d, void* b, size_t n, int f) { return beforeInput(), recv(d, b, n, f); }
+ssize_t wtc_fuse_recvfrom(int d, void* b, size_t n, int f, sockaddr* a, socklen_t* l) { return beforeInput(), recvfrom(d, b, n, f, a, l); }
+ssize_t wtc_fuse_recvmsg(int d, msghdr* m, int f) { return beforeInput(), recvmsg(d, m, f); }
+int wtc_fuse_accept(int d, sockaddr* a, socklen_t* l) { return beforeInput(), accept(d, a, l); }
+int wtc_fuse_accept4(int d, sockaddr* a, socklen_t* l, int f) { return beforeInput(), accept4(d, a, l, f); }
+char* wtc_fuse_fgets(char* b, int n, FILE* f) { return beforeInput(), fgets(b, n, f); }
+ssize_t wtc_fuse_getline(char** b, size_t* n, FILE* f) { return beforeInput(), getline(b, n, f); }
+size_t wtc_fuse_fread(void* b, size_t s, size_t n, FILE* f) { return beforeInput(), fread(b, s, n, f); }
+int wtc_fuse_fgetc(FILE* f) { return beforeInput(), fgetc(f); }
+int wtc_fuse_getc(FILE* f) { return beforeInput(), getc(f); }
+int wtc_fuse_getchar() { return beforeInput(), getchar(); }
+
 int wtc_fuse_sched_getscheduler(pid_t t) { return sched_getscheduler(t ? t : id()); }
 int wtc_fuse_sched_getparam(pid_t t, sched_param* p) { return sched_getparam(t ? t : id(), p); }
 

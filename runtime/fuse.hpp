@@ -224,7 +224,7 @@ public:
             if (now - arrived_ > kFew) yielded_ = true;
             else if (now != arrived_ && idle_ && looked_ == now) leaves_ = true;
         }
-        if (yielded_ || leaves_ || (!visiting_ && idle_) || asked_ >= kAsks || ++points_ > kMost ||
+        if (yielded_ || leaves_ || (!visiting_ && idle_ && (pop || !popped_ || asides_)) || asked_ >= kAsks || ++points_ > kMost ||
             ((idle_ || asked_) && since(visiting_ ? kVisit : kBrief))) {
             // A pop that tries for long before it says that there is nothing:
             // each push would pay for that. Two threads are better then.
@@ -269,6 +269,12 @@ public:
         return true;
     }
 
+    // Before a call that waits for what comes from outside, which may be what
+    // its producer sends after the push. Having found an element it goes on.
+    void beforeInput() {
+        if (idle_ && inside() && !visiting_) rest(true);
+    }
+
     // What that came to.
     // An element that is looked at and stays is no progress yet.
     enum Found : int { kNothing = 0, kSomething = 1, kUnsaid = 2, kStays = 3 };
@@ -276,13 +282,19 @@ public:
         if (!inside() || queue_ != queue) return;
         if (what == kNothing) {
             idle_ = true;
+            // One look more, how many there are say, belongs to that: it has
+            // work of its own after it perhaps, and is through with its round
+            // only when it takes again. Not where it calls code that is not
+            // read, and may wait in there.
+            if (pop) popped_ = !stays_, asides_ = 0;
+            else ++asides_;
             if (asked_at_) drags_ = __builtin_ia32_rdtsc() - asked_at_ > kDrags ? drags_ + 1 : 0;
             return;
         }
         if (pop && what != kStays) took_ = true;
         if (what == kStays) idle_ = false;
         if (what == kSomething) {
-            idle_ = false;
+            idle_ = popped_ = false, asides_ = 0;
             asked_ = 0;
             since_ = 0;
         } else if (!visiting_) {
@@ -373,7 +385,7 @@ private:
         due_ = false;
         seen_.store(known, std::memory_order_seq_cst);
         leave();
-        idle_ = false;
+        idle_ = popped_ = false, asides_ = 0;
         asked_ = points_ = 0;
         since_ = 0;
     }
@@ -569,6 +581,8 @@ private:
     std::uint64_t since_ = 0;          // when it first found nothing
     unsigned points_ = 0, asked_ = 0;  // since it was entered; questions since it last found something
     bool idle_ = false;                // it found nothing last
+    bool popped_ = false;              // and that was a pop's answer
+    unsigned asides_ = 0;              // looks since, that found nothing either
     bool visiting_ = false;            // on its own thread
     unsigned drags_ = 0, turn_ = 0;  // questions that took long and found nothing, in a row
     std::uint64_t asked_at_ = 0;

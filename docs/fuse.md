@@ -68,8 +68,10 @@ So a wait that is in the consumer's own code costs some milliseconds and no
 more. Not helped, only told of:
 
 - a consumer that waits while it holds a lock that knows its owner;
-- a consumer that waits inside a library (a `read` of a pipe), or by a
-  `longjmp` back;
+- a consumer that waits inside a library or another object file. Ahead of
+  `read`, `recv`, `accept`, `fgets` and the like it goes to its own thread if
+  it has found nothing; ahead of others, a stream's `>>` say, it does not;
+- one that waits by a `longjmp` back;
 - any consumer in a program that is linked with other libraries or objects
   than the C and C++ ones: their code may keep things of the thread it was
   called on, so the consumer is not moved;
@@ -86,6 +88,9 @@ The gain is the crossing; the price is that the producer does both jobs. So
 it is for a consumer that is rarely busy. Nothing here decides that: build
 both and measure. Two attempts to switch between the two forms by load were
 worse than either form too often, and were dropped.
+
+Work that the consumer does when it has found nothing is done within the push
+as well, and its producer waits for that.
 
 An element that comes while the consumer's own thread is at it, once a
 millisecond at most, crosses as before.
