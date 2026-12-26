@@ -16,6 +16,8 @@
 //   wtc_fuse_stays(which)         the consumer is never asked to change threads
 //   wtc_fuse_go                   in a round of a loop that may be a wait, once
 //                                 wtc_fuse_wanted is set
+//   wtc_fuse_deep                 as a function begins that may be a wait by
+//                                 calling itself: whether the stack will do
 //   wtc_fuse_outside              ahead of a call of a library's that may wait:
 //                                 the consumer makes it on its own thread
 //   wtc_fuse_guard(1), (-1)       around what the consumer does to queues of
@@ -216,6 +218,9 @@ void wtc_fuse_found(int pop, const void* queue, int what) {
 }
 void wtc_fuse_stays(int which) { consumers[which].stay(); }
 void wtc_fuse_go() { round(); }
+void wtc_fuse_deep() {
+    if (auto* c = current()) c->deep();
+}
 void wtc_fuse_outside() { go(); }
 void wtc_fuse_guard(int by) {
     if (auto* c = current()) c->guard(by);

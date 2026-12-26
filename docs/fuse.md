@@ -283,9 +283,12 @@ And what differs:
   one the thread is started with, so what is refused above is not found in it;
 - the processor time of the consumer's thread is not the consumer's, and a
   thread the consumer starts inherits the processors its producer may use;
-- the stack is 8 MB, whatever the thread's was. x86-64 Linux with libstdc++
-  only; eight consumers in a program at most. AddressSanitizer is not told of the
-  stacks; ThreadSanitizer is.
+- the stack is 16 MB, whatever the thread's was: a consumer that calls itself
+  leaves its producer's thread when half of it is taken, and past that sleeps
+  50 us at each call or more, on its own thread, so that a wait does not use up
+  the rest. x86-64 Linux with
+  libstdc++ only; eight consumers in a program at most. AddressSanitizer is not
+  told of the stacks; ThreadSanitizer is.
 
 ## Tried on
 
