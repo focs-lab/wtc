@@ -16,9 +16,11 @@
 //   wtc_fuse_stays(which)         the consumer is never asked to change threads
 //   wtc_fuse_go                   in a round of a loop that may be a wait, once
 //                                 wtc_fuse_wanted is set
+//   wtc_fuse_outside              ahead of a call of a library's that may wait:
+//                                 the consumer makes it on its own thread
 //   wtc_fuse_guard(1), (-1)       around what the consumer does to queues of
 //                                 WTC's own: it stays on its thread
-//   wtc_fuse_mutex_..., rwlock_..., spin_..., mtx_..., static_..., flock, lockf
+//   wtc_fuse_mutex_..., rwlock_..., spin_..., mtx_..., static_...
 //                                 locks, all counted: nobody with one in his
 //                                 hands runs his consumer. The consumer takes
 //                                 one that knows its owner on its own thread,
@@ -34,7 +36,6 @@
 #include <err.h>
 #include <poll.h>
 #include <sys/epoll.h>
-#include <sys/file.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -107,9 +108,6 @@ bool rest(bool longer) {
     auto* c = current();
     return c && c->rest(longer);
 }
-void beforeInput() {
-    if (auto* c = current()) c->beforeInput(true);
-}
 // Of a descriptor it can be asked whether something has come: a consumer that
 // reads one byte for each element, as from a semaphore, waits as well when it
 // has found the last.
@@ -120,7 +118,7 @@ void beforeInput(int d) {
     pollfd f{d, POLLIN, 0};
     const bool waits = poll(&f, 1, 0) == 0;
     errno = error;
-    c->beforeInput(waits, true);
+    c->beforeInput(waits);
 }
 void round() {
     if (auto* c = current()) c->round();
@@ -218,6 +216,7 @@ void wtc_fuse_found(int pop, const void* queue, int what) {
 }
 void wtc_fuse_stays(int which) { consumers[which].stay(); }
 void wtc_fuse_go() { round(); }
+void wtc_fuse_outside() { go(); }
 void wtc_fuse_guard(int by) {
     if (auto* c = current()) c->guard(by);
 }
@@ -275,10 +274,6 @@ WTC_FUSE_RWLOCK(rdlock)
 WTC_FUSE_RWLOCK(wrlock)
 #undef WTC_FUSE_RWLOCK
 int wtc_fuse_rwlock_unlock(pthread_rwlock_t* l) { return leaves(pthread_rwlock_unlock(l)); }
-
-// A file's, which no thread owns, and which may be waited for.
-int wtc_fuse_flock(int d, int how) { return go(), flock(d, how); }
-int wtc_fuse_lockf(int d, int how, off_t n) { return go(), lockf(d, how, n); }
 
 // A static of a function's: who comes while another makes it waits for him.
 int wtc_fuse_static_acquire(__cxxabiv1::__guard* g) {
@@ -356,14 +351,6 @@ ssize_t wtc_fuse_recvfrom(int d, void* b, size_t n, int f, sockaddr* a, socklen_
 ssize_t wtc_fuse_recvmsg(int d, msghdr* m, int f) { return beforeInput(d), recvmsg(d, m, f); }
 int wtc_fuse_accept(int d, sockaddr* a, socklen_t* l) { return beforeInput(d), accept(d, a, l); }
 int wtc_fuse_accept4(int d, sockaddr* a, socklen_t* l, int f) { return beforeInput(d), accept4(d, a, l, f); }
-char* wtc_fuse_fgets(char* b, int n, FILE* f) { return beforeInput(), fgets(b, n, f); }
-ssize_t wtc_fuse_getline(char** b, size_t* n, FILE* f) { return beforeInput(), getline(b, n, f); }
-size_t wtc_fuse_fread(void* b, size_t s, size_t n, FILE* f) { return beforeInput(), fread(b, s, n, f); }
-// What getline() is with optimisation, in glibc's headers.
-ssize_t wtc_fuse_getdelim(char** b, size_t* n, int c, FILE* f) { return beforeInput(), getdelim(b, n, c, f); }
-int wtc_fuse_fgetc(FILE* f) { return beforeInput(), fgetc(f); }
-int wtc_fuse_getc(FILE* f) { return beforeInput(), getc(f); }
-int wtc_fuse_getchar() { return beforeInput(), getchar(); }
 
 int wtc_fuse_sched_getscheduler(pid_t t) { return sched_getscheduler(t ? t : id()); }
 int wtc_fuse_sched_getparam(pid_t t, sched_param* p) { return sched_getparam(t ? t : id(), p); }

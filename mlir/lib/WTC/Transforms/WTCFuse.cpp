@@ -16,12 +16,15 @@
 // which passes on what is not the consumer's. Nothing else changes.
 
 #include "WTC/Transforms/FusionReport.h"
+#include "WTC/Transforms/LibraryModels.h"
 #include "WTC/Transforms/Passes.h"
 #include "WTC/Transforms/Utils.h"
 #include "WTC/WTCAttrs.h"
 #include "WTC/WTCOps.h"
 
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
+
+#include "llvm/Demangle/Demangle.h"
 
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -43,14 +46,6 @@ constexpr std::pair<llvm::StringLiteral, llvm::StringLiteral> kRenamed[] = {
     {"recvmsg", "wtc_fuse_recvmsg"},
     {"accept", "wtc_fuse_accept"},
     {"accept4", "wtc_fuse_accept4"},
-    {"fgets", "wtc_fuse_fgets"},
-    {"getline", "wtc_fuse_getline"},
-    {"getdelim", "wtc_fuse_getdelim"},
-    {"__getdelim", "wtc_fuse_getdelim"},
-    {"fread", "wtc_fuse_fread"},
-    {"fgetc", "wtc_fuse_fgetc"},
-    {"getc", "wtc_fuse_getc"},
-    {"getchar", "wtc_fuse_getchar"},
     {"quick_exit", "wtc_fuse_quick_exit"},
     {"err", "wtc_fuse_err"},
     {"errx", "wtc_fuse_errx"},
@@ -77,8 +72,6 @@ constexpr std::pair<llvm::StringLiteral, llvm::StringLiteral> kRenamed[] = {
     {"mtx_timedlock", "wtc_fuse_mtx_timedlock"},
     {"mtx_trylock", "wtc_fuse_mtx_trylock"},
     {"mtx_unlock", "wtc_fuse_mtx_unlock"},
-    {"flock", "wtc_fuse_flock"},
-    {"lockf", "wtc_fuse_lockf"},
     {"__cxa_guard_acquire", "wtc_fuse_static_acquire"},
     {"__cxa_guard_release", "wtc_fuse_static_release"},
     {"__cxa_guard_abort", "wtc_fuse_static_abort"},
@@ -98,6 +91,115 @@ constexpr std::pair<llvm::StringLiteral, llvm::StringLiteral> kRenamed[] = {
     {"sched_getscheduler", "wtc_fuse_sched_getscheduler"},
     {"sched_getparam", "wtc_fuse_sched_getparam"},
 };
+
+// Whether that is a function of the C++ library's that waits for nobody. A
+// stream may read from a pipe, and be opened, by its constructor too, where
+// nobody is at the other end yet.
+bool cxxDoesNotWait(StringRef n) {
+    static constexpr StringRef waits[] = {"wait", "join", "sleep", "futex", "basic_filebuf", "basic_ifstream", "basic_ofstream", "basic_fstream", "lsEPSt15basic_streambuf",
+                                          "__basic_fileIcE4open", "__basic_fileIcE6xsgetn"};
+    // To make a file's buffer and to close it opens nothing.
+    if (n.starts_with("_ZNSt13basic_filebuf") && (n.contains("EEC") || n.contains("EED") || n.contains("EE5close"))) return true;
+    if (llvm::any_of(waits, [&](StringRef w) { return n.contains(w); })) return false;
+    // new and delete; what throws; the nodes of a tree; hashes and numbers.
+    static constexpr StringRef parts[] = {"__throw_", "_Rb_tree_", "_Hash_bytes", "_Fnv_hash_bytes", "to_chars", "from_chars",
+                                          "_exception", "terminate", "new_handler"};
+    if (n.starts_with("_Zn") || n.starts_with("_Zd") || (n.starts_with("_ZSt") && llvm::any_of(parts, [&](StringRef p) { return n.contains(p); })))
+        return true;
+    // Output, strings, allocators, and the namespaces of the runtime.
+    static constexpr StringRef begins[] = {"_ZStls", "_ZSt16__ostream_insert", "_ZSt4endl", "_ZSt4ends", "_ZSt5flush", "_ZNSo", "_ZNKSo",
+                                           "_ZNSs",  "_ZNKSs", "_ZNSa", "_ZNKSa", "_ZN10__cxxabiv1", "_ZNK10__cxxabiv1", "_ZN9__gnu_cxx"};
+    if (llvm::any_of(begins, [&](StringRef b) { return n.starts_with(b); })) return true;
+    if (!n.consume_front("_ZNSt") && !n.consume_front("_ZNKSt")) return false;
+    n.consume_front("7__cxx11");
+    static constexpr StringRef classes[] = {
+        "12basic_string", "18basic_stringstream", "19basic_ostringstream", "19basic_istringstream", "15basic_stringbuf", "13basic_ostream",
+        "6locale", "8ios_base", "9basic_ios", "12__basic_file", "8__detail", "15__exception_ptr", "6chrono", "3_V2", "6thread", "18condition_variable",
+        "9exception", "13runtime_error", "11logic_error", "12out_of_range", "16invalid_argument", "12length_error", "12domain_error",
+        "11range_error", "14overflow_error", "15underflow_error", "12system_error", "9bad_alloc", "20bad_array_new_length", "8bad_cast",
+        "10bad_typeid", "13bad_exception", "17bad_function_call", "12bad_weak_ptr"};
+    return llvm::any_of(classes, [&](StringRef c) { return n.starts_with(c); });
+}
+
+// The consumer makes a call of a library's that may wait on its own thread, for
+// its producer may be who ends the wait. The wait is seldom written on the
+// tin, so it is the ones that do not wait that are named: a name left out costs
+// the gain, not the program. Output counts as one of them. What the program
+// links besides is not judged here (docs/fuse.md).
+bool mayWait(cir::CallOp call, cir::FuncOp f) {
+    StringRef n = f.getSymName();
+    if ((!f.getBody().empty() && !cir::isAvailableExternallyLinkage(f.getLinkage())) || !certainlyLibrary(f)) return false;
+    if (n.starts_with("_Z")) return !cxxDoesNotWait(n);
+    // The headers' other names of a function: checked, by a standard, for
+    // files of any size.
+    if (n.consume_front("__")) {
+        n.consume_front("isoc99_") || n.consume_front("isoc23_");
+        n.consume_back("_chk");
+    }
+    n.consume_back("64");
+    if (n == "fcntl") {
+        // Only F_SETLKW and F_OFD_SETLKW do.
+        Value how = call.getArgOperands().size() > 1 ? call.getArgOperands()[1] : Value();
+        while (auto c = how ? how.getDefiningOp<cir::CastOp>() : cir::CastOp()) how = c.getSrc();
+        auto c = how ? how.getDefiningOp<cir::ConstantOp>() : cir::ConstantOp();
+        auto k = c ? dyn_cast<cir::IntAttr>(c.getValue()) : cir::IntAttr();
+        return !k || k.getSInt() == 7 || k.getSInt() == 38;
+    }
+    static constexpr StringRef waits[] = {"wait", "join", "scanf", "sleep", "pause", "suspend"};
+    if (n != "sscanf" && n != "vsscanf" && llvm::any_of(waits, [&](StringRef w) { return n.contains(w); })) return true;
+    // By how they begin.
+    static constexpr StringRef families[] = {
+        "str",   "mem",   "wcs",    "wmem",  "is",    "isw",     "to",      "pthread_", "sched_", "sig",    "sem_",   "mtx_",
+        "cnd_",  "tss_",  "thrd_",  "get",   "set",   "clock",   "inet_",   "timer_",   "timerfd_", "epoll_", "inotify_", "cxa_",
+        "ctype_", "dl",   "exec",   "posix_mem", "posix_fa", "posix_spawn_", "posix_spawnattr", "shm_", "sem", "shm",  "backtrace", "feature", "llvm"};
+    static constexpr StringRef notSo[] = {"getaddrinfo", "gethost", "getnameinfo", "getline", "getdelim", "getc", "getwc", "getwchar",
+                                          "getchar", "gets", "getpass", "getrandom", "getserv", "getpw", "getgr", "semop", "semtimedop",
+                                          "getmsg", "getpmsg", "getnet", "getproto", "dlopen", "dlmopen"};
+    const bool other = llvm::any_of(notSo, [&](StringRef w) { return n.starts_with(w); });
+    if (!other && llvm::any_of(families, [&](StringRef w) { return n.starts_with(w); })) return false;
+    // Those of arithmetic, for each type.
+    static const llvm::StringSet<> arithmetic = {
+        "sin",   "cos",   "tan",    "asin",   "acos",  "atan",  "atan2", "sinh",  "cosh",   "tanh",   "asinh",     "acosh",   "atanh",
+        "exp",   "exp2",  "exp10",  "expm1",  "log",   "log2",  "log10", "log1p", "pow",    "sqrt",   "cbrt",      "hypot",   "erf",
+        "erfc",  "tgamma", "lgamma", "fmod",  "remainder", "remquo", "floor", "ceil", "trunc", "round", "lround",   "llround", "rint",
+        "lrint", "llrint", "nearbyint", "fabs", "fmax", "fmin", "fdim",  "fma",   "copysign", "ldexp", "frexp",    "modf",    "scalbn",
+        "scalbln", "ilogb", "logb", "nan",    "nextafter", "nexttoward", "sincos", "roundeven"};
+    if (arithmetic.contains(n) || ((n.ends_with("f") || n.ends_with("l")) && arithmetic.contains(n.drop_back()))) return false;
+    static const llvm::StringSet<> others = {
+        // Memory, numbers, sorting.
+        "malloc", "calloc", "realloc", "reallocarray", "free", "cfree", "aligned_alloc", "valloc", "memalign", "mallopt", "mallinfo",
+        "mallinfo2", "malloc_trim", "malloc_usable_size", "mmap", "mremap", "munmap", "madvise", "mprotect", "mlock", "mlock2", "mlockall",
+        "munlock", "munlockall", "mincore", "sbrk", "brk", "alloca", "atoi", "atol", "atoll", "atof", "abs", "labs", "llabs", "div", "ldiv",
+        "lldiv", "rand", "srand", "rand_r", "random", "srandom", "drand48", "erand48", "lrand48", "nrand48", "mrand48", "srand48", "qsort",
+        "qsort_r", "bsearch", "htonl", "htons", "ntohl", "ntohs", "ffs", "ffsl", "ffsll", "bcmp", "bcopy", "bzero", "index", "rindex",
+        "wctob", "btowc", "mbrtowc", "wcrtomb", "mbtowc", "wctomb", "mbstowcs", "mbsrtowcs", "mbrlen", "mblen", "stpcpy", "stpncpy",
+        "fegetround", "fesetround", "feclearexcept", "feraiseexcept", "fetestexcept", "fegetenv", "fesetenv", "feholdexcept", "feupdateenv",
+        // The time, the process, its environment, its end.
+        "time", "times", "mktime", "timegm", "localtime", "localtime_r", "gmtime", "gmtime_r", "ctime", "ctime_r", "asctime", "asctime_r",
+        "difftime", "ftime", "tzset", "times", "nice", "uname", "sysconf", "pathconf", "confstr", "secure_getenv", "putenv", "unsetenv",
+        "clearenv", "localeconv", "newlocale", "uselocale", "freelocale", "duplocale", "abort", "exit", "_exit", "_Exit", "quick_exit",
+        "atexit", "at_quick_exit", "on_exit", "err", "errx", "verr", "verrx", "warn", "warnx", "error", "kill", "raise", "tgkill", "alarm",
+        "ualarm", "prctl", "personality", "umask", "fork", "longjmp", "siglongjmp", "_longjmp", "setjmp", "syslog", "openlog", "closelog",
+        "syscall", "sysinfo", "psignal", "assert_fail", "assert_perror_fail", "assert", "errno_location", "h_errno_location",
+        "stack_chk_fail", "once_proxy", "libc_current_sigrtmin", "libc_current_sigrtmax", "libc_start_main", "register_atfork",
+        "gxx_personality_v0", "dso_handle", "fdelt", "sysv_signal", "bsd_signal", "gmon_start", "call_tls_dtors", "tls_get_addr",
+        "_Unwind_Resume", "_Unwind_Backtrace", "_Unwind_GetIP", "_Unwind_GetIPInfo", "hash_string",
+        // Output, and what is done with files and sockets besides reading.
+        "printf", "fprintf", "dprintf", "vprintf", "vfprintf", "vdprintf", "sprintf", "snprintf", "vsprintf", "vsnprintf", "asprintf",
+        "vasprintf", "wprintf", "fwprintf", "swprintf", "vswprintf", "sscanf", "vsscanf", "puts", "fputs", "fputs_unlocked", "putc",
+        "putc_unlocked", "putchar", "putchar_unlocked", "fputc", "fputc_unlocked", "putw", "fputwc", "putwc", "putwchar", "fputws",
+        "overflow", "ungetc", "perror", "fwrite", "fwrite_unlocked", "fflush", "fflush_unlocked", "fflush_all", "write", "writev", "pwrite",
+        "pwritev", "send", "sendto", "sendmsg", "sendmmsg", "eventfd_write", "fsync", "fdatasync", "msync", "sync", "syncfs", "fallocate",
+        "ftruncate", "truncate", "fclose", "fileno", "fileno_unlocked", "feof", "feof_unlocked", "ferror", "ferror_unlocked",
+        "clearerr", "rewind", "fseek", "fseeko", "ftell", "ftello", "fsetpos", "fgetpos", "lseek", "fmemopen", "open_memstream", "tmpfile",
+        "tmpnam", "mkstemp", "mkdtemp", "stat", "fstat", "lstat", "fstatat", "xstat", "fxstat", "lxstat", "fxstatat", "statx", "statvfs",
+        "fstatvfs", "statfs", "access", "faccessat", "chmod", "fchmod", "chown", "fchown", "rename", "renameat", "remove", "unlink",
+        "unlinkat", "link", "symlink", "readlink", "realpath", "mkdir", "mkdirat", "rmdir", "chdir", "basename", "dirname", "opendir",
+        "readdir", "closedir", "utimensat", "futimens", "dup", "dup2", "dup3", "pipe", "pipe2", "socket", "socketpair", "bind", "listen",
+        "shutdown", "eventfd", "signalfd", "memfd_create", "isatty", "ttyname", "fopencookie", "freeaddrinfo", "gai_strerror",
+        "if_nametoindex", "if_indextoname", "cmsg_nxthdr"};
+    return !others.contains(n);
+}
 
 class FusePass : public PassWrapper<FusePass, OperationPass<ModuleOp>> {
 public:
@@ -254,6 +356,34 @@ public:
                     }
                 }
         }
+        // What the C++ library has compiled of its templates comes with a
+        // body, for the optimiser, and the linker takes the library's, in which
+        // nothing of ours is. Take the one that is here, for the whole program:
+        // it may compare the address of one.
+        module.walk([](cir::FuncOp f) {
+            if (!f.getBody().empty() && cir::isAvailableExternallyLinkage(f.getLinkage()) && f.getSymName().starts_with("_Z"))
+                f.setLinkage(cir::GlobalLinkageKind::LinkOnceODRLinkage);
+        });
+        llvm::StringSet<> renamed, said;
+        for (auto [from, to] : kRenamed) renamed.insert(from);
+        module.walk([&](cir::CallOp c) {
+            cir::FuncOp f = lookupCallee(c);
+            // A stream buffer's own functions ask a virtual one for more: a
+            // file's, which reads. Those that write do not wait.
+            if (auto in = c->getParentOfType<cir::FuncOp>(); !f && c.isIndirect() && in.getSymName().starts_with("_ZNSt15basic_streambuf") &&
+                !in.getSymName().contains("5sput") && !in.getSymName().contains("7pubsync")) {
+                OpBuilder b(c);
+                cir::CallOp::create(b, c.getLoc(), declare("wtc_fuse_outside", cir::FuncType::get({}, nothing)), Type{}, ValueRange{});
+                return;
+            }
+            if (!f || renamed.contains(f.getSymName()) || f.getSymName().starts_with("wtc_fuse_") || !mayWait(c, f)) return;
+            OpBuilder b(c);
+            cir::CallOp::create(b, c.getLoc(), declare("wtc_fuse_outside", cir::FuncType::get({}, nothing)), Type{}, ValueRange{});
+            // In a consumer those are refused, and every program has a join.
+            const StringRef n = f.getSymName();
+            if (!n.contains("join") && !n.contains("cond") && said.insert(n).second)
+                c.emitRemark() << "wtc: fuse: " << llvm::demangle(n.str()) << " may wait; a consumer that comes to it goes to its own thread first";
+        });
         for (auto [from, to] : kRenamed) {
             auto f = module.lookupSymbol<cir::FuncOp>(from);
             if (!f || !f.getBody().empty()) continue;

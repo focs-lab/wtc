@@ -67,10 +67,9 @@ the program looks after itself:
 So a wait that is in the consumer's own code costs some milliseconds and no
 more. Not helped, only told of:
 
-- a consumer that waits inside a library or another object file. Ahead of
-  `read`, `recv` and `accept` it goes to its own thread if nothing has come,
-  and ahead of `fgets`, `getline` and the like if it has found nothing in its
-  queue; ahead of others, a stream's `>>` say, it does not;
+- a consumer that waits inside another object file, in output (`write`, `send`
+  or `printf` into what is full, until its producer empties it), or in a call of
+  the C library's through a pointer;
 - one that waits by a `longjmp` back;
 - any consumer in a program that is linked with other libraries or objects
   than the C and C++ ones: their code may keep things of the thread it was
@@ -83,6 +82,23 @@ Nor is it moved out of a signal's handler that runs the same code. The handler
 is told by its frame on the stack, not by the signals held back, which a program
 may change as it likes; what the handler itself calls needs unwind tables for
 that, which it has unless it was built without them.
+
+## Calls that wait
+
+Ahead of `read`, `recv` and `accept` the consumer goes to its own thread if
+nothing has come, and ahead of `poll`, `select`, `epoll_wait` and of any sleep
+where a time is given. Ahead of every other call of the C and C++ libraries
+that is not known not to wait it goes there first, and the third time within a
+second it stays: `fcntl` with `F_SETLKW` or `F_OFD_SETLKW`, `flock`, `lockf`,
+`semop`, `msgrcv`, `mq_receive`, `eventfd_read`, `waitpid`, `system`, `popen`,
+`connect`, `open`, `getaddrinfo`, `fgets`, `getline`, `scanf`, a stream's `>>`,
+a file stream's constructor, a stream buffer's `sgetc`,
+`posix_spawn` (it returns when the child has opened its files), `close` (of a
+socket that lingers).
+It is those that do not wait that are listed (`mayWait`, WTCFuse.cpp), so a name
+that is missing there costs the gain and not the program; the compiler says
+which it met. What a library in the system's directories has counts as well.
+Refused are the waits below, for which there is no gain at all.
 
 ## Locks
 
@@ -108,7 +124,7 @@ making of a function's static object, which others wait for.
 - **It comes to the queue with a lock held**: it does so on its own thread, for
   good. **It yields or sleeps with one**: on its own thread, and it goes on
   there until it holds none.
-- With `flock` and `lockf` it goes to its own thread, as with a `read`.
+- A file's lock is not counted, for no thread owns it: it is a call that waits.
 
 A lock handed from one thread to another, taken by the one and let go of by the
 other, counts as held by the first for ever, which only costs the fusion. The
@@ -130,8 +146,12 @@ recursive one, the consumer gets it as well. If the consumer comes to the queue
 with one, another thread may let go of it. If the consumer waits for one whose
 holder waits for the producer, it hangs. The standard library has such locks: a
 stream's own, that of `std::atomic_load` of a `shared_ptr`. A lock made of a
-semaphore or of an atomic is no lock here; the first is refused in the
+`sem_t` or of an atomic is no lock here; the first is refused in the
 consumer, for the second see below.
+
+To the C library the holder of a plain mutex is the thread that took it, which
+may be the producer's. A program that looks into the mutex for it
+(`m.__data.__owner == gettid()`) is told wrongly.
 
 ## Whether to
 
