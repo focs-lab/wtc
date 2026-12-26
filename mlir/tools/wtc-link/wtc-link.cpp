@@ -20,7 +20,10 @@
 //   - a record type is the program's when every unit that defines its name
 //     defines it the same; one that a unit defines otherwise (C's struct
 //     tags are the unit's own) is renamed for that unit, as are the
-//     records that hold it;
+//     records that hold it. So is one that is the unit's own although it
+//     looks the same: a class in an unnamed namespace, and a queue of such
+//     a class or of a static function's local one, whose members are the
+//     unit's (ownRecords);
 //   - the module's record layouts are merged, and its constructors and
 //     destructors (cir.global_ctors, cir.global_dtors) are concatenated in
 //     the order of the units.
@@ -126,6 +129,24 @@ std::string structureOf(cir::RecordType r, unsigned depth) {
     for (Type mt : r.getMembers()) os << keyOf(mt, depth) << ", ";
     os << "}";
     return s;
+}
+
+// The records that are the unit's own whatever they look like: two of one name
+// and structure may have different constructors. A class in an unnamed
+// namespace says so in its name. A local class of a static function does not,
+// but the members of a queue of it are of internal linkage.
+std::set<std::string> ownRecords(ModuleOp m, const std::map<std::string, std::string> &records) {
+    std::set<std::string> own;
+    for (auto &[name, shape] : records)
+        if (StringRef(name).contains("(anonymous namespace)")) own.insert(name);
+    for (cir::FuncOp f : m.getOps<cir::FuncOp>()) {
+        if (!cir::isLocalLinkage(f.getLinkage()) || !f.getSymName().starts_with("_ZN3wtc5queueI")) continue;
+        for (Type t : f.getArgumentTypes())
+            if (auto p = dyn_cast<cir::PointerType>(t))
+                if (auto r = dyn_cast<cir::RecordType>(p.getPointee()); r && r.getName() && r.getName().getValue().starts_with("wtc::queue<"))
+                    own.insert(r.getName().getValue().str());
+    }
+    return own;
 }
 
 // The complete records a module defines, by name, with their structure.
@@ -276,12 +297,14 @@ int main(int argc, char **argv) {
     }
     std::vector<std::map<std::string, std::string>> renames(files.size());
     {
-        std::map<std::string, std::string> first;       // name -> structure, as the first unit to define it has it
+        struct Definition { std::string shape; size_t unit; };
+        std::map<std::string, Definition> first;        // name -> the structure the first unit to define it gives it
         std::map<std::string, std::string> anonByShape;  // structure -> the name an anonymous record has in the link
         std::set<std::string> used;                      // record names taken in the link
         // Each unit is read in a context of its own, several at a time: up
         // to eight, since each holds its unit whole.
         std::vector<std::map<std::string, std::string>> records(files.size());
+        std::vector<std::set<std::string>> owned(files.size());
         std::vector<char> parsed(files.size(), 0);
         {
             std::atomic<size_t> next{0};
@@ -295,6 +318,7 @@ int main(int argc, char **argv) {
                     OwningOpRef<ModuleOp> m = parseSourceString<ModuleOp>(texts[i], config, files[i]);
                     if (!m) continue;
                     records[i] = recordsOf(*m);
+                    owned[i] = ownRecords(*m, records[i]);
                     parsed[i] = 1;
                 }
             };
@@ -309,11 +333,12 @@ int main(int argc, char **argv) {
             const std::map<std::string, std::string> &recs = records[i];
             // A named record another unit defines otherwise is this unit's
             // own, and so is a record that holds one.
-            std::set<std::string> apart;
+            std::set<std::string> apart, own, shared;
             for (auto &[name, shape] : recs) {
                 if (isAnonymous(name)) continue;
-                auto [it, fresh] = first.emplace(name, shape);
-                if (!fresh && it->second != shape) {
+                auto [it, fresh] = first.emplace(name, Definition{shape, i});
+                if (!fresh && it->second.shape == shape) (!isRuntime[i] && owned[i].count(name) ? own : shared).insert(name);
+                if (!fresh && it->second.shape != shape) {
                     if (isRuntime[i])
                         return fail("the lifted runtime's unit defines " + name + " otherwise than the program's files "
                                     "(a #pragma or a macro of theirs changes it)");
@@ -332,6 +357,26 @@ int main(int argc, char **argv) {
                         }
                 }
             }
+            // One of the unit's own that looks the same is kept apart as well,
+            // but not where a record of the program's holds it, a header's
+            // class with a member of an unnamed namespace's: that is one type,
+            // and what it holds has the name it has in the first unit.
+            for (std::vector<std::string> work(shared.begin(), shared.end()); !work.empty();) {
+                const std::string holder = std::move(work.back());
+                work.pop_back();
+                if (apart.count(holder)) continue;
+                for (auto it = own.begin(); it != own.end();) {
+                    if (recs.at(holder).find("\"" + *it + "\"") == std::string::npos) {
+                        ++it;
+                        continue;
+                    }
+                    const auto &before = renames[first.at(holder).unit];
+                    if (auto to = before.find(*it); to != before.end()) renames[i][*it] = to->second;
+                    work.push_back(*it);
+                    it = own.erase(it);
+                }
+            }
+            apart.insert(own.begin(), own.end());
             // An anonymous record takes the name of the same structure in
             // an earlier unit, or a name of its own.
             for (auto &[name, shape] : recs) {
