@@ -64,7 +64,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <csignal>
 #include <cstring>
 #include <ctime>
 #include <cxxabi.h>
@@ -74,6 +73,7 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include <unwind.h>
 
 #if defined(__SANITIZE_THREAD__)
 #define WTC_FUSE_TSAN 1
@@ -223,9 +223,7 @@ public:
         }
         if (started_.load(std::memory_order_acquire) && !resting_.load(std::memory_order_relaxed) &&
             !apart_.load(std::memory_order_relaxed)) {
-            const Who& me = who();
-            by_.store(me.tid, std::memory_order_relaxed);
-            blocks_ = &me.blocks;
+            by_.store(thisThread(), std::memory_order_relaxed);
             if (kElastic) runTimed(within);
             else run(false);
         }
@@ -300,6 +298,7 @@ public:
             longer = true;
         }
         if (longer) {
+            if (inHandler()) return false;
             resting_.store(true, std::memory_order_relaxed);
             yielded_ = true;
         }
@@ -365,7 +364,7 @@ public:
     // that runs the same code: what it interrupted is that thread's.
     bool go(bool again = true) {
         if (!inside() || guarded_ || visiting_) return false;
-        if (blocked() != *blocks_) {
+        if (inHandler()) {
             // Asked again in a millisecond, not in the handler's every round.
             unwant();
             return false;
@@ -387,17 +386,6 @@ public:
     // Whether it would come away in a round, so that it is to wait in rounds
     // and not in the kernel.
     bool movable() const { return inside() && !visiting_ && !stays_ && !guarded_; }
-
-    // Around a call by which a thread changes the signals it holds back. In a
-    // signal's handler they are not what they were at its pushes, nor will be.
-    template <class Call>
-    static auto masking(Call call) {
-        Who& me = who();
-        const bool plain = blocked() == me.blocks;
-        const auto r = call();
-        if (plain) me.blocks = blocked();
-        return r;
-    }
 
     // In the child of a fork, where the consumer's thread is not.
     void forked() {
@@ -505,19 +493,26 @@ private:
         }
     }
 
-    // Who pushes, and the signals held back there.
-    struct Who {
-        pid_t tid = static_cast<pid_t>(syscall(SYS_gettid));
-        std::uint64_t blocks = blocked();
-    };
-    static Who& who() {
-        static thread_local Who me;
-        return me;
+    static pid_t thisThread() {
+        static thread_local const pid_t tid = static_cast<pid_t>(syscall(SYS_gettid));
+        return tid;
     }
-    static std::uint64_t blocked() {
-        std::uint64_t mask = 0;  // the kernel's, which is all there is to it
-        syscall(SYS_rt_sigprocmask, SIG_BLOCK, nullptr, &mask, sizeof mask);
-        return mask;
+
+    // Whether a signal's handler is at work here: the frame that the kernel
+    // made for it is on the stack then. The signals held back do not say, for
+    // the program may change them in more ways than are seen.
+    static bool inHandler() {
+        bool in = false;
+        _Unwind_Backtrace(
+            [](_Unwind_Context* at, void* in) {
+                int interrupted = 0;
+                _Unwind_GetIPInfo(at, &interrupted);
+                if (!interrupted) return _URC_NO_REASON;
+                *static_cast<bool*>(in) = true;
+                return _URC_END_OF_STACK;
+            },
+            &in);
+        return in;
     }
 
     // Its own thread is to run it next.
@@ -802,7 +797,6 @@ private:
     std::uint64_t timedAt_ = 0, debt_ = 0;
     Strikes strikes_;                  // times it was taken away, in a row
     Strikes locked_;                   // pushes with a lock held; the producer's
-    const std::uint64_t* blocks_ = nullptr;
     int locks_ = 0;    // it holds, while it is not running
     int guarded_ = 0;  // it is in code that it is not to be taken from
     bool said_ = false, stays_ = false;

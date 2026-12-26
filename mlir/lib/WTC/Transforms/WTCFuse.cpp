@@ -54,8 +54,6 @@ constexpr std::pair<llvm::StringLiteral, llvm::StringLiteral> kRenamed[] = {
     {"quick_exit", "wtc_fuse_quick_exit"},
     {"err", "wtc_fuse_err"},
     {"errx", "wtc_fuse_errx"},
-    {"pthread_sigmask", "wtc_fuse_pthread_sigmask"},
-    {"sigprocmask", "wtc_fuse_sigprocmask"},
     {"__errno_location", "wtc_fuse_errno"},
     {"gettid", "wtc_fuse_gettid"},
     {"pthread_mutex_lock", "wtc_fuse_mutex_lock"},

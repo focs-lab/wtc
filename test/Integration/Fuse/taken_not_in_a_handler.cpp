@@ -10,7 +10,7 @@
 // RUN: timeout 60 %t.exe | FileCheck %s --check-prefix=OUT
 //
 // CHECK: fuse: the consumer runs on its producer's thread
-// OUT: 20 errors 20 ticking 1
+// OUT: 40 errors 20 ticking 1
 
 #include "../../Transforms/FusionReport/Inputs/ring.h"
 #include <cerrno>
@@ -31,18 +31,18 @@ void work(int us) {
 }
 void tick(int) {
     ++ticks;
-    work(200);
+    work(4000);
 }
 void eat() {
-    for (int i = 0; i < 20; ++i) {
+    for (int i = 0; i < 40; ++i) {
         int v;
         while (!q.pop(v));
+        work(1000);
+        ++done;
+        if (i < 20) continue;  // the lock takes it to its own thread
         errors += pthread_mutex_unlock(&m) == EPERM;
         pthread_mutex_lock(&m);
-        work(1500);
         errors += pthread_mutex_unlock(&m) != 0;
-        work(3000);
-        ++done;
     }
 }
 int main() {
@@ -57,15 +57,15 @@ int main() {
     e._sigev_un._tid = static_cast<pid_t>(syscall(SYS_gettid));
     timer_t timer;
     if (timer_create(CLOCK_MONOTONIC, &e, &timer)) return 1;
-    itimerspec each{{0, 1000000}, {0, 1000000}};
+    itimerspec each{{0, 7000000}, {0, 7000000}};
     timer_settime(timer, 0, &each, nullptr);
     std::thread t(eat);
-    for (int i = 0; i < 20; ++i) {
+    for (int i = 0; i < 40; ++i) {
         work(500);
         while (!q.push(i));
     }
     t.join();
     const long was = ticks;
-    for (const auto t = Clock::now(); ticks - was <= 5 && Clock::now() - t < std::chrono::seconds(5);) {}
+    for (const auto t = Clock::now(); ticks - was <= 5 && Clock::now() - t < std::chrono::seconds(1);) {}
     printf("%d errors %d ticking %d\n", done, errors, ticks - was > 5);
 }

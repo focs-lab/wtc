@@ -310,13 +310,6 @@ void wtc_fuse_errx(int status, const char* format, ...) {
     verrx(status, format, l);
 }
 
-int wtc_fuse_pthread_sigmask(int how, const sigset_t* set, sigset_t* old) {
-    return wtc::rt::Fuse::masking([&] { return pthread_sigmask(how, set, old); });
-}
-int wtc_fuse_sigprocmask(int how, const sigset_t* set, sigset_t* old) {
-    return wtc::rt::Fuse::masking([&] { return sigprocmask(how, set, old); });
-}
-
 pthread_t wtc_fuse_pthread_self() {
     auto* c = current();
     return c ? c->self() : pthread_self();

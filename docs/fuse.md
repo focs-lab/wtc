@@ -79,8 +79,10 @@ more. Not helped, only told of:
   memory resource under a pool, a stream's buffer, a function given to
   `dl_iterate_phdr` or `fopencookie`.
 
-Nor is it moved out of a signal's handler that runs the same code, as long as
-the handler has its signal blocked (no `SA_NODEFER`).
+Nor is it moved out of a signal's handler that runs the same code. The handler
+is told by its frame on the stack, not by the signals held back, which a program
+may change as it likes; what the handler itself calls needs unwind tables for
+that, which it has unless it was built without them.
 
 ## Locks
 
