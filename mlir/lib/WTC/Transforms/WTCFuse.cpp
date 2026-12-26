@@ -267,7 +267,10 @@ public:
             OpBuilder b(call);
             const Location loc = call->getLoc();
             if (what == "round") {
-                if (auto f = dyn_cast<cir::FuncOp>(call)) b.setInsertionPointToStart(&f.getBody().front());
+                if (auto f = dyn_cast<cir::FuncOp>(call)) {
+                    b.setInsertionPointToStart(&f.getBody().front());
+                    cir::CallOp::create(b, loc, declare("wtc_fuse_deep", cir::FuncType::get({}, nothing)), Type{}, ValueRange{});
+                }
                 else if (isa<cir::LabelOp>(call)) b.setInsertionPointAfter(call);
                 else {
                     Region &body = isa<cir::WhileOp>(call)     ? cast<cir::WhileOp>(call).getBody()

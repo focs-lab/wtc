@@ -394,6 +394,14 @@ public:
         if (wanted_.load(std::memory_order_relaxed)) go();
     }
 
+    // As a function begins that may be a wait by calling itself. If that takes
+    // stack, there is more of it to take in the time until the consumer is
+    // wanted than there is stack. So half is for its producer's thread, and
+    // what it has left on its own is a thread's.
+    void deep() {
+        if (inside() && !visiting_ && static_cast<const char*>(__builtin_frame_address(0)) < stack_ + kGuard + kThread) go();
+    }
+
     // Whether it would come away in a round, so that it is to wait in rounds
     // and not in the kernel.
     bool movable() const { return inside() && !visiting_ && !stays_ && !guarded_; }
@@ -419,7 +427,8 @@ public:
     pid_t id() const { return inside() ? tid_ : 0; }
 
 private:
-    static constexpr std::size_t kStack = std::size_t{8} << 20;  // a thread's default; touched pages only
+    static constexpr std::size_t kThread = std::size_t{8} << 20;  // a thread's default
+    static constexpr std::size_t kStack = 2 * kThread;             // touched pages only; see deep()
     static constexpr std::size_t kGuard = 4096;
     // How long it stays, in points, in questions with no answer, and in
     // ticks of the time-stamp counter once it finds nothing: microseconds on
