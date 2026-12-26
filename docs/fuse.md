@@ -84,12 +84,12 @@ the handler has its signal blocked (no `SA_NODEFER`).
 
 ## Locks
 
-Who holds a lock is known when the program runs. Each call by which the
-program's source file takes or lets go of a lock goes to the runtime, which
-counts what each side holds: `pthread_mutex_`, `pthread_rwlock_`,
-`pthread_spin_` and `mtx_` with all their kinds of `lock`, and so everything
-`<mutex>` and `<shared_mutex>` have but `call_once`; and the making of a
-function's static object, which others wait for.
+Who holds a lock is known when the program runs, so nothing is asked of the
+code. Each call by which the program's source file takes or lets go of a lock
+goes to the runtime, which counts what each side holds: `pthread_mutex_`,
+`pthread_rwlock_`, `pthread_spin_` and `mtx_` with all their kinds of `lock`,
+and so everything `<mutex>` and `<shared_mutex>` have but `call_once`; and the
+making of a function's static object, which others wait for.
 
 - **The producer pushes with a lock in its hands.** The consumer is not run
   there; its own thread gets the element. The third time within a second the
@@ -111,6 +111,25 @@ function's static object, which others wait for.
 A lock handed from one thread to another, taken by the one and let go of by the
 other, counts as held by the first for ever, which only costs the fusion. The
 language and POSIX forbid it for all of these.
+
+Refused is a lock where the consumer cannot be taken to its own thread:
+
+- anywhere in the consumer, or perhaps there, if the program is linked with
+  other libraries or objects than the C and C++ ones, is compiled with `-c`, or
+  has its functions called by a library (above). A call through a pointer that
+  may lead anywhere counts, if there is a lock in the source file at all;
+- in what an element's own copy, move or destructor does, for any
+  `wtc::queue` of the program, if the consumer uses one.
+
+**Not seen**, and on your word: a lock that is taken inside a library or another
+object file, or through an address from `dlsym`. If the producer holds
+one at the push and the consumer waits for it, the program hangs; if it is a
+recursive one, the consumer gets it as well. If the consumer comes to the queue
+with one, another thread may let go of it. If the consumer waits for one whose
+holder waits for the producer, it hangs. The standard library has such locks: a
+stream's own, that of `std::atomic_load` of a `shared_ptr`. A lock made of a
+semaphore or of an atomic is no lock here; the first is refused in the
+consumer, for the second see below.
 
 ## Whether to
 
@@ -190,15 +209,10 @@ until a push wakes it took 1.5 cores and 3 to 4 us at a load of 0.1.
   counts its rounds up to something fixed, that comes to yield or sleep (also
   `poll`, `select` and `epoll_wait`), or that is ahead of the first look at
   the queue;
-- a consumer that comes to the queue, yields or sleeps with a lock held, or
-  takes one that is not seen to be let go before: a guard that is a local is, a lock class of
-  the program's own is not;
 - several queues that go round in a ring, request and reply say: each push
   would run on top of the other. Either of them alone is taken;
-- a consumer that may take a lock anywhere, or the consumers of the fused
-  queues it pushes to in turn, where the producer holds one at
-  the push or takes one that is not seen to be let go before; a program that
-  calls `flockfile`;
+- a lock where the consumer cannot be moved (above), and a program that calls
+  `flockfile`;
 - the address of a part of the queue, a counter say, kept outside it;
 - a consumer not started by one `std::thread` at one place, and a program
   that calls `pthread_kill` or `pthread_cancel`.
@@ -287,7 +301,13 @@ otherwise on a busy machine and alike on a calmer one. An eighth
 wrote 102 against several queues at once: 13 went wrong, by a lock held at a
 push and taken two consumers on, by a mutex whose holder waits for the
 producer, and by a producer that changes its signal mask. These are now right
-or refused. What mended them has not been attacked.
+or refused.
+
+Locks were told from the code at first, by rules, and two more attackers broke
+those: of 131 programs with locks that were taken 69 hung, or lost the lock
+without a word. Since 26 December 2026 the runtime counts them. Of the 241
+programs of theirs that were kept, 221 are taken now and are right in 60 runs
+each, and 20 are refused. The new way has not been attacked.
 
 The smallest of each kind are in `test/Integration/Fuse`. The
 queues of rigtorp, folly, Boost.Lockfree and moodycamel (`ReaderWriterQueue`)

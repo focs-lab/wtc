@@ -1,7 +1,6 @@
 #include "WTC/Transforms/FusionReport.h"
 
 #include "WTC/Transforms/Blocking.h"
-#include "WTC/Transforms/CriticalSections.h"
 #include "WTC/Transforms/LibraryModels.h"
 #include "WTC/Transforms/LiftNames.h"
 #include "WTC/Transforms/Utils.h"
@@ -53,7 +52,7 @@ class Report {
 public:
     Report(ModuleOp module, llvm::ArrayRef<FusionQueue> queues, size_t i, PathFields &fields)
         : module(module), queues(queues), q(queues[i]), pf(fields) {}
-    FusionAnswer run(bool fuse);
+    FusionAnswer run(bool fuse, bool linked);
 
 private:
     ModuleOp module;
@@ -105,10 +104,9 @@ private:
     // All the consumer's thread may run: what the functions the pops are
     // reached through call too, for a call through a pointer to a member
     // function is not followed (PathFields.h).
-    llvm::DenseSet<Operation *> consumers() const { return consumers(q); }
-    llvm::DenseSet<Operation *> consumers(const FusionQueue &of) const {
+    llvm::DenseSet<Operation *> consumers() const {
         llvm::DenseSet<Operation *> all;
-        for (const FusionAccess &a : of.pops) {
+        for (const FusionAccess &a : q.pops) {
             for (Operation *f : pf.from(a.entry)) all.insert(f);
             for (cir::FuncOp f : through(a))
                 for (Operation *g : pf.from(f)) all.insert(g);
@@ -628,7 +626,8 @@ void Report::clocks() {
     if (!it.notes.empty()) items.push_back(it);
 }
 
-FusionAnswer Report::run(bool fuse) {
+FusionAnswer Report::run(bool fuse, bool linked) {
+    answer.stays = linked;
     if (q.pushes.empty() || q.pops.empty()) return {};
     findWork();
     threads();
@@ -704,6 +703,8 @@ void Report::bound(const llvm::DenseSet<Operation *> &all) {
             // Aimed at the consumer's thread, they miss it.
             if (n == "pthread_cancel" || n == "pthread_kill" || n == "tgkill")
                 refuse("the program calls " + n.str() + ", which may be meant for the consumer, whichever thread runs it", op);
+            if (n == "flockfile" || n == "ftrylockfile")
+                refuse("the program takes a stream's lock, which printing takes too", op);
             if (!consumers) return;
             if (auto gg = dyn_cast<cir::GetGlobalOp>(op); gg && gg.getTls())
                 refuse("its consumer names the thread-local variable " + llvm::demangle(gg.getName().str()), op);
@@ -872,8 +873,9 @@ void Report::findRounds(const llvm::DenseSet<Operation *> &all) {
             if (!g || !g.getBody().empty()) return;
             const StringRef n = g.getSymName();
             answer.stays |= !certainlyLibrary(g);
-            // So it may one that it is handed.
-            if (n == "qsort" || n == "bsearch" || n == "qsort_r") return;
+            // So it may one that it is handed. A static's destructor it calls
+            // when the program ends.
+            if (n == "qsort" || n == "bsearch" || n == "qsort_r" || n == "__cxa_atexit") return;
             for (Value v : c.getArgOperands()) {
                 while (auto cast = v.getDefiningOp<cir::CastOp>()) v = cast.getSrc();
                 auto gg = v.getDefiningOp<cir::GetGlobalOp>();
@@ -952,86 +954,44 @@ void Report::keptParts() {
     }
 }
 
+// The runtime sees every lock, and takes the consumer to its own thread where
+// one may be waited for (shim/fuse.cpp). Where it is not to be taken there it
+// must not come to one: anywhere, if it calls code that is not read here; and
+// in what a wtc::queue runs of an element's.
 void Report::locks(const llvm::DenseSet<Operation *> &all) {
-    const CriticalSections sections(module);
-    // The section a call that takes a lock begins, where one is seen.
-    auto begins = [&](cir::CallOp c) -> const CriticalSection * {
-        for (const CriticalSection &s : sections.in(c->getParentOfType<cir::FuncOp>()))
-            if (s.lock == c.getOperation()) return &s;
-        return nullptr;
+    auto isLock = [](cir::FuncOp f) {
+        return f && f.getBody().empty() && (takesLock(f) || f.getSymName() == "__cxa_guard_acquire");
     };
-    // Whether that is let go in the function that takes it: by an unlock in
-    // its block, or with a lock object that is a local of it and stays one.
-    auto closes = [&](cir::CallOp c) {
-        const CriticalSection *s = begins(c);
-        if (!s) return false;
-        if (s->unlock) return true;
-        if (c.getArgOperands().empty()) return false;
-        auto slot = c.getArgOperands()[0].getDefiningOp<cir::AllocaOp>();
-        if (!slot || slot.getName() == "__retval" || slot.getName() == "agg.result") return false;
-        for (Operation *u : slot->getUsers())
-            if (auto uc = dyn_cast<cir::CallOp>(u)) {
-                const std::string by = lookupCallee(uc) ? nameOf(lookupCallee(uc).getSymName()).base : "";
-                if (by == "move" || by == "forward" || by == "release" || by == "swap") return false;
-            }
-        return true;
-    };
-    // Functions that come back with a lock they took, as far as is seen.
-    auto called = [&](cir::CallOp c) {
-        llvm::SmallVector<cir::FuncOp, 4> to = pf.targets(c);
-        if (cir::FuncOp f = lookupCallee(c); f && !llvm::is_contained(to, f)) to.push_back(f);
-        return to;
-    };
-    llvm::DenseMap<Operation *, bool> memo;
-    std::function<bool(cir::FuncOp)> holds = [&](cir::FuncOp f) {
-        if (takesLock(f)) return true;
-        if (!f || f.getBody().empty()) return false;
-        auto [it, fresh] = memo.try_emplace(f, false);
-        if (!fresh) return it->second;
-        bool any = false;
-        f.walk([&](cir::CallOp c) { any |= llvm::any_of(called(c), holds) && !closes(c); });
-        return memo[f] = any;
-    };
-    auto held = [&](cir::CallOp c) { return llvm::any_of(called(c), holds); };
-    // The consumer: no point while it holds one, nor where it yields.
-    auto isPoint = [&](Operation *op) { return comesToQueue(op) || (isa<cir::CallOp>(op) && waiting.rests(op)); };
-    Operation *consumerLocks = nullptr;
-    // One that runs on top of the consumer runs within the push as well.
-    llvm::DenseSet<Operation *> above;
-    for (const FusionQueue *o : onTop())
-        for (Operation *f : consumers(*o)) above.insert(f);
-    for (cir::FuncOp f : pf.live) {
-        if (!above.contains(f)) continue;
-        f.walk([&](cir::CallOp c) {
-            if (!held(c)) return;
-            if (!consumerLocks || isSystemFunction(consumerLocks->getParentOfType<cir::FuncOp>())) consumerLocks = c;
-            if (!all.contains(f)) return;
-            if ((!reach.contains(f) && !waiting.rests(f)) || isSystemFunction(f)) return;
-            const CriticalSection *s = closes(c) ? begins(c) : nullptr;
-            if (!s) return refuse("its consumer takes a lock that is not seen to be let go before it comes back to the queue", c);
-            for (Operation *op : s->inside)
-                if (isPoint(op)) return refuse("its consumer comes to the queue with a lock held", c);
-        });
-    }
-    // A stream's, which whatever the consumer prints takes unseen.
-    for (cir::FuncOp f : pf.live)
-        f.walk([&](cir::CallOp c) {
-            if (cir::FuncOp g = lookupCallee(c); g && g.getSymName() == "flockfile")
-                refuse("the program takes a stream's lock, which printing takes too", c);
-        });
-    if (!consumerLocks) return;
-    // The producer: no push while it holds one.
-    for (const FusionAccess &a : q.pushes)
-        for (Operation *op : a.chain) {
-            auto f = op->getParentOfType<cir::FuncOp>();
-            if (isSystemFunction(f)) continue;
-            f.walk([&](cir::CallOp c) {
-                if (c.getOperation() == op || !held(c)) return;
-                const CriticalSection *s = closes(c) ? begins(c) : nullptr;
-                if (!s) refuse("its producer takes a lock that is not seen to be let go before the push, and its consumer may take one", c);
-                else if (s->contains(op)) refuse("its producer holds a lock at the push, and its consumer may take one", c);
+    const bool any = llvm::any_of(module.getOps<cir::FuncOp>(), isLock);
+    auto refuseLocks = [&](const llvm::DenseSet<Operation *> &in, const std::string &why) {
+        for (cir::FuncOp f : pf.live) {
+            if (!in.contains(f) || ofRuntime(f)) continue;
+            f.walk([&](Operation *op) {
+                auto c = dyn_cast<cir::CallOp>(op);
+                auto gg = dyn_cast<cir::GetGlobalOp>(op);
+                if (isLock(c ? lookupCallee(c) : gg ? symbolIn<cir::FuncOp>(module, gg.getName()) : cir::FuncOp())) return refuse(why, op);
+                if (!any || !c || !c.isIndirect()) return;
+                // A virtual one of the library's with no function here to run,
+                // the end of an object a shared_ptr of no owner has none of:
+                // only an object of code that is not read could have one.
+                if (!answer.stays && isSystemFunction(f) && VirtualCallees::isVirtual(c) && pf.targets(c).empty()) return;
+                // It may be any function: none is seen, or it is called with a
+                // void * first, as one through a pointer to a member is.
+                auto args = c.getArgOperands();
+                auto first = args.empty() ? cir::PointerType() : dyn_cast<cir::PointerType>(args[0].getType());
+                if (pf.targets(c).empty() || (first && isa<cir::VoidType>(first.getPointee()) && !VirtualCallees::isVirtual(c))) refuse(why, op);
             });
         }
+    };
+    if (answer.stays)
+        refuseLocks(all, "its consumer may take a lock, and the program has code that is not read here, so it may not be taken to its own "
+                         "thread to wait for it");
+    if (answer.guards.empty() && llvm::none_of(q.pops, [](const FusionAccess &a) { return isa<QueuePopOp>(a.op); })) return;
+    llvm::DenseSet<Operation *> within;
+    for (cir::FuncOp f : pf.live)
+        if (ofRuntime(f))
+            for (Operation *g : pf.from(f)) within.insert(g);
+    refuseLocks(within, "an element's own code may take a lock within an operation on a wtc::queue");
 }
 
 // What the consumer does to the queue but take from it. In the queue's own
@@ -1210,8 +1170,9 @@ FusionAsk fusionAsk(cir::CallOp call, bool pop) {
     return ask;
 }
 
-FusionAnswer reportFusion(ModuleOp module, llvm::ArrayRef<FusionQueue> queues, size_t i, PathFields &fields, bool fuse) {
-    return Report(module, queues, i, fields).run(fuse);
+FusionAnswer reportFusion(ModuleOp module, llvm::ArrayRef<FusionQueue> queues, size_t i, PathFields &fields, bool fuse,
+                          bool linked) {
+    return Report(module, queues, i, fields).run(fuse, linked);
 }
 
 }  // namespace mlir::wtc

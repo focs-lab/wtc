@@ -37,7 +37,8 @@ What the analysis finds and cannot judge:
 
 - how many threads push or pop is not known, or several may;
 - the consumer waits, sleeps, does input or output, or calls code the
-  module does not have. A lock the producer holds at the push would hang;
+  module does not have. Merged by hand, a lock the producer holds at the push
+  would hang; `--fuse` sees to that (fuse.md);
 - loops with no fixed count. One that does not end would stop the producer
   too, and one that waits for the producer hangs;
 - fields a third thread's code uses. Two threads may be seen in an order

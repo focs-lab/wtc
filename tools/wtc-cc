@@ -525,7 +525,18 @@ LOCKOPTS=""
 # On the program as written, before anything is replaced.
 for r in "${REPORT_PATHS[@]}"; do PRE=("--wtc-path-report=root=$r" "${PRE[@]}"); done
 if [ -n "$FUSE" ]; then
+  # Code that is neither the unit's nor the C or C++ library's may keep things
+  # of the thread it is called on: the consumer is then not asked to change
+  # threads. With -c what will be linked is not known.
+  FUSE_LINKED=$COMPILE_ONLY
+  for a in "${LINKARGS[@]}"; do
+    case "$a" in
+      -lpthread|-lm|-ldl|-lrt|-lc|-latomic|-lstdc++|-lgcc|-lgcc_s|-L*|-rdynamic|-Wl,-rpath*|-Wl,--as-needed|-Wl,--no-as-needed|-Wl,-O*|-Wl,--gc-sections) ;;
+      *) FUSE_LINKED=1 ;;
+    esac
+  done
   if [[ $QOA == *=* ]]; then QOA+=" fuse=$FUSE"; else QOA+="=fuse=$FUSE"; fi
+  (( FUSE_LINKED )) && QOA+=" fuse-linked=true"
 fi
 PASSES=("${PRE[@]}" --lift-cir-to-wtc --wtc-batch-pushes "--wtc-batch-locks${LOCKOPTS:+=$LOCKOPTS}"
         "$QOA")
@@ -615,16 +626,7 @@ if grep -q '@wtc_fuse_next' "$WORK/$base.wtc.cir"; then
   for a in "${PASSTHRU[@]}"; do case "$a" in -mllvm) ;; -O*|-g*|-DWTC_*|-fPIC|-fpic|-fPIE|-fpie|-m?*) RTFLAGS+=("$a") ;; esac; done
   (( TSAN )) && RTFLAGS+=(-fsanitize=thread)
   (( FUSE_ELASTIC )) && RTFLAGS+=(-DWTC_FUSE_ELASTIC)
-  # Code that is neither the unit's nor the C or C++ library's may keep things
-  # of the thread it is called on: the consumer is then not asked to change
-  # threads. With -c what will be linked is not known.
-  (( COMPILE_ONLY )) && RTFLAGS+=(-DWTC_FUSE_STAYS)
-  for a in "${LINKARGS[@]}"; do
-    case "$a" in
-      -lpthread|-lm|-ldl|-lrt|-lc|-latomic|-lstdc++|-lgcc|-lgcc_s|-L*|-rdynamic|-Wl,-rpath*|-Wl,--as-needed|-Wl,--no-as-needed|-Wl,-O*|-Wl,--gc-sections) ;;
-      *) RTFLAGS+=(-DWTC_FUSE_STAYS); break ;;
-    esac
-  done
+  (( FUSE_LINKED )) && RTFLAGS+=(-DWTC_FUSE_STAYS)
   step runtime "$CLANGXX" -std=c++17 "${RTFLAGS[@]}" -c "$ROOT/shim/fuse.cpp" -o "$WORK/fuse.o"
   RTOBJ+=("$WORK/fuse.o")
   (( COMPILE_ONLY )) && echo "wtc-cc: -c: link the object of $ROOT/shim/fuse.cpp with the program (-DWTC_FUSE_STAYS if with other libraries than the language's)" >&2
