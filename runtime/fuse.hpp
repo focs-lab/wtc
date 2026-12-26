@@ -811,7 +811,6 @@ private:
     std::atomic<std::uint64_t> beats_{0};  // times it came to its queue, or yielded
     std::atomic<int> wanted_{0};           // it is to go to its own thread
     std::atomic<int>& anyWanted_;
-    std::atomic<bool> apart_{false};       // it stays on its own thread
     std::atomic<pid_t> by_{0};
     bool kept_ = false;                // there since it yielded or slept in its work
     bool yielded_ = false, took_ = false, leaves_ = false, child_ = false;
@@ -822,6 +821,9 @@ private:
     std::atomic<int> over_{0};
     std::atomic<int> bell_{0};  // rung to wake its own thread
     alignas(64) std::atomic<bool> held_{false};
+    // It stays on its own thread. Read at each push, so not beside what the
+    // consumer writes there.
+    std::atomic<bool> apart_{false};
     std::atomic<bool> resting_{false};       // it sleeps next, on its own thread
     std::atomic<std::uint64_t> seen_{0};     // pushes known of when it last left
     std::atomic<std::uint64_t> entries_{0};  // written by whoever holds it
