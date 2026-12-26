@@ -162,6 +162,8 @@ private:
     RuntimeFiles runtime;
     bool holdsQueue(Type t, bool throughPointers) const;
     bool destroysQueue(cir::CallOp call);
+    bool endsQuietly(Value sharedPtr);
+    llvm::DenseMap<Type, bool> endMemo;   // by the pointer to the element
     std::optional<Refusal> checkScope(Region *scope, QueuePopOp pop);
     // Destruction of the queue on another thread than the pop's.
     std::optional<Refusal> checkOtherThreads(QueuePopOp pop);
@@ -249,6 +251,27 @@ bool BorrowChecker::destroysQueue(cir::CallOp call) {
     return holdsQueue(p.getPointee(), false);
 }
 
+// Whether a shared_ptr that ends here may be passed over: it is one that a pop
+// returned, so nothing runs but the element's destructor, and that pops from
+// no queue and destroys none. Any other runs whatever it was given.
+bool BorrowChecker::endsQuietly(Value sharedPtr) {
+    while (auto up = sharedPtr.getDefiningOp<cir::BaseClassAddrOp>()) sharedPtr = up.getDerivedAddr();
+    auto slot = sharedPtr.getDefiningOp<cir::AllocaOp>();
+    if (!slot || llvm::none_of(slot->getUsers(), llvm::IsaPred<QueuePopOp>)) return false;
+    // The pointer to the element is the first thing in it.
+    Type t = slot.getAllocaType();
+    for (auto r = dyn_cast<cir::RecordType>(t); r && !r.isIncomplete() && !r.getMembers().empty(); r = dyn_cast<cir::RecordType>(t))
+        t = r.getMembers()[0];
+    auto element = dyn_cast<cir::PointerType>(t);
+    if (!element) return false;
+    if (!endMemo.count(element))
+        endMemo[element] = llvm::none_of(module.getOps<cir::FuncOp>(), [&](cir::FuncOp f) {
+            if (!f.isCxxDestructor() || f.getFunctionType().getNumInputs() == 0 || f.getFunctionType().getInput(0) != element) return false;
+            return f.getBody().empty() || mayPop(f);
+        });
+    return endMemo[element];
+}
+
 bool BorrowChecker::runs(cir::CallOp call, llvm::SetVector<Operation *> &bodies) {
     auto enter = [&](cir::FuncOp f) {
         if (f && !f.getBody().empty()) bodies.insert(f.getOperation());
@@ -266,6 +289,8 @@ bool BorrowChecker::runs(cir::CallOp call, llvm::SetVector<Operation *> &bodies)
         for (cir::FuncOp t : targets) enter(t);
         return !targets.empty();  // could be anything
     }
+    // Another stack goes on here, with whatever is on it.
+    if (callee.getSymName() == "swapcontext" || callee.getSymName() == "setcontext") return false;
     // A function of a library, or of another file. Those the library models
     // know run nothing of this module's, or the one function they are
     // handed for it (pthread_create, atexit). Any other -- qsort, raise, a
@@ -386,11 +411,8 @@ std::optional<Refusal> BorrowChecker::checkScope(Region *scope, QueuePopOp pop) 
                     c.getCleanupRegion().isAncestor(op->getParentRegion()))
                     return WalkResult::advance();
             cir::FuncOp callee = lookupCallee(call);
-            // A shared_ptr's destructor runs its object's: harmless unless
-            // the object is, or leads to, the queue.
             const SharedPtrMember member = callee ? classifySharedPtrCall(callee) : SharedPtrMember::None;
-            if (member != SharedPtrMember::None &&
-                !(member == SharedPtrMember::Dtor && holdsQueue(call.getOperand(0).getType(), true)))
+            if (member != SharedPtrMember::None && (member != SharedPtrMember::Dtor || endsQuietly(call.getOperand(0))))
                 return WalkResult::advance();
             if (destroysQueue(call)) {
                 out = Refusal{op, "the queue may be destroyed while the element is borrowed"};
@@ -776,6 +798,7 @@ std::optional<Refusal> BorrowChecker::checkPop(QueuePopOp pop, int64_t id, Type 
     curId = id;
     curType = queueType;
     popMemo.clear();
+    endMemo.clear();
     // A transfer moves the element into the program's own object and keeps
     // nothing of the queue's: it borrows nothing, so it stands in the way
     // of nothing.
