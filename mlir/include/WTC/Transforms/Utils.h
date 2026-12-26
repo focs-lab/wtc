@@ -118,6 +118,11 @@ bool hasAnnotation(cir::FuncOp funcOp, StringRef annotation);
 // and the moving one would empty an object the program still uses.
 bool takesRvalue(cir::FuncOp f);
 
+// A symbol as the front end mangled it. wtc-link adds .uN to what a second
+// file has of its own under a name of the first, and the demangler finds no
+// function in that.
+std::string mangledName(StringRef symbol);
+
 // Whether a value of type `t` holds an object of type `of` by value: is
 // one, or has one as a member, a base or an element, at any depth. Holding
 // by value is acyclic and an incomplete record ends the walk, so no depth

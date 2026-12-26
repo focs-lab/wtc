@@ -27,7 +27,7 @@ Name nameOf(StringRef mangled) {
         n.base = mangled.str();
         return n;
     }
-    const std::string s = mangled.str();
+    const std::string s = mangledName(mangled);
     llvm::ItaniumPartialDemangler d;
     if (d.partialDemangle(s.c_str()) || !d.isFunction()) return n;
     auto take = [](char *c) {

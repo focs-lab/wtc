@@ -89,7 +89,7 @@ enum class SharedPtrMember { None, Bool, Get, Deref, Arrow, Dtor, CompareNull };
 // and between versions of each (inline namespaces, ABI tags).
 SharedPtrMember classifySharedPtrCall(cir::FuncOp f) {
     if (!f) return SharedPtrMember::None;
-    const std::string mangled = f.getSymName().str();
+    const std::string mangled = mangledName(f.getSymName());
     llvm::ItaniumPartialDemangler d;
     if (d.partialDemangle(mangled.c_str())) return SharedPtrMember::None;
     auto take = [](char *s) {

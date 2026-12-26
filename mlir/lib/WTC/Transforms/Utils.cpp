@@ -121,9 +121,13 @@ bool hasAnnotation(cir::FuncOp funcOp, StringRef annotation) {
     return false;
 }
 
+std::string mangledName(StringRef symbol) {
+    return (symbol.starts_with("_Z") ? symbol.take_until([](char c) { return c == '.'; }) : symbol).str();
+}
+
 bool takesRvalue(cir::FuncOp f) {
     llvm::ItaniumPartialDemangler d;
-    std::string mangled = f.getSymName().str();
+    const std::string mangled = mangledName(f.getSymName());
     if (d.partialDemangle(mangled.c_str())) return false;
     char *params = d.getFunctionParameters(nullptr, nullptr);
     if (!params) return false;
@@ -232,7 +236,7 @@ const LibraryClass *libraryClassOf(StringRef mangled, std::string &base, bool &c
         return nullptr;
     // The demangler's nodes point into the name it parsed, so the copy
     // lives as long as they are read.
-    const std::string name = mangled.str();
+    const std::string name = mangledName(mangled);
     llvm::ItaniumPartialDemangler d;
     if (d.partialDemangle(name.c_str()) || !d.isFunction()) return nullptr;
     size_t n = 0;
@@ -510,7 +514,7 @@ struct MemberName {
 
 static std::optional<MemberName> memberName(StringRef mangled) {
     if (!mangled.starts_with("_Z")) return std::nullopt;
-    const std::string name = mangled.str();
+    const std::string name = mangledName(mangled);
     llvm::ItaniumPartialDemangler d;
     if (d.partialDemangle(name.c_str()) || !d.isFunction()) return std::nullopt;
     MemberName m;

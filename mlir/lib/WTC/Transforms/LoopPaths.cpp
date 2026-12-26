@@ -35,7 +35,7 @@ AtomicName readAtomicName(StringRef mangled) {
     AtomicName out;
     if (!mangled.starts_with("_Z")) return out;
     llvm::ItaniumPartialDemangler d;
-    const std::string sym = mangled.str();
+    const std::string sym = mangledName(mangled);
     if (d.partialDemangle(sym.c_str()) || !d.isFunction()) return out;
     auto take = [](char *s) {
         std::string r = s ? s : "";

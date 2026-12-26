@@ -11,7 +11,7 @@
 
 namespace mlir::wtc {
 
-std::string demangledName(cir::FuncOp f) { return llvm::demangle(f.getSymName().str()); }
+std::string demangledName(cir::FuncOp f) { return llvm::demangle(mangledName(f.getSymName())); }
 
 // A function's name without its last parameter list, for a remark:
 // "f(int)::$_0::operator()" for a lambda's call.

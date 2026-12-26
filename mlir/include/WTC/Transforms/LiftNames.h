@@ -4,6 +4,8 @@
 // Names as the lifting passes read them: a C++ function's mangled name in
 // parts, a record's name, and the short forms the remarks use.
 
+#include "WTC/Transforms/Utils.h"
+
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -27,7 +29,7 @@ inline Name nameOf(llvm::StringRef mangled) {
         n.base = mangled.str();
         return n;
     }
-    const std::string s = mangled.str();
+    const std::string s = mangledName(mangled);
     llvm::ItaniumPartialDemangler d;
     if (d.partialDemangle(s.c_str()) || !d.isFunction()) return n;
     auto take = [](char *c) {

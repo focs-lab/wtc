@@ -1898,13 +1898,13 @@ bool QueueOwnershipAnalysisPass::namedByAnotherName(Operation *symbol) {
                     namedByOtherName.insert(to.getOperation());
         for (const auto &n : namedElsewhere) {
             llvm::ItaniumPartialDemangler d;
-            const std::string mangled = n.getKey().str();
+            const std::string mangled = mangledName(n.getKey());
             if (!d.partialDemangle(mangled.c_str()) && d.isCtorOrDtor()) namedStructors.insert(llvm::demangle(mangled));
         }
     }
     if (namedByOtherName.contains(symbol)) return true;
     return (f.isCxxConstructor() || f.isCxxDestructor()) &&
-           namedStructors.contains(llvm::demangle(f.getSymName().str()));
+           namedStructors.contains(llvm::demangle(mangledName(f.getSymName())));
 }
 
 void QueueOwnershipAnalysisPass::markSharedCopies() {
