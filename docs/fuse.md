@@ -53,23 +53,20 @@ the program looks after itself:
 - The consumer's own thread sees that the consumer has been on the producer's
   for two milliseconds of its processor time without coming back to the
   queue, and wants it. The consumer changes over at its next round, or when it
-  lets go of a mutex, and goes on on its own thread as in the program as
+  lets go of a lock, and goes on on its own thread as in the program as
   written.
 - Where the pop itself tries for a tenth of a millisecond or more before it
   says that there is nothing, each push would pay for that. After some of
   those the two run on a thread each as well.
 - It comes back when it has caught up. The third time within a second it does
   not: from then on the two run on a thread each, as written.
-- It stays where it is while it holds a lock that knows its owner (a recursive
-  or an error-checking mutex, a reader-writer lock), and in the code of a
-  `wtc::queue`.
+- It stays where it is in the code of a `wtc::queue`.
 - Where it does not come back for a second, the program says so on standard
   error, once, and aborts if `WTC_FUSE_ABORT` is set.
 
 So a wait that is in the consumer's own code costs some milliseconds and no
 more. Not helped, only told of:
 
-- a consumer that waits while it holds a lock that knows its owner;
 - a consumer that waits inside a library or another object file. Ahead of
   `read`, `recv` and `accept` it goes to its own thread if nothing has come,
   and ahead of `fgets`, `getline` and the like if it has found nothing in its
@@ -84,6 +81,36 @@ more. Not helped, only told of:
 
 Nor is it moved out of a signal's handler that runs the same code, as long as
 the handler has its signal blocked (no `SA_NODEFER`).
+
+## Locks
+
+Who holds a lock is known when the program runs. Each call by which the
+program's source file takes or lets go of a lock goes to the runtime, which
+counts what each side holds: `pthread_mutex_`, `pthread_rwlock_`,
+`pthread_spin_` and `mtx_` with all their kinds of `lock`, and so everything
+`<mutex>` and `<shared_mutex>` have but `call_once`; and the making of a
+function's static object, which others wait for.
+
+- **The producer pushes with a lock in its hands.** The consumer is not run
+  there; its own thread gets the element. The third time within a second the
+  two run on a thread each from then on, as written. So a consumer never waits
+  for its own producer's lock, nor gets a recursive one a second time.
+- **The consumer takes a lock that knows its owner**: a recursive, an
+  error-checking or a robust mutex, one that inherits a priority or has a
+  ceiling, a reader-writer lock. The mutex itself says which it is. The consumer
+  goes to its own thread first and takes it there. The third time within a
+  second it stays there.
+- **It takes a plain mutex or a spin lock.** It tries where it is, and if it has
+  to wait long it goes to its own thread and waits there. It may change over
+  with one in its hands: to the C library any thread may let go of such a one.
+- **It comes to the queue with a lock held**: it does so on its own thread, for
+  good. **It yields or sleeps with one**: on its own thread, and it goes on
+  there until it holds none.
+- With `flock` and `lockf` it goes to its own thread, as with a `read`.
+
+A lock handed from one thread to another, taken by the one and let go of by the
+other, counts as held by the first for ever, which only costs the fusion. The
+language and POSIX forbid it for all of these.
 
 ## Whether to
 
@@ -179,7 +206,7 @@ until a push wakes it took 1.5 cores and 3 to 4 us at a load of 0.1.
 ## On your word
 
 The rest of what the report says to look at. What hangs, and is told of: the
-two waits above that are not helped.
+waits above that are not helped.
 
 What is slow:
 

@@ -11,9 +11,9 @@
 //   round   wtc_fuse_round() at the start of the loop's body, of the function,
 //           or after the label.
 //
-// And in the whole module std::thread's start and the calls that ask which
-// thread they are made on go to the runtime, which passes on what is not the
-// consumer's. Nothing else changes.
+// And in the whole module std::thread's start, the calls that take locks or let
+// them go, and those that ask which thread they are made on go to the runtime,
+// which passes on what is not the consumer's. Nothing else changes.
 
 #include "WTC/Transforms/FusionReport.h"
 #include "WTC/Transforms/Passes.h"
@@ -59,13 +59,31 @@ constexpr std::pair<llvm::StringLiteral, llvm::StringLiteral> kRenamed[] = {
     {"__errno_location", "wtc_fuse_errno"},
     {"gettid", "wtc_fuse_gettid"},
     {"pthread_mutex_lock", "wtc_fuse_mutex_lock"},
+    {"pthread_mutex_timedlock", "wtc_fuse_mutex_timedlock"},
+    {"pthread_mutex_clocklock", "wtc_fuse_mutex_clocklock"},
     {"pthread_mutex_trylock", "wtc_fuse_mutex_trylock"},
     {"pthread_mutex_unlock", "wtc_fuse_mutex_unlock"},
     {"pthread_rwlock_rdlock", "wtc_fuse_rwlock_rdlock"},
     {"pthread_rwlock_tryrdlock", "wtc_fuse_rwlock_tryrdlock"},
+    {"pthread_rwlock_timedrdlock", "wtc_fuse_rwlock_timedrdlock"},
+    {"pthread_rwlock_clockrdlock", "wtc_fuse_rwlock_clockrdlock"},
     {"pthread_rwlock_wrlock", "wtc_fuse_rwlock_wrlock"},
     {"pthread_rwlock_trywrlock", "wtc_fuse_rwlock_trywrlock"},
+    {"pthread_rwlock_timedwrlock", "wtc_fuse_rwlock_timedwrlock"},
+    {"pthread_rwlock_clockwrlock", "wtc_fuse_rwlock_clockwrlock"},
     {"pthread_rwlock_unlock", "wtc_fuse_rwlock_unlock"},
+    {"pthread_spin_lock", "wtc_fuse_spin_lock"},
+    {"pthread_spin_trylock", "wtc_fuse_spin_trylock"},
+    {"pthread_spin_unlock", "wtc_fuse_spin_unlock"},
+    {"mtx_lock", "wtc_fuse_mtx_lock"},
+    {"mtx_timedlock", "wtc_fuse_mtx_timedlock"},
+    {"mtx_trylock", "wtc_fuse_mtx_trylock"},
+    {"mtx_unlock", "wtc_fuse_mtx_unlock"},
+    {"flock", "wtc_fuse_flock"},
+    {"lockf", "wtc_fuse_lockf"},
+    {"__cxa_guard_acquire", "wtc_fuse_static_acquire"},
+    {"__cxa_guard_release", "wtc_fuse_static_release"},
+    {"__cxa_guard_abort", "wtc_fuse_static_abort"},
     {"sched_setaffinity", "wtc_fuse_sched_setaffinity"},
     {"sched_getaffinity", "wtc_fuse_sched_getaffinity"},
     {"sched_yield", "wtc_fuse_sched_yield"},
