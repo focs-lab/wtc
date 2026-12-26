@@ -1,5 +1,6 @@
 #include "WTC/Transforms/VirtualCalls.h"
 
+#include "WTC/Transforms/LibraryModels.h"
 #include "WTC/Transforms/LiftNames.h"
 #include "WTC/Transforms/Utils.h"
 
@@ -101,7 +102,8 @@ llvm::SmallVector<cir::FuncOp, 4> VirtualCallees::resolve(cir::CallOp call, bool
             if (!elts || elts.size() <= index) continue;
             auto view = dyn_cast<cir::GlobalViewAttr>(elts[index]);
             if (!view) continue;
-            auto f = symbolIn<cir::FuncOp>(module, view.getSymbol().getValue());
+            // A destructor's slot may name an alias (D1 of D2).
+            auto f = throughAliases(module, symbolIn<cir::FuncOp>(module, view.getSymbol().getValue()));
             if (!f) continue;
             // The call's signature, the object aside.
             auto ft = f.getFunctionType();

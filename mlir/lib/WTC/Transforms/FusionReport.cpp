@@ -118,7 +118,7 @@ private:
         llvm::SmallVector<Operation *> todo(all.begin(), all.end());
         while (!todo.empty())
             todo.pop_back_val()->walk([&](cir::GetGlobalOp gg) {
-                auto g = symbolIn<cir::FuncOp>(module, gg.getName());
+                auto g = throughAliases(module, symbolIn<cir::FuncOp>(module, gg.getName()));
                 if (!g || g.getBody().empty() || all.contains(g)) return;
                 for (Operation *h : pf.from(g))
                     if (all.insert(h).second) todo.push_back(h);
@@ -877,7 +877,7 @@ void Report::findRounds(const llvm::DenseSet<Operation *> &all) {
             for (Value v : c.getArgOperands()) {
                 while (auto cast = v.getDefiningOp<cir::CastOp>()) v = cast.getSrc();
                 auto gg = v.getDefiningOp<cir::GetGlobalOp>();
-                auto h = gg ? symbolIn<cir::FuncOp>(module, gg.getName()) : cir::FuncOp();
+                auto h = gg ? throughAliases(module, symbolIn<cir::FuncOp>(module, gg.getName())) : cir::FuncOp();
                 answer.stays |= h && !h.getBody().empty() && !isSystemFunction(h) && !isSystemFunction(f);
             }
         });

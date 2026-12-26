@@ -41,6 +41,7 @@
 // type, or code the module does not have. Locks and the order in which
 // threads start and stop are not read.
 
+#include "WTC/Transforms/LibraryModels.h"
 #include "WTC/Transforms/Passes.h"
 #include "WTC/Transforms/PathFields.h"
 #include "WTC/Transforms/Utils.h"
@@ -91,7 +92,7 @@ void PathReportPass::runOnOperation() {
     ModuleOp module = getOperation();
     const SymbolNames names(module);
     markAllAnalysesPreserved();
-    cir::FuncOp start = symbolIn<cir::FuncOp>(module, StringRef(root));
+    cir::FuncOp start = throughAliases(module, symbolIn<cir::FuncOp>(module, StringRef(root)));
     unsigned found = start ? 1 : 0;
     if (!start)
         for (cir::FuncOp f : module.getOps<cir::FuncOp>())

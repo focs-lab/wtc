@@ -254,8 +254,8 @@ unsigned spawnEntryOperand(cir::CallOp op);
 unsigned spawnFirstArgOperand(cir::CallOp op);
 
 // A function-typed operand (a thread entry point, say) traced through casts
-// to the cir.get_global that names it, resolved to the function. Null if
-// the trail does not end at a named function.
+// to the cir.get_global that names it, resolved to the function, that of an
+// alias to its aliasee. Null if the trail does not end at a named function.
 cir::FuncOp resolveFunctionOperand(Value v);
 
 // One address an operation reads or writes through: a plain load or store,

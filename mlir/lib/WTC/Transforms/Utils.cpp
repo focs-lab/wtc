@@ -1,5 +1,6 @@
 #include "WTC/Transforms/Utils.h"
 #include "WTC/AssemblyNames.h"
+#include "WTC/Transforms/LibraryModels.h"
 #include "WTC/WTCAttrs.h"
 
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
@@ -690,8 +691,8 @@ llvm::SmallVector<cir::FuncOp, 4> indirectCallees(cir::CallOp call) {
     llvm::SmallVector<cir::FuncOp, 4> out;
     if (!call.isIndirect()) return out;
     Value fnv = traceToRoot(call.getIndirectCall());
-    if (auto gg = fnv.getDefiningOp<cir::GetGlobalOp>()) {
-        if (auto f = symbolFrom<cir::FuncOp>(gg, gg.getNameAttr())) out.push_back(f);
+    if (fnv.getDefiningOp<cir::GetGlobalOp>()) {
+        if (auto f = resolveFunctionOperand(fnv)) out.push_back(f);
         return out;
     }
     // A parameter of the enclosing function: the actuals at every call of
@@ -714,8 +715,7 @@ llvm::SmallVector<cir::FuncOp, 4> indirectCallees(cir::CallOp call) {
         if (!site || site.isIndirect()) { out.clear(); return out; }   // its address is taken
         const unsigned k = firstRealOperand(site) + idx;
         if (k >= site.getNumOperands()) { out.clear(); return out; }
-        auto g = traceToRoot(site.getOperand(k)).getDefiningOp<cir::GetGlobalOp>();
-        auto f = g ? symbolFrom<cir::FuncOp>(g, g.getNameAttr()) : cir::FuncOp();
+        cir::FuncOp f = resolveFunctionOperand(traceToRoot(site.getOperand(k)));
         if (!f) { out.clear(); return out; }
         if (!llvm::is_contained(out, f)) out.push_back(f);
     }
@@ -755,8 +755,9 @@ cir::FuncOp resolveFunctionOperand(Value v) {
     auto getGlobal = root.getDefiningOp<cir::GetGlobalOp>();
     if (!getGlobal)
         return nullptr;
-    return symbolFrom<cir::FuncOp>(
-        getGlobal, getGlobal.getNameAttr());
+    // Called through its address, an alias runs its aliasee, as in a call.
+    return throughAliases(getGlobal->getParentOfType<ModuleOp>(),
+                          symbolFrom<cir::FuncOp>(getGlobal, getGlobal.getNameAttr()));
 }
 
 // The stored value if `alloca` is written exactly once, null stores aside,

@@ -1,5 +1,6 @@
 #include "WTC/Transforms/LiftWaits.h"
 #include "WTC/Transforms/ProgressRequirements.h"
+#include "WTC/Transforms/LibraryModels.h"
 #include "WTC/Transforms/LiftNames.h"
 #include "WTC/Transforms/Refusal.h"
 #include "WTC/Transforms/ThreadInstances.h"
@@ -1107,9 +1108,12 @@ private:
         graphDone = true;
         llvm::SetVector<Operation *> takenSet;
         bool handlers = false;
+        // An alias has no body: what runs is its aliasee (a destructor's
+        // D1, of D2).
+        auto function = [&](StringRef name) { return throughAliases(module, module.lookupSymbol<cir::FuncOp>(name)); };
         module.walk([&](Operation *op) {
             if (auto gg = dyn_cast<cir::GetGlobalOp>(op))
-                if (auto f = module.lookupSymbol<cir::FuncOp>(gg.getName())) takenSet.insert(f);
+                if (auto f = function(gg.getName())) takenSet.insert(f);
             if (auto c = dyn_cast<cir::CallOp>(op))
                 if (cir::FuncOp g = lookupCallee(c)) {
                     Name n = nameOf(g.getSymName());
@@ -1120,7 +1124,7 @@ private:
             if (isa<cir::FuncOp>(op)) return;  // an alias names its aliasee, which takes no address
             for (NamedAttribute a : op->getAttrs())
                 a.getValue().walk([&](cir::GlobalViewAttr gv) {
-                    if (auto f = module.lookupSymbol<cir::FuncOp>(gv.getSymbol().getValue())) takenSet.insert(f);
+                    if (auto f = function(gv.getSymbol().getValue())) takenSet.insert(f);
                 });
         });
         taken.clear();
@@ -1145,7 +1149,7 @@ private:
             Value d = c.getOperand(2);
             while (auto cast = d.getDefiningOp<cir::CastOp>()) d = cast.getSrc();
             if (auto gg = d.getDefiningOp<cir::GetGlobalOp>()) {
-                if (auto f = module.lookupSymbol<cir::FuncOp>(gg.getName())) destructors.push_back(f);
+                if (auto f = function(gg.getName())) destructors.push_back(f);
             } else if (!d.getDefiningOp<cir::ConstantOp>()) {
                 anything.try_emplace(c->getParentOfType<cir::FuncOp>(),
                                      "throws an object whose destructor the pass cannot name");

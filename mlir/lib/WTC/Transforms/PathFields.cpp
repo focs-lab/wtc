@@ -1,5 +1,6 @@
 #include "WTC/Transforms/PathFields.h"
 
+#include "WTC/Transforms/LibraryModels.h"
 #include "WTC/Transforms/Utils.h"
 
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
@@ -50,7 +51,7 @@ void PathFields::graph() {
     };
     if (auto uses = SymbolTable::getSymbolUses(&module.getBodyRegion()))
         for (const SymbolTable::SymbolUse &use : *uses) {
-            auto to = symbolIn<cir::FuncOp>(module, use.getSymbolRef().getRootReference());
+            auto to = throughAliases(module, symbolIn<cir::FuncOp>(module, use.getSymbolRef().getRootReference()));
             if (!to || to.getBody().empty()) continue;
             Operation *user = use.getUser();
             Operation *in = isa<cir::FuncOp>(user) ? user : user->getParentOfType<cir::FuncOp>().getOperation();
@@ -114,7 +115,7 @@ void PathFields::graph() {
         // An address handed straight to a function without a body here (a
         // signal's handler): called from there, whatever else calls it.
         f.walk([&](cir::GetGlobalOp gg) {
-            auto g = symbolIn<cir::FuncOp>(module, gg.getName());
+            auto g = throughAliases(module, symbolIn<cir::FuncOp>(module, gg.getName()));
             if (!g) return;
             for (Operation *u : gg.getResult().getUsers()) {
                 if (auto st = dyn_cast<cir::StoreOp>(u); st && goesOut.contains(record(st.getAddr()))) handedOut.insert(g);
