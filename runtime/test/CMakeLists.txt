@@ -75,6 +75,13 @@ target_link_libraries(spsc_ring_bursty_stress PRIVATE wtc_rt_flags)
 target_compile_definitions(spsc_ring_bursty_stress PRIVATE WTC_STRESS_BURSTY=1)
 add_test(NAME spsc_ring_bursty_stress COMMAND spsc_ring_bursty_stress 5000)
 
+# A lent element's block outlives its queue where another thread reads it.
+add_executable(readers_test readers_test.cpp)
+target_link_libraries(readers_test PRIVATE wtc_rt_flags)
+target_compile_options(readers_test PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-attributes>)
+add_test(NAME readers_test COMMAND readers_test)
+add_test(NAME readers_exit COMMAND readers_test exit)
+
 # The test that proves the tests can fail: two producers must be caught, and
 # the test asserts the exact message of the catcher rather than "it failed
 # somehow". With WTC_CHECK the catcher is the contract check, which aborts;

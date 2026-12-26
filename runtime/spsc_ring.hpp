@@ -13,7 +13,7 @@
 //   slot: elements are lost or duplicated and a slot holding a shared_ptr is
 //   torn across its two words, so its control block is freed twice or never.
 //   A second consumer moves the same slot out twice. A destructor that runs
-//   under a live reader frees the block it is reading. None of this is
+//   under a live try_pop frees the block it is reading. None of this is
 //   detected at runtime unless WTC_CHECK is defined, and TSan reports it only
 //   on interleavings where it happens to occur.
 //
@@ -41,6 +41,11 @@
 // pointer kept too long reads garbage rather than a plausible element).
 // The lent slot is always in the consumer's current block, which the
 // consumer has not announced as left, so the producer never reuses it.
+//
+// The consumer may read the element it was lent last while another thread
+// destroys the ring: having popped it, it is done with the queue. A trivially
+// destructible element stays then: its block is left to the consumer's
+// thread, which frees it as it ends (readers.hpp).
 //
 // Design. Elements are numbered from zero. Blocks of kSlots slots are linked
 // in a ring; slot i of a block holds element (block.end - kSlots + i). The
@@ -106,6 +111,7 @@
 #include <utility>
 
 #include "element.hpp"
+#include "readers.hpp"
 
 #ifdef WTC_CHECK
 #include <pthread.h>
@@ -182,7 +188,7 @@ class spsc_ring {
     alignas(Slot) unsigned char raw[sizeof(Slot)];
   };
 
-  struct alignas(kLine) alignas(cell) block {
+  struct alignas(kLine) alignas(cell) block : readers::node {
     // Written by the producer only: once at construction and once per
     // insertion. Read by the consumer at turnover, after it has seen a
     // published count beyond this block.
@@ -196,7 +202,10 @@ class spsc_ring {
     // touched every line, and throughput fell by forty times, measured.
     alignas(kLine) alignas(cell) cell slots[kSlots];
 
-    block() : next(nullptr), end(0) {}
+    block() : next(nullptr), end(0) {
+      bytes = sizeof(block);
+      free = [](readers::node* n) { delete static_cast<block*>(n); };
+    }
   };
 
   struct producer_state {
@@ -211,6 +220,8 @@ class spsc_ring {
     unsigned off;              // next slot to read in blk
     std::uint64_t cached_push; // last value read from push_pub_
     Slot* lent;                // the element try_pop_borrow handed out, if any
+    readers::reader* reader;   // the thread it was handed to
+    std::uint64_t reader_count;
     unsigned batch;            // elements the slip waits for, 1..kSlipMax
     unsigned rate;             // the producer's elements per pause, times kRateScale
     std::uint64_t slips;       // bounded waits entered, a hint for tests
@@ -319,6 +330,10 @@ class spsc_ring {
     c_.gate.waited(false);
   }
 
+  // Whether an element can stay when the ring goes, for nobody can tell when
+  // it ends.
+  static constexpr bool kStays = std::is_trivially_destructible_v<Slot>;
+
   // Ends the life of the element the last try_pop_borrow lent out.
   void release_lent() {
     if (!c_.lent) return;
@@ -366,19 +381,20 @@ public:
     // reads as drained one lap later, and is reused under the consumer.
     a->end = kSlots;
     p_ = producer_state{a, 0, 0, 0};
-    c_ = consumer_state{a, 0, 0, 0, nullptr, 1, kRateScale, 0, 0, stream_gate{}};
+    c_ = consumer_state{a, 0, 0, 0, nullptr, nullptr, 0, 1, kRateScale, 0, 0, stream_gate{}};
   }
 
   spsc_ring(const spsc_ring&) = delete;
   spsc_ring& operator=(const spsc_ring&) = delete;
 
-  // By contract, no other thread is inside push or try_pop now. The elements
+  // By contract, no other thread is inside push or try_pop now, nor will be;
+  // one may be reading what it was lent last, and that block stays. The elements
   // still queued are the ones from the consumer's position up to the
   // producer's, along the path the consumer would take; then walking from
   // the consumer's block around the ring visits every block exactly once.
   ~spsc_ring() {
-    release_lent();
-    if constexpr (!std::is_trivially_destructible_v<Slot>) {
+    if constexpr (!kStays) {
+      release_lent();
       block* b = c_.blk;
       unsigned off = c_.off;
       for (std::uint64_t n = c_.count; n < p_.count; ++n) {
@@ -390,13 +406,17 @@ public:
       }
     }
     block* start = c_.blk;
-    block* b = start;
-    do {
+    for (block* b = start->next.load(std::memory_order_relaxed); b != start;) {
       block* n = b->next.load(std::memory_order_relaxed);
       delete b;
       b = n;
-    } while (b != start);
+    }
+    if (!(kStays && c_.lent && readers::keep(c_.reader, c_.reader_count, start))) delete start;
   }
+
+  // Whether another thread may still read what it was lent, now that the ring
+  // is to be destroyed.
+  bool read_elsewhere() const { return kStays && c_.lent && readers::elsewhere(c_.reader, c_.reader_count); }
 
   // One copy or one move into the slot, never both: the argument goes
   // straight in by forwarding.
@@ -455,7 +475,8 @@ public:
   }
 
   // The next element in place, or null if the queue was empty. It stays
-  // valid until this consumer's next pop of either kind, or the destructor.
+  // valid until this consumer's next pop of either kind, or the destructor
+  // on its own thread; or, if it is not trivially destructible, on any.
   // The previously lent element is destroyed first, so it must not be
   // referenced any more when this is called.
   Slot* try_pop_borrow() {
@@ -464,6 +485,10 @@ public:
 #endif
     release_lent();
     c_.lent = advance();
+    if (kStays && c_.lent) {
+      c_.reader = readers::mine();
+      c_.reader_count = readers::count(c_.reader);
+    }
     return c_.lent;
   }
 

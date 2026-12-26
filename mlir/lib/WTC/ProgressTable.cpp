@@ -73,10 +73,13 @@ ProgressSpec spec(Level level, Bound bound, Alloc alloc, std::string reason) {
 // spsc_ring::try_pop: an acquire load of the producer's count; the slip,
 // at most kSlipPauses polls of that count with at most kSlipPauses +
 // kSlipGapMax pauses between them; at a block's end a load of the next
-// block and a release store of the consumer's count.
-Bound ringPop() {
-    return Bound::poly({Term{1 + 64 + 2, 0, 0, 0, {}}, Term{kRingSlipPauses, 0, 0, 0, "slip pauses"}});
+// block and a release store of the consumer's count. One that lends takes, the
+// first time its thread does, a place with a fetch-and-add and at most kTries
+// loads and compare-and-swaps (runtime/readers.hpp), and allocates nothing.
+Bound ringPop(uint64_t first = 0) {
+    return Bound::poly({Term{1 + 64 + 2 + first, 0, 0, 0, {}}, Term{kRingSlipPauses, 0, 0, 0, "slip pauses"}});
 }
+constexpr uint64_t kReaderPlace = 1 + 2 * 8;
 
 const char *kBlockFull = "allocates a new block when the current one is full: the queue is unbounded";
 const char *kSegmentFull = "allocates a new segment when the current one is full: the queue is unbounded";
@@ -188,8 +191,10 @@ ProgressSpec unboundedPop(bool shares, Impl impl, const ThreadCounts &counts) {
     switch (impl) {
     case Impl::spsc_inline:
         // spsc_ring::try_pop, lent: nothing allocated, the element
-        // destroyed in place at the next pop.
-        s = spec(Level::wait_free, ringPop(), Alloc::never(), "");
+        // destroyed in place at the next pop. A queue built when much is
+        // kept for readers that have not ended runs as spsc
+        // (readers::room), which this does not say.
+        s = spec(Level::wait_free, ringPop(shares ? kReaderPlace : 0), Alloc::never(), "");
         s.element = shares ? element_dtor : element_move_assign | element_dtor;
         return s;
     case Impl::spsc:

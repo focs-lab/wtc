@@ -51,7 +51,8 @@ is a change of that test. The rows that differ from the two booleans:
   70·n + 8 steps, allocating nothing (`hazard::scan`), though the scan
   frees what no slot holds;
 - the spsc pop's slip polls the producer's count at most 64 times with at
-  most 96 pauses between (67 + 96 pauses);
+  most 96 pauses between (67 + 96 pauses), and 17 more where it lends the
+  element, for the place a thread takes the first time (`readers.hpp`);
 - the mpsc pop is wait-free with a bound for every call: h² hole looks
   and the erase of the hole it takes, its slip, and one retire with its
   scan (since the runtime moves the head past the cells taken out of
@@ -83,7 +84,12 @@ when more than 256 threads hold records at once; the check cannot tell,
 and counts it. No operation takes a static-initialisation guard: the
 tick rate the spsc slip and the waiters read is measured when the first
 queue or waiter is built (`stream_gate.hpp`, `ensure_ticks_per_ms`), so
-the spsc pop and every waiting operation have no first-use effect. Bound
+the spsc pop and every waiting operation have no first-use effect. A pop that
+lends takes a place for its thread the first time, and sets a pthread key only
+where that does not allocate (`readers.hpp`), so it has none either. But that a
+lending pop allocates nothing is said of the queue the compiler chose: one that
+is built while 8 MiB are kept for readers whose queues are gone runs as `spsc`,
+and its pops allocate. Bound
 arithmetic saturates: a bound past 64 bits is finite and not
 instantiated.
 

@@ -17,7 +17,8 @@ Every implementation carries, in its header comment:
 
 | file | substitutes for | the fact to prove |
 |---|---|---|
-| `spsc_ring.hpp` | `wtc::queue<T>` | exactly one thread ever pushes, exactly one ever pops, the copy or move a push runs does not push to the same queue, and the destructor runs after both are done |
+| `spsc_ring.hpp` | `wtc::queue<T>` | exactly one thread ever pushes, exactly one ever pops, the copy or move a push runs does not push to the same queue, and the destructor runs after both are done (the consumer may still read an element it was lent) |
+| `readers.hpp` | nothing: where a queue is destroyed while another thread reads the element it was lent, keeps the block with it until that thread ends | the reader uses the element only in the frame that popped it, and that frame stays on its thread |
 | `segment_queue.hpp` | nothing: it is `wtc::queue<T>`'s general-purpose implementation | none: any number of producers and consumers |
 | `segment_queue.hpp`, single-consumer form | `wtc::queue<T>` | exactly one thread ever pops, any number push, and the destructor runs after all are done |
 | `spmc_queue.hpp` | `wtc::queue<T>` | exactly one thread ever pushes, any number pop, the copy or move a push runs does not push to the same queue, and the destructor runs after all are done |
@@ -53,6 +54,19 @@ push copies or moves it there, and the consumer takes it by moving it out
 (`try_pop(T&)`), by lending it in place (`spsc_inline`), or as the
 `shared_ptr` the original API returns, which the consumer allocates from
 the slot, so that no allocation ever crosses the threads.
+
+A lent element is still the reader's own when another thread destroys the queue
+(`readers.hpp`). Each pop that lends notes the thread that made it. The
+destructor frees every block but the one with the lent element, and that one too
+if the reader is the destroying thread or has ended; else it links the block to
+the reader's place in a table of 256, and the thread's pthread-key destructor
+frees it. A place is taken by a thread's first such pop, with no lock and no
+allocation. A thread that finds none, whose keys are destroyed already, or that
+could set the key only by allocating (glibc, from the 33rd key of the process
+on), counts as one that never ends, and so does main in effect: what is kept for
+it stays, reachable, to the end. The blocks kept are counted; from 8 MiB on, 64
+of the default size, a queue built as `spsc_inline` runs as `spsc`. The queues
+built before may each add a block to that, of the two and more they had.
 
 `segment_queue<Slot, kManyConsumers>` is an unbounded linearisable queue over
 a list of array segments ("FAAArrayQueue"): a push takes the tail segment's

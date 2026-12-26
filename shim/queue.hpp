@@ -66,7 +66,10 @@ using wait_policy = rt::wait_policy;
 //     over an empty owner). That pointer is valid until the consumer's next
 //     try_pop, which is the contract the compiler proves before choosing
 //     the tag; the element is destroyed in place then, so only a trivially
-//     destructible type may be lent. With WTC_CHECK the pointer shares a
+//     destructible type may be lent. The queue may be destroyed meanwhile,
+//     but by another thread: the element's block then stays for the thread
+//     that has it. Where many such blocks are kept, a new queue runs as spsc
+//     (runtime/readers.hpp). With WTC_CHECK the pointer shares a
 //     per-queue guard instead, and a try_pop that finds it still referenced
 //     aborts.
 //
@@ -230,7 +233,8 @@ private:
     void construct() {
         switch (tag_) {
         case topology::spsc_inline:
-            if constexpr (kInlineOk) {
+            if (kInlineOk && rt::readers::room()) {
+                rt::readers::hooked();
 #ifdef WTC_CHECK
                 guard_ = std::shared_ptr<void>(static_cast<void*>(this), [](void*) {});
 #endif
@@ -271,7 +275,8 @@ public:
         switch (tag_) {
         case topology::spsc_inline:
 #ifdef WTC_CHECK
-            check_returned("when the queue is destroyed");
+            // Another thread may still read what it popped last: that stays.
+            if (!impl_.ring.read_elsewhere()) check_returned("when the queue is destroyed");
 #endif
             impl_.ring.~ring_impl();
             break;
