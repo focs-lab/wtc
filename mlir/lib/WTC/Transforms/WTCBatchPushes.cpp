@@ -384,12 +384,16 @@ private:
         // The batch lives for the whole function, so its slot goes where
         // ClangIR puts every other: the top of the entry block, aligned as
         // the batch type asks (it holds elements, which may be over-aligned).
+        // What that is the shim's parameter says; CIR's layout of the record
+        // does not know of an alignas.
         auto fn = loop->getParentOfType<cir::FuncOp>();
         OpBuilder top(&fn.getBody().front(), fn.getBody().front().begin());
         const DataLayout dl(module);
         uint64_t align = 8;
         if (auto pointee = batchPtr.getPointee(); pointee && mlir::isa<cir::RecordType>(pointee))
             align = std::max<uint64_t>(align, dl.getTypeABIAlignment(pointee));
+        if (auto asked = begin.getArgAttrOfType<IntegerAttr>(1, "llvm.align"))
+            align = std::max<uint64_t>(align, asked.getInt());
         auto slot = cir::AllocaOp::create(top, loop.getLoc(), batchPtr, "wtc.batch",
                                           top.getI64IntegerAttr(static_cast<int64_t>(align)));
 
