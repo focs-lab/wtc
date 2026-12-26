@@ -30,18 +30,6 @@
 // where the generic push, on x86-64, holds that read back
 // (decisions/0003, C5 in docs/correctness.md; mutex_order.hpp).
 //
-// Two ways to pop. try_pop moves the element out into the caller's object.
-// try_pop_borrow leaves it where it is and returns its address: the
-// element stays alive, in place, until the consumer's next try_pop or
-// try_pop_borrow, or the destructor, and is destroyed then. That is what
-// lets an element be held inline and handed over without a copy or an
-// allocation; the price is the contract that the caller keeps no pointer
-// into it past its next pop, which the compiler has to prove (with
-// WTC_CHECK the slot is overwritten with 0xDB when it is released, so a
-// pointer kept too long reads garbage rather than a plausible element).
-// The lent slot is always in the consumer's current block, which the
-// consumer has not announced as left, so the producer never reuses it.
-//
 // Design. Elements are numbered from zero. Blocks of kSlots slots are linked
 // in a ring; slot i of a block holds element (block.end - kSlots + i). The
 // producer owns its current block and the pointer out of it; the consumer
@@ -100,7 +88,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <new>
 #include <type_traits>
 #include <utility>
@@ -210,7 +197,6 @@ class spsc_ring {
     std::uint64_t count;       // elements popped so far
     unsigned off;              // next slot to read in blk
     std::uint64_t cached_push; // last value read from push_pub_
-    Slot* lent;                // the element try_pop_borrow handed out, if any
     unsigned batch;            // elements the slip waits for, 1..kSlipMax
     unsigned rate;             // the producer's elements per pause, times kRateScale
     std::uint64_t slips;       // bounded waits entered, a hint for tests
@@ -319,16 +305,6 @@ class spsc_ring {
     c_.gate.waited(false);
   }
 
-  // Ends the life of the element the last try_pop_borrow lent out.
-  void release_lent() {
-    if (!c_.lent) return;
-    c_.lent->~Slot();
-#ifdef WTC_CHECK
-    std::memset(static_cast<void*>(c_.lent), 0xDB, sizeof(Slot));
-#endif
-    c_.lent = nullptr;
-  }
-
   // The next element, or null if the queue was empty; advances past it.
   Slot* advance() {
     if (c_.count == c_.cached_push) {
@@ -366,7 +342,7 @@ public:
     // reads as drained one lap later, and is reused under the consumer.
     a->end = kSlots;
     p_ = producer_state{a, 0, 0, 0};
-    c_ = consumer_state{a, 0, 0, 0, nullptr, 1, kRateScale, 0, 0, stream_gate{}};
+    c_ = consumer_state{a, 0, 0, 0, 1, kRateScale, 0, 0, stream_gate{}};
   }
 
   spsc_ring(const spsc_ring&) = delete;
@@ -377,7 +353,6 @@ public:
   // producer's, along the path the consumer would take; then walking from
   // the consumer's block around the ring visits every block exactly once.
   ~spsc_ring() {
-    release_lent();
     if constexpr (!std::is_trivially_destructible_v<Slot>) {
       block* b = c_.blk;
       unsigned off = c_.off;
@@ -442,7 +417,6 @@ public:
 #ifdef WTC_CHECK
     claim(owner_c_, "consumer");
 #endif
-    release_lent();
     Slot* e = advance();
     if (!e) return false;
     f(std::move(*e));
@@ -452,19 +426,6 @@ public:
 
   bool try_pop(Slot& out) {
     return consume([&](Slot&& s) noexcept { wtc::rt::move_out<Slot>(out, std::move(s)); });
-  }
-
-  // The next element in place, or null if the queue was empty. It stays
-  // valid until this consumer's next pop of either kind, or the destructor.
-  // The previously lent element is destroyed first, so it must not be
-  // referenced any more when this is called.
-  Slot* try_pop_borrow() {
-#ifdef WTC_CHECK
-    claim(owner_c_, "consumer");
-#endif
-    release_lent();
-    c_.lent = advance();
-    return c_.lent;
   }
 
   // Not synchronised; hints for the owning threads only.

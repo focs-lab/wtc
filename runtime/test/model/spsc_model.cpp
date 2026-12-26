@@ -10,7 +10,6 @@
 //   spsc_insert    seven pushes, three tries: the producer comes round to
 //                  the block the consumer has just left and inserts a new
 //                  one after it
-//   spsc_borrow    as spsc_fifo, the elements lent in place
 //
 // Compiled with CONFIG set to one of the above (run.sh does).
 #include "genmc_env.hpp"
@@ -18,10 +17,9 @@
 
 #define spsc_fifo 1
 #define spsc_reuse 2
-#define spsc_borrow 3
-#define spsc_insert 4
+#define spsc_insert 3
 
-#if CONFIG == spsc_fifo || CONFIG == spsc_borrow
+#if CONFIG == spsc_fifo
 enum { WARM = 0, N = 5, TRIES = 5 };
 #elif CONFIG == spsc_reuse
 enum { WARM = 4, N = 3, TRIES = 3 };
@@ -40,12 +38,8 @@ static void* producer(void*) {
 }
 static void* consumer(void*) {
     for (int i = 0; i < TRIES; ++i) {
-#if CONFIG == spsc_borrow
-        if (int* e = q->try_pop_borrow()) assert(*e == next++);
-#else
         int v;
         if (q->try_pop(v)) assert(v == next++);
-#endif
     }
     return nullptr;
 }

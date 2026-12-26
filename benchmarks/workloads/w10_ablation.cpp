@@ -15,7 +15,7 @@
 //          consumer allocates from it, freed by the same thread: the shim's
 //          try_pop() under every tag but spsc_inline
 //   cell   the element in the cell, moved out: the shim's try_pop(T&), and
-//          what spsc_inline lends in place
+//          what a borrowed pop does under spsc_inline
 //
 // giving mpmc_xsp, mpmc_share, mpmc_cell, spsc_xsp, spsc_share, spsc_cell.
 // The same two forms over moodycamel's ConcurrentQueue, the strongest

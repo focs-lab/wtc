@@ -4,8 +4,8 @@
 // consumer. Run it under ThreadSanitizer as well: with a correct ring TSan
 // is silent, and with a second producer (WTC_STRESS_TWO_PRODUCERS) it must
 // report a race, which is the test that the test can fail. With
-// WTC_STRESS_BORROW the elements are held inline and the consumer borrows
-// each one in place instead of moving it out. With WTC_STRESS_DEFERRED the
+// WTC_STRESS_INLINE the elements are held in the ring, not behind shared
+// pointers. With WTC_STRESS_DEFERRED the
 // producer publishes once per run of 64 pushes. With WTC_STRESS_BURSTY the
 // producer sends one element at a time with a pause between them, and the
 // consumer checks that each arrives promptly: the consumer's slip, which
@@ -28,7 +28,7 @@ struct payload {
   std::uint64_t pad[7];
 };
 
-#if defined(WTC_STRESS_BORROW) || defined(WTC_STRESS_BURSTY)
+#if defined(WTC_STRESS_INLINE) || defined(WTC_STRESS_BURSTY)
 using ring = wtc::rt::spsc_ring<payload, 64>;
 #else
 using ring = wtc::rt::spsc_ring<std::shared_ptr<payload>, 64>;
@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
       p.pad[0] = now_ns();
       q.push(p);
       std::this_thread::sleep_for(std::chrono::microseconds(100));
-#elif defined(WTC_STRESS_BORROW)
+#elif defined(WTC_STRESS_INLINE)
       payload p{};
       p.seq = i;
       q.push(p);
@@ -97,10 +97,7 @@ int main(int argc, char** argv) {
   // is not mistaken for a stall.
   auto last_progress = std::chrono::steady_clock::now();
   while (expect < n) {
-#if defined(WTC_STRESS_BORROW)
-    payload* p = q.try_pop_borrow();
-    if (!p) {
-#elif defined(WTC_STRESS_BURSTY)
+#if defined(WTC_STRESS_INLINE) || defined(WTC_STRESS_BURSTY)
     payload got{};
     payload* p = &got;
     if (!q.try_pop(got)) {
@@ -151,9 +148,7 @@ int main(int argc, char** argv) {
   const auto dt = std::chrono::steady_clock::now() - t0;
   const double s = std::chrono::duration<double>(dt).count();
 
-#if defined(WTC_STRESS_BORROW)
-  if (!failed && q.try_pop_borrow()) {
-#elif defined(WTC_STRESS_BURSTY)
+#if defined(WTC_STRESS_INLINE) || defined(WTC_STRESS_BURSTY)
   payload leftover{};
   if (!failed && q.try_pop(leftover)) {
 #else

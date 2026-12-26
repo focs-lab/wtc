@@ -1,4 +1,4 @@
-// Lemmas 1 to 3 of docs/correctness.md on the interleavings their sketches
+// Lemmas 1 and 3 of docs/correctness.md on the interleavings their sketches
 // rely on, with blocks of four slots so that every test crosses many
 // turnovers.
 //
@@ -13,13 +13,8 @@
 //   destroyed_with_elements    the destructor ends every element left.
 //   stress (ring)              producer held at random, runs of deferred
 //                              pushes, consumer held at random inside pops
-//                              and mixing moves and borrows; every element
+//                              and in both forms of them; every element
 //                              once, in order, every empty answer checked.
-// Lemma 2, borrowed elements:
-//   borrow_survives_laps       a borrowed element, including the last slot
-//                              of a block, stays intact while the producer
-//                              laps the ring many times, and is destroyed
-//                              at the next pop, once.
 // Lemma 3, spmc_queue (segments of four cells):
 //   spmc_no_wait_for_consumer  a consumer held inside its pop's taker holds
 //                              no other consumer: another pop takes the
@@ -94,42 +89,12 @@ void destroyed_with_elements() {
     for (long i = 0; i < 37; ++i) q.push(item(0, 1, i));
     item v;
     for (long i = 0; i < 13; ++i) EXPECT(q.try_pop(v));
-    EXPECT(q.try_pop_borrow() != nullptr);  // and one lent
   }
   {
     spmc q;
     for (long i = 0; i < 21; ++i) q.push(item(0, 1, i));
     item v;
     EXPECT(q.try_pop(v));
-  }
-  EXPECT(lemma::live.load() == 0);
-}
-
-void borrow_survives_laps() {
-  {
-    ring q;  // one producer (prod) and one consumer (this thread) throughout
-    lemma::gate first_four, laps;
-    std::thread prod([&] {
-      for (long i = 0; i < 4; ++i) q.push(item(0, 1, i));
-      first_four.stop_here();
-      for (long i = 4; i < 4 + 200; ++i) q.push(item(0, 1, i));  // fifty laps' worth
-      laps.stop_here();
-    });
-    first_four.wait_arrival();
-    item* p = nullptr;
-    for (long i = 0; i < 4; ++i) p = q.try_pop_borrow();  // ends on the block's last slot
-    EXPECT(p && p->seq == 3);
-    first_four.release();
-    laps.wait_arrival();
-    EXPECT(p->seq == 3);  // still the lent element
-    const long before = lemma::live.load();
-    item* n = q.try_pop_borrow();
-    EXPECT(lemma::live.load() == before - 1);  // the lent one ended, once
-    EXPECT(n && n->seq == 4);
-    item v;
-    for (long i = 5; i < 204; ++i) EXPECT(q.try_pop(v) && v.seq == i);
-    laps.release();
-    prod.join();
   }
   EXPECT(lemma::live.load() == 0);
 }
@@ -227,24 +192,20 @@ void ring_stress(long n) {
     std::mt19937 r(2);
     long next = 0;
     while (next < n) {
-      const unsigned how = r() % 3;
+      const unsigned how = r() % 2;
       bool got = false;
       long seen = -1;
       if (how == 0) {
         item v;
         got = check.pop([&] { return q.try_pop(v); });
         seen = v.seq;
-      } else if (how == 1) {
+      } else {
         got = check.pop([&] {
           return q.consume([&](item&& e) noexcept {
             seen = e.seq;
             if ((e.seq & 255) == 0) std::this_thread::yield();
           });
         });
-      } else {
-        item* p = nullptr;
-        got = check.pop([&] { return (p = q.try_pop_borrow()) != nullptr; });
-        if (got) seen = p->seq;
       }
       if (got) {
         EXPECT(seen == next);
@@ -316,7 +277,6 @@ int main(int argc, char** argv) {
   deferred_push_reads_empty();
   taker_holds_slot();
   destroyed_with_elements();
-  borrow_survives_laps();
   spmc_no_wait_for_consumer();
   spmc_taker_holds_segment();
   ring_stress(n);

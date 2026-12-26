@@ -47,7 +47,6 @@ header_configs="segment_model:segment_one_retire:14 segment_model:segment_one_em
                 hazard_model:hazard_one:14 hazard_model:hazard_two:14
                 hazard_model:hazard_mark:14 hazard_model:hazard_handover:14
                 spsc_model:spsc_fifo:8 spsc_model:spsc_reuse:8 spsc_model:spsc_insert:10
-                spsc_model:spsc_borrow:8
                 bounded_model:bounded_spsc:6 bounded_model:bounded_settled:6
                 bounded_model:bounded_full:6 bounded_model:bounded_room:6
                 bounded_model:bounded_empty:6

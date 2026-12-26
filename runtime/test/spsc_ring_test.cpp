@@ -288,50 +288,9 @@ void every_element_destroyed_once() {
     tracked out(0);
     for (std::uint64_t i = 0; i < 10; ++i) EXPECT(q.try_pop(out) && out.v == i);
     EXPECT(tracked::live == 27 + 1); // the 27 still queued, and out
-    for (std::uint64_t i = 10; i < 15; ++i) {
-      tracked* b = q.try_pop_borrow();
-      EXPECT(b && b->v == i);
-    }
-    EXPECT(tracked::live == 22 + 1 + 1); // queued, out, and the one lent
   }
-  // The destructor ended the 22 still queued and the one lent; out is gone
-  // with its scope.
+  // The destructor ended the 27 still queued; out is gone with its scope.
   EXPECT(tracked::live == 0);
-}
-
-void borrowed_element_lives_until_the_next_pop() {
-  wtc::rt::spsc_ring<tracked, 8> q;
-  q.push(tracked(1));
-  q.push(tracked(2));
-  tracked* first = q.try_pop_borrow();
-  EXPECT(first && first->v == 1);
-  EXPECT(tracked::live == 2); // still alive, in place
-  q.push(tracked(3));         // a push does not disturb it
-  EXPECT(first->v == 1);
-  tracked* second = q.try_pop_borrow();
-  EXPECT(second && second->v == 2);
-  EXPECT(tracked::live == 2); // first destroyed, 2 lent, 3 queued
-  EXPECT(q.try_pop_borrow() != nullptr);
-  EXPECT(q.try_pop_borrow() == nullptr); // empty, and 3 released
-  EXPECT(tracked::live == 0);
-}
-
-void borrowed_element_survives_the_producer_moving_on() {
-  // Two slots per block: the element lent from the last slot of a block
-  // must stay intact while the producer fills new blocks, because the
-  // consumer has not yet announced that it left the block it lives in.
-  wtc::rt::spsc_ring<std::uint64_t, 2> q;
-  q.push(0);
-  q.push(1);
-  EXPECT(*q.try_pop_borrow() == 0);
-  std::uint64_t* lent = q.try_pop_borrow();
-  EXPECT(lent && *lent == 1);
-  for (std::uint64_t i = 2; i < 40; ++i) q.push(i);
-  EXPECT(*lent == 1);
-  for (std::uint64_t i = 2; i < 40; ++i) {
-    std::uint64_t* b = q.try_pop_borrow();
-    EXPECT(b && *b == i);
-  }
 }
 
 void deferred_pushes_appear_at_publish() {
@@ -353,8 +312,6 @@ int main() {
   deferred_pushes_appear_at_publish();
   element_without_default_constructor();
   every_element_destroyed_once();
-  borrowed_element_lives_until_the_next_pop();
-  borrowed_element_survives_the_producer_moving_on();
   empty_queue_pops_nothing();
   fifo_across_many_blocks();
   interleaved_reuses_blocks_without_growing();

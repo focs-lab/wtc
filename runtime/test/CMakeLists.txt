@@ -56,11 +56,11 @@ add_executable(spsc_ring_stress spsc_ring_stress.cpp)
 target_link_libraries(spsc_ring_stress PRIVATE wtc_rt_flags)
 add_test(NAME spsc_ring_stress COMMAND spsc_ring_stress 2000000)
 
-# The same, with elements held inline and borrowed in place by the consumer.
-add_executable(spsc_ring_borrow_stress spsc_ring_stress.cpp)
-target_link_libraries(spsc_ring_borrow_stress PRIVATE wtc_rt_flags)
-target_compile_definitions(spsc_ring_borrow_stress PRIVATE WTC_STRESS_BORROW=1)
-add_test(NAME spsc_ring_borrow_stress COMMAND spsc_ring_borrow_stress 2000000)
+# The same, with elements held in the ring.
+add_executable(spsc_ring_inline_stress spsc_ring_stress.cpp)
+target_link_libraries(spsc_ring_inline_stress PRIVATE wtc_rt_flags)
+target_compile_definitions(spsc_ring_inline_stress PRIVATE WTC_STRESS_INLINE=1)
+add_test(NAME spsc_ring_inline_stress COMMAND spsc_ring_inline_stress 2000000)
 
 # The same, publishing once per run of pushes.
 add_executable(spsc_ring_deferred_stress spsc_ring_stress.cpp)

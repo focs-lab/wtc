@@ -254,22 +254,13 @@ template <class T> struct ring_sp {
     bool try_pop(T& out) { std::shared_ptr<T> p; if (!q.try_pop(p)) return false; out = *p; return true; }
 };
 
-// and our ring holding T inline, popped by borrowing in place, at the
-// shim's block size: shim_spsc_inline without the tag branch and the
-// owner-less shared_ptr, to price those two.
-template <class T> struct ring_borrowed {
-    wtc::rt::spsc_ring<T> q;
-    void push(const T& v) { q.push(v); }
-    bool try_pop(T& out) { T* p = q.try_pop_borrow(); if (!p) return false; out = *p; return true; }
-};
-
 inline const std::vector<std::string>& variant_names() {
     static const std::vector<std::string> v = {
         "shim_generic", "shim_spsc", "shim_spsc_inline", "shim_mpsc", "shim_spmc", "orig_generic", "orig_mpsc", "std_mutex",
         "shim_generic_move", "shim_spsc_move", "shim_inline_move",
         "moodycamel_rw_sp", "moodycamel_rw_inline", "moodycamel_cq_sp",
         "rigtorp_sp", "rigtorp_inline", "boost_spsc_sp", "boost_ms_queue",
-        "ring_inline", "ring_sp", "ring_borrowed",
+        "ring_inline", "ring_sp",
         "lcrq", "lprq", "lscq", "faaarray",
 #if defined(WTC_HAVE_TBB)
         "onetbb_cq_sp",
@@ -298,7 +289,6 @@ bool with_variant(const std::string& name, F&& f) {
     if (name == "boost_ms_queue")        { f.template run<boost_ms_queue<T>>(); return true; }
     if (name == "ring_inline")           { f.template run<ring_inline<T>>(); return true; }
     if (name == "ring_sp")               { f.template run<ring_sp<T>>(); return true; }
-    if (name == "ring_borrowed")         { f.template run<ring_borrowed<T>>(); return true; }
     if (name == "shim_generic_move")     { f.template run<shim_generic_move<T>>(); return true; }
     if (name == "shim_spsc_move")        { f.template run<shim_spsc_move<T>>(); return true; }
     if (name == "shim_inline_move")      { f.template run<shim_inline_move<T>>(); return true; }

@@ -62,9 +62,7 @@
 // producer's count only when they have claimed up to it. The producer's
 // store then usually finds its line still its own.
 //
-// The shim instantiates it with Slot = T, the element by value. Elements
-// cannot be lent: a borrowed element would be destroyed in place when the
-// segment is retired, which no consumer can see coming.
+// The shim instantiates it with Slot = T, the element by value.
 #pragma once
 
 #include <atomic>
