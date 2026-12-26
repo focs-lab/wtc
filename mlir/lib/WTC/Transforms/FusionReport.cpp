@@ -165,6 +165,11 @@ private:
     void bareLoops(const llvm::DenseSet<Operation *> &all);
     void keptParts();
     void locks(const llvm::DenseSet<Operation *> &all);
+    bool otherMutexes();
+    std::optional<bool> others;
+    bool plainLock(cir::CallOp c);
+    std::optional<BlockingQuery> quiet;
+    std::optional<BlockingSite> mayWait(Operation *op);
     bool tellsOfPop(Value v, bool &negated) const;
 };
 
@@ -952,6 +957,118 @@ void Report::keptParts() {
     }
 }
 
+// Whether the module makes a pthread_mutex_t of another kind than the plain
+// one, or uses one that it does not make.
+bool Report::otherMutexes() {
+    auto named = [](Type t, StringRef n) {
+        auto r = dyn_cast<cir::RecordType>(t);
+        return r && r.getName() && r.getName().getValue() == n;
+    };
+    // By value, or what a pointer points to.
+    std::function<bool(Type)> holds = [&](Type t) {
+        if (auto p = dyn_cast<cir::PointerType>(t)) t = p.getPointee();
+        if (named(t, "pthread_mutex_t")) return true;
+        if (auto a = dyn_cast<cir::ArrayType>(t)) return holds(a.getElementType());
+        auto r = dyn_cast<cir::RecordType>(t);
+        return r && !r.isIncomplete() && llvm::any_of(r.getMembers(), [&](Type m) { return !isa<cir::PointerType>(m) && holds(m); });
+    };
+    for (cir::FuncOp f : module.getOps<cir::FuncOp>()) {
+        if (f.getBody().empty() && holds(f.getFunctionType().getReturnType())) return true;
+    }
+    return module
+        .walk([&](Operation *op) {
+            bool other = false;
+            if (auto g = dyn_cast<cir::GlobalOp>(op)) other = !g.getInitialValue() && holds(g.getSymType());
+            // An attribute may say anything.
+            if (auto c = dyn_cast<cir::CallOp>(op); c && c.getNumOperands() == 2)
+                if (cir::FuncOp f = lookupCallee(c); f && f.getSymName() == "pthread_mutex_init") {
+                    auto k = c.getOperand(1).getDefiningOp<cir::ConstantOp>();
+                    auto null = k ? dyn_cast<cir::ConstPtrAttr>(k.getValue()) : cir::ConstPtrAttr();
+                    other = !null || !null.isNullValue();
+                }
+            // Each kind but the plain one has a number.
+            op->getAttrDictionary().walk([&](cir::ConstRecordAttr a) { other |= named(a.getType(), "__pthread_mutex_s"); });
+            // So a constructor writes an initialiser.
+            if (auto m = dyn_cast<cir::GetMemberOp>(op); m && m.getName() == "__kind")
+                for (Operation *u : op->getUsers()) {
+                    auto st = dyn_cast<cir::StoreOp>(u);
+                    auto c = st ? st.getValue().getDefiningOp<cir::ConstantOp>() : cir::ConstantOp();
+                    auto n = c ? dyn_cast<cir::IntAttr>(c.getValue()) : cir::IntAttr();
+                    other |= !n || n.getValue() != 0;
+                }
+            return other ? WalkResult::interrupt() : WalkResult::advance();
+        })
+        .wasInterrupted();
+}
+
+// Whether the lock that is taken here is certain not to know its owner: a
+// std::mutex, by itself or in a guard of the library's, or a pthread_mutex_t
+// where all are plain. Any other may, a class of the program's own as well.
+bool Report::plainLock(cir::CallOp c) {
+    cir::FuncOp f = lookupCallee(c);
+    if (!f) return false;
+    const bool posix = f.getSymName() == "pthread_mutex_lock" || f.getSymName() == "pthread_mutex_trylock";
+    if (posix) {
+        if (!others) others = otherMutexes();
+        return !*others;
+    }
+    if (!isSystemFunction(f)) return false;
+    return llvm::all_of(c.getArgOperands(), [](Value v) {
+        auto p = dyn_cast<cir::PointerType>(v.getType());
+        auto r = p ? dyn_cast<cir::RecordType>(p.getPointee()) : cir::RecordType();
+        if (!r || !r.getName()) return !p;
+        StringRef n = r.getName().getValue();
+        for (StringRef guard : {"std::lock_guard<", "std::unique_lock<", "std::scoped_lock<"})
+            if (n.consume_front(guard)) {
+                n.consume_back(">");
+                llvm::SmallVector<StringRef, 2> of;
+                n.split(of, ", ");
+                return llvm::all_of(of, [](StringRef m) { return m == "std::mutex"; });
+            }
+        return n == "std::mutex";
+    });
+}
+
+// Why the consumer may have to wait here for another thread. With a lock in
+// its hands that knows its owner it cannot change threads, so what is not
+// known not to wait counts.
+std::optional<BlockingSite> Report::mayWait(Operation *op) {
+    if (!quiet) {
+        auto refused = [](Operation *at, std::string why) {
+            return BlockingSite{at, BlockingKind::Refused, std::move(why), cir::FuncOp(), false, {}, {}};
+        };
+        quiet.emplace(
+            module, BlockingKinds{BlockingKind::Allocates, BlockingKind::Throws, BlockingKind::MayThrow},
+            [this, refused](Operation *op, bool) -> std::optional<BlockingSite> {
+                auto f = op->getParentOfType<cir::FuncOp>();
+                if (auto c = dyn_cast<cir::CallOp>(op)) {
+                    cir::FuncOp g = lookupCallee(c);
+                    if (g && g.getBody().empty() && llvm::any_of(c.getArgOperands(), [](Value v) {
+                            while (auto cast = v.getDefiningOp<cir::CastOp>()) v = cast.getSrc();
+                            auto p = dyn_cast<cir::PointerType>(v.getType());
+                            return p && isa<cir::FuncType>(p.getPointee());
+                        }))
+                        return refused(op, "hands a function to " + g.getSymName().str());
+                } else if (f && !isSystemFunction(f) &&
+                           ((goesRound(op) && !WaitLoops::ends(op) && waiting.hears(op)) ||
+                            (isa<cir::LabelOp>(op) && !jumpsOnce(f) && waiting.hears(f)))) {
+                    return refused(op, "goes round for what another thread may say");
+                }
+                return std::nullopt;
+            },
+            [](Operation *op) {  // they let go, throw or ask the time
+                auto c = dyn_cast<cir::CallOp>(op);
+                cir::FuncOp g = c ? lookupCallee(c) : cir::FuncOp();
+                if (!g) return false;
+                const StringRef n = g.getSymName();
+                return n == "pthread_mutex_unlock" || n == "pthread_rwlock_unlock" || n == "pthread_mutex_consistent" ||
+                       (n.starts_with("_ZSt") && n.contains("__throw_")) || n == "clock_gettime" || n == "gettimeofday" ||
+                       (n.starts_with("_ZNSt6chrono") && n.ends_with("3nowEv"));
+            });
+    }
+    return quiet->at(op);
+}
+
 void Report::locks(const llvm::DenseSet<Operation *> &all) {
     const CriticalSections sections(module);
     // The section a call that takes a lock begins, where one is seen.
@@ -983,16 +1100,38 @@ void Report::locks(const llvm::DenseSet<Operation *> &all) {
         return to;
     };
     llvm::DenseMap<Operation *, bool> memo;
-    std::function<bool(cir::FuncOp)> holds = [&](cir::FuncOp f) {
+    std::function<bool(cir::FuncOp)> holds;
+    // Of those, the ones whose address is taken: a call through a pointer may
+    // be of one, where the type is its own or tells nothing.
+    llvm::SetVector<Operation *> byAddress;
+    auto held = [&](cir::CallOp c) {
+        const auto to = called(c);
+        if (llvm::any_of(to, holds)) return true;
+        if (!c.isIndirect() || lookupCallee(c) || VirtualCallees::isVirtual(c)) return false;
+        auto p = dyn_cast<cir::PointerType>(c->getOperand(0).getType());
+        return llvm::any_of(byAddress, [&](Operation *g) {
+            return to.empty() || !p || p.getPointee() == cast<cir::FuncOp>(g).getFunctionType();
+        });
+    };
+    holds = [&](cir::FuncOp f) {
         if (takesLock(f)) return true;
         if (!f || f.getBody().empty()) return false;
         auto [it, fresh] = memo.try_emplace(f, false);
         if (!fresh) return it->second;
         bool any = false;
-        f.walk([&](cir::CallOp c) { any |= llvm::any_of(called(c), holds) && !closes(c); });
+        f.walk([&](cir::CallOp c) { any |= held(c) && !closes(c); });
         return memo[f] = any;
     };
-    auto held = [&](cir::CallOp c) { return llvm::any_of(called(c), holds); };
+    llvm::SetVector<Operation *> taken;
+    if (auto uses = SymbolTable::getSymbolUses(&module.getBodyRegion()))
+        for (const SymbolTable::SymbolUse &u : *uses)
+            if (!isa<cir::CallOp>(u.getUser()))
+                if (auto f = throughAliases(module, module.lookupSymbol<cir::FuncOp>(u.getSymbolRef().getRootReference()))) taken.insert(f);
+    for (bool more = true; more;) {
+        more = false;
+        for (Operation *f : taken) more |= holds(cast<cir::FuncOp>(f)) && byAddress.insert(f);
+        memo.clear();
+    }
     // The consumer: no point while it holds one, nor where it yields.
     auto isPoint = [&](Operation *op) { return comesToQueue(op) || (isa<cir::CallOp>(op) && waiting.rests(op)); };
     Operation *consumerLocks = nullptr;
@@ -1011,6 +1150,42 @@ void Report::locks(const llvm::DenseSet<Operation *> &all) {
             if (!s) return refuse("its consumer takes a lock that is not seen to be let go before it comes back to the queue", c);
             for (Operation *op : s->inside)
                 if (isPoint(op)) return refuse("its consumer comes to the queue with a lock held", c);
+        });
+    }
+    // One that waits for a lock goes to its own thread, unless it is never
+    // asked to change threads.
+    if (answer.stays)
+        for (cir::FuncOp f : pf.live)
+            if (all.contains(f) && !isSystemFunction(f))
+                f.walk([&](cir::CallOp c) {
+                    if (held(c)) refuse("its consumer may wait for a lock whose holder waits for the producer, and calls code that is not known "
+                                        "not to mind on which thread it is, so it cannot go to its own", c);
+                });
+    // Nor can it go with a lock that knows its owner. Such a one may be held
+    // from where it is taken to an unlock in the same block, or to that
+    // block's end where a guard has it; else anywhere in the function.
+    auto mayHold = [&](cir::CallOp c, Operation *op) {
+        if (!closes(c)) return true;
+        Operation *unlock = begins(c)->unlock;
+        if (!unlock && c.getNumOperands() == 1) return true;
+        Operation *in = c->getBlock()->findAncestorOpInBlock(*op);
+        return in && c->isBeforeInBlock(in) && !(unlock && !in->isBeforeInBlock(unlock));
+    };
+    for (cir::FuncOp f : pf.live) {
+        if (!all.contains(f) || isSystemFunction(f) || ofRuntime(f)) continue;
+        f.walk([&](cir::CallOp c) {
+            if (!answer.refused.empty() || !held(c) || plainLock(c)) return;
+            f.walk<WalkOrder::PreOrder>([&](Operation *o) {
+                if (o == c || o == f || !mayHold(c, o)) return WalkResult::advance();
+                // An operation with a body is asked for what it is, not for
+                // what is in it.
+                auto why = mayWait(o);
+                if (!why) return WalkResult::advance();
+                refuse("its consumer may wait for its producer while it holds a lock that may know its owner, so that it cannot go to its "
+                       "own thread: it " + why->why,
+                       o);
+                return WalkResult::interrupt();
+            });
         });
     }
     // A stream's, which whatever the consumer prints takes unseen.

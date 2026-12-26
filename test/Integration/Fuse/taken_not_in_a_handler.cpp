@@ -39,9 +39,8 @@ void eat() {
         while (!q.pop(v));
         errors += pthread_mutex_unlock(&m) == EPERM;
         pthread_mutex_lock(&m);
-        work(1500);
         errors += pthread_mutex_unlock(&m) != 0;
-        work(3000);
+        work(4500);   // a loop that may be a wait, so not with the lock held
         ++done;
     }
 }

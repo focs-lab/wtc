@@ -73,7 +73,6 @@ the program looks after itself:
 So a wait that is in the consumer's own code costs some milliseconds and no
 more. Not helped, only told of:
 
-- a consumer that waits while it holds a lock that knows its owner;
 - a consumer that waits inside a library or another object file. Ahead of
   `read`, `recv` and `accept` it goes to its own thread if nothing has come,
   and ahead of `fgets`, `getline` and the like if it has found nothing in its
@@ -170,6 +169,23 @@ until a push wakes it took 1.5 cores and 3 to 4 us at a load of 0.1.
 - a consumer that comes to the queue, yields or sleeps with a lock held, or
   takes one that is not seen to be let go before: a guard that is a local is, a lock class of
   the program's own is not;
+- a consumer that may wait while it holds a lock that may know its owner, for it
+  cannot change threads then. Only a `std::mutex`, by itself or in a guard of the
+  library's, is certain not to, and a `pthread_mutex_t` where all in the program
+  are plain: none is made with an attribute, none is written with another
+  initialiser, and none comes from another file. With any other in its
+  hands, one of a class of the program's own included, the consumer may compute,
+  allocate, throw, ask the time and let go. It may not take a second lock, read,
+  write or print, sleep, go round for what another thread may say, call code
+  that is not known, or hand a library a function to call;
+- a consumer that waits for any lock and calls code that is not known, for the
+  same reason. Refused as well is a lock taken for a time, by
+  `std::shared_lock`, by the calls of `<pthread.h>` other than
+  `pthread_mutex_lock`, or by those of `<threads.h>`, which is not seen to be
+  let go;
+- a call through a pointer, on either side, where the program takes the address
+  of a function of the pointer's type that comes back with a lock: it is
+  counted as one that does. A lock behind a call of another file is not seen;
 - several queues that go round in a ring, request and reply say: each push
   would run on top of the other. Either of them alone is taken;
 - a consumer that may take a lock anywhere, or the consumers of the fused
@@ -263,7 +279,9 @@ wrote 102 against several queues at once: 13 went wrong, by a lock held at a
 push and taken two consumers on, by a mutex whose holder waits for the
 producer, and by a producer that changes its signal mask. These are now right
 or refused. The second was mended for a plain mutex only until 26 December:
-with a recursive or a shared one the program hung.
+with a recursive or a shared one the program hung, and so it did where such a
+one was held at a second wait, in a class of the program's own say, until the
+list above said what is allowed and not what is not.
 
 The smallest of each kind are in `test/Integration/Fuse`. The
 queues of rigtorp, folly, Boost.Lockfree and moodycamel (`ReaderWriterQueue`)
