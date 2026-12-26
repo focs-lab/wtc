@@ -101,6 +101,7 @@ public:
             if (op->hasAttr(kFuseWhichAttrName)) numbered.push_back(op);
         });
         if (numbered.empty()) return;
+        module->setAttr(kFusedAttrName, UnitAttr::get(ctx));
 
         const SymbolNames names(module);
         unsigned spawns = 0;

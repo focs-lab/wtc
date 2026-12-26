@@ -174,6 +174,10 @@ until a push wakes it took 1.5 cores and 3 to 4 us at a load of 0.1.
 - a consumer not started by one `std::thread` at one place, and a program
   that calls `pthread_kill` or `pthread_cancel`.
 
+Such a program's own `wtc::queue`s do not lend their elements (`spsc_inline`):
+the runtime keeps a lent element for the thread that popped it, and here two of
+the program's threads are one by turns.
+
 ## On your word
 
 The rest of what the report says to look at. What hangs, and is told of: the

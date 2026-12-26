@@ -60,6 +60,9 @@ inline constexpr llvm::StringLiteral kFuseQueueAttrName = "wtc.fuse_queue";
 // On its pushes and its spawn: which of the fused queues it is. A push to one
 // may be a look of another's consumer.
 inline constexpr llvm::StringLiteral kFuseWhichAttrName = "wtc.fuse_which";
+// On the module, once --wtc-fuse has fused a consumer: two of its threads run
+// on one by turns.
+inline constexpr llvm::StringLiteral kFusedAttrName = "wtc.fused";
 // On a queue's root, how many threads each side stands for, as a Count
 // reads it back (WTC/Progress.h): "1", "4", "nthreads", "unbounded".
 // Absent means unknown, which is unbounded.

@@ -1,14 +1,12 @@
 // The consumer pops the last element, says so, and goes on reading it; the
 // thread that waited for the word deletes the queue. The element is the
-// consumer's own as the program is written; lent, it was gone. An element is
-// lent only if the queue is destroyed on the thread that pops, or after a
-// join and before no other: (JOINED) deletes it then, in a function called
-// after the join. A join that follows says that another thread was still
-// running (OTHER joins the wrong one first; CLOSE leaves the right one to a
-// destructor its caller runs), and a thread let go says it always
-// (DETACHED; AT_EXIT, where the queue is static and goes when main has
-// returned). The consumer may be main, and the owner a started thread
-// (MAIN_READS).
+// consumer's own as the program is written, and stays where it is lent, until
+// the consumer's thread ends (runtime/readers.hpp). So it matters to nobody
+// whether that thread was joined (JOINED), is joined after another (OTHER) or
+// by a destructor that the caller runs (CLOSE), or is let go (DETACHED;
+// AT_EXIT, where the queue is static and goes when main has returned). The
+// consumer may be main, whose thread ends with the program, and the owner a
+// started thread (MAIN_READS).
 //
 // RUN: %wtc_cc -O1 %s -o %t.exe 2>&1 | FileCheck %s
 // RUN: %t.exe
@@ -20,16 +18,12 @@
 // RUN: %t.close.exe
 // RUN: %wtc_cc -O1 -DMAIN_READS %s -o %t.main.exe 2>&1 | FileCheck %s
 // RUN: %t.main.exe
-// RUN: %wtc_cc -O1 -DAT_EXIT %s -o %t.exit.exe 2>&1 | FileCheck %s --check-prefix=AT-EXIT
+// RUN: %wtc_cc -O1 -DAT_EXIT %s -o %t.exit.exe 2>&1 | FileCheck %s
 // RUN: %t.exit.exe
-// RUN: %wtc_cc -O1 -DJOINED %s -o %t.joined.exe 2>&1 | FileCheck %s --check-prefix=JOINED
+// RUN: %wtc_cc -O1 -DJOINED %s -o %t.joined.exe 2>&1 | FileCheck %s
 // RUN: %t.joined.exe
 //
-// CHECK: not borrowed: the queue may be destroyed by another thread while the element is borrowed
-// CHECK: constructor tag rewritten to spsc{{$}}
-// AT-EXIT: not borrowed: the queue may be destroyed at the program's end while the element is borrowed
-// AT-EXIT: constructor tag rewritten to spsc{{$}}
-// JOINED: constructor tag rewritten to spsc_inline
+// CHECK: constructor tag rewritten to spsc_inline
 
 #include "queue.hpp"
 #include "thread.hpp"

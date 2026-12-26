@@ -63,9 +63,9 @@ any number of times, an unresolved entry as many, a function called from
 no known place as many; a counted spawn loop records the loop instead of
 a count (section 5). The destructor is ordered after every operation: a
 queue is destroyed by its owner after the threads that use it have been
-joined, or it is a global destroyed after `main`. The analysis lends
-only where it sees one of these, but for the thread `docs/audit.md` names
-("A thread nobody joins may read what is gone").
+joined, or it is a global destroyed after `main`. That is the program's to
+keep. It is no claim about the element popped last, which the consumer may
+read after it (Lemma 2).
 
 **Fact O (ownership).** For a queue proved single-consumer, the borrow
 analysis (`WTCBorrowAnalysis.cpp`) proves, for every pop of the object,
@@ -132,9 +132,16 @@ Lemma 1's queue returning a copy.
 *Sketch.* By O-borrow the program reads the element only between the pop
 and its next pop of the same object, and keeps no pointer past it; in that
 interval the slot is not overwritten (Lemma 1's reuse rule, since the
-consumer has not announced leaving the block) and not destroyed (the ring
-destroys the lent element only at the next pop or with itself, and a use
-past the queue's destruction is not O-borrow either). Every read the program
+consumer has not announced leaving the block) and not destroyed. The ring
+destroys the lent element at the next pop or with itself. A use past the
+queue's destruction by the popping thread is not O-borrow either. Where another
+thread destroys the queue, the block with the element is handed to the popping
+thread's place in a table and freed by that thread's pthread-key destructor
+(`runtime/readers.hpp`), which runs when every frame of the thread is gone, or at
+once if the thread has ended; that the thread popped, and which, the destructor
+may read because it is ordered after every operation. The use lies in the frame
+that popped, and that frame stays on its thread: a coroutine that is suspended
+in the interval, and a program with a fused consumer, are refused. Every read the program
 makes therefore returns the value the producer wrote, which is the value
 the copy would have held. The difference that remains, when the element's
 destructor runs, is unobservable because `T` is trivially destructible.
@@ -454,8 +461,8 @@ A reviewer should see each soundness obligation and the lemma it serves.
   is the safe side; a pointer that leaves through a path the checker
   wrongly accepts would break Lemma 2.
 - **The destructor is ordered after the uses.** The walk relies on the
-  program's joins; a queue destroyed while a thread may still use it is a
-  bug of the original program under any implementation, and not covered.
+  program's joins; a queue destroyed while a thread may still push to it or
+  pop from it is a bug of the original program under any implementation, and not covered.
 - **The counted loop's shape.** Lemma 7 holds only for the shape
   `decisions/0005` describes; any other shape keeps the static verdict, and
   so does a bound whose symbol anything else names (`docs/audit.md`).

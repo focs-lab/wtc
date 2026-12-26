@@ -34,6 +34,7 @@ Read "Still open" and the October section before building anything on top of a v
 | A push through a pointer to member (`std::mem_fn`, `std::thread(&Q::push, ...)`) was not counted, and a declared topology it breaks was reported verified (23 Dec) | any use of an operation's symbol other than a call makes its type unknown | `test/Integration/push_through_member_pointer.cpp` |
 | A queue handed to another file from inside `std::make_unique` or by a static's initialiser did not escape (23 Dec) | a call is judged by the function called, not by the name of the one it is in | `test/Integration/escape_in_library_template.cpp` |
 | A queue handed out as a `void *`, or kept in a `std::atomic<void *>` another file names, did not escape under `-c` (23 Dec) | returns, stores through a parameter and globals are judged by whether they carry the address, not by type | `test/Integration/opaque_handle.cpp` |
+| An element was lent although another thread destroys the queue while it is in use (26 Dec) | the element's block is kept until the reader's thread ends | `test/Integration/queue_destroyed_while_read.cpp`, `runtime/test/readers_test.cpp` |
 | An element was lent although a `shared_ptr` that ends while it is in use destroys the queue (26 Dec) | only one that a pop returned is passed over | `test/Integration/queue_destroyed_by_the_reader.cpp` |
 | An element was lent although the queue is destroyed while it is in use (23 Dec) | the queue's destructor, and freeing the memory it is in, end the borrow | `test/Integration/queue_destroyed_while_borrowed.cpp` |
 | A tag was chosen at run time from a loop bound another file writes after the construction (23 Dec) | a bound another unit may name chooses nothing | `test/Integration/run_time_count_elsewhere.cpp` |
@@ -94,21 +95,23 @@ service, knows of none. And the program has no undefined behaviour of its
 own, a data race included. What a later search finds outside these is a
 defect; what it finds inside them is this paragraph's price.
 
-**A thread nobody joins may read what is gone (24 Dec; closed but for one
-case, 25 Dec).** An element is lent where each destruction of the queue is on
-the thread that pops, or comes after a join and before no other join, in its
-function and in the callers, and the program lets no thread go. A queue with
-static storage is destroyed when main has returned, so for it no thread may
-be let go either, nor joined by the destructor of a static object defined
-before it. A thread that is neither joined nor detached may learn by a flag
-that it is done with the queue, and still be reading the element it popped
-last when another deletes the queue. The element is the program's own by
-then; lent, it is gone. So a program that forgets a thread lends nothing: one
-where the `pthread_t` that `pthread_create` wrote is read nowhere, or that
-has no `pthread_join`, or makes a `std::thread` by `new` and joins none
-through a pointer. A handle that is read and then not joined is not seen for
-what it is, nor is a thread kept by a constructor that throws after it has
-started it.
+**A lent element may outlive its queue (24 Dec; closed 26 Dec).** The consumer
+may learn that it is done with the queue, say so by a flag, and still be reading
+the element it popped last when another thread destroys the queue. The element
+is the program's own by then; lent, it lay in the queue's memory and was gone.
+Until 26 Dec the analysis asked whether the consumer had been joined, by a rule
+with a list of exceptions, and hole after hole was found in that: a thread that
+had nothing to do with the queue was joined, `exit()` was called through a
+pointer, a handle was moved by the library. When a thread ends is not to be seen
+in the program's text, so nothing is asked of it now. The runtime keeps the
+block with the element for the thread that popped it, which frees it as it ends
+(`runtime/readers.hpp`); the rest of the queue goes at once. What is left to the
+analysis is the reader's own thread, where the queue may be destroyed by what is
+called while the element is in use. Taken for granted: a frame ends on the thread
+it began on. A coroutine suspended with an element in its hands, and a program
+with a fused consumer (`docs/fuse.md`), lend nothing; a library that moves stacks
+between threads is not seen. A thread that never ends keeps what it read last of
+each queue, so past 8 MiB of such blocks a new queue is a plain `spsc`.
 
 **One module is seen; the rest of the program is assumed, and partly
 checked (29 Oct; several files in main since 23 Nov).** The analysis sees one

@@ -1,21 +1,19 @@
-// A thread that is started and forgotten may still read the element it
-// popped last when another has deleted the queue, so nothing is lent. With
-// the handle joined somewhere it is lent as before.
+// A thread that is started and forgotten may still read the element it popped
+// last when another has deleted the queue. The element is lent like any other:
+// its memory is that thread's until it ends.
 //
-// RUN: %wtc_cc -std=c++17 -O1 -DFORGOTTEN %s -o %t.forgotten 2>&1 | FileCheck %s --check-prefix=KEPT
+// RUN: %wtc_cc -std=c++17 -O1 -DFORGOTTEN %s -o %t.forgotten 2>&1 | FileCheck %s
 // RUN: %t.forgotten
-// RUN: %wtc_cc -std=c++17 -O1 -DUNREAD %s -o %t.unread 2>&1 | FileCheck %s --check-prefix=KEPT
+// RUN: %wtc_cc -std=c++17 -O1 -DUNREAD %s -o %t.unread 2>&1 | FileCheck %s
 // RUN: %t.unread
-// RUN: %wtc_cc -std=c++17 -O1 -DBY_NEW %s -o %t.new 2>&1 | FileCheck %s --check-prefix=KEPT
+// RUN: %wtc_cc -std=c++17 -O1 -DBY_NEW %s -o %t.new 2>&1 | FileCheck %s
 // RUN: %t.new
-// RUN: %wtc_cc -std=c++17 -O1 -DJOINED %s -o %t.joined 2>&1 | FileCheck %s --check-prefix=LENT
+// RUN: %wtc_cc -std=c++17 -O1 -DJOINED %s -o %t.joined 2>&1 | FileCheck %s
 // RUN: %t.joined
-// RUN: %wtc_cc -std=c++17 -O1 -DIN_ARRAY %s -o %t.array 2>&1 | FileCheck %s --check-prefix=LENT
+// RUN: %wtc_cc -std=c++17 -O1 -DIN_ARRAY %s -o %t.array 2>&1 | FileCheck %s
 // RUN: %t.array
 //
-// KEPT: the queue may be destroyed by another thread while the element is borrowed
-// LENT-NOT: the queue may be destroyed by another thread
-// LENT: constructor tag rewritten to spsc_inline
+// CHECK: constructor tag rewritten to spsc_inline
 
 #include "queue.hpp"
 #include <atomic>
