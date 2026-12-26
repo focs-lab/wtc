@@ -78,8 +78,14 @@ llvm::SmallVector<cir::FuncOp, 4> VirtualCallees::resolve(cir::CallOp call, bool
     // std::thread's constructor makes a _State_impl.
     static const llvm::StringSet<> abstractLibrary = {"std::thread::_State"};
     // The slot's index in a vtable's array: past the offset to the top
-    // and the type_info.
-    const uint64_t index = 2 + slot.getIndex();
+    // and the type_info. A class with virtual bases has their offsets ahead
+    // of those, and where its functions begin is not said: any of them may
+    // be the one.
+    const uint64_t first = 2, index = first + slot.getIndex();
+    auto function = [&](Attribute entry) {
+        auto view = dyn_cast<cir::GlobalViewAttr>(entry);
+        return view ? symbolIn<cir::FuncOp>(module, view.getSymbol().getValue()) : cir::FuncOp();
+    };
     llvm::SetVector<Operation *> seen;
     for (const VTable &vt : vtables) {
         if (!vt.data) {
@@ -100,17 +106,19 @@ llvm::SmallVector<cir::FuncOp, 4> VirtualCallees::resolve(cir::CallOp call, bool
             if (!arr) continue;
             auto elts = dyn_cast<ArrayAttr>(arr.getElts());
             if (!elts || elts.size() <= index) continue;
-            auto view = dyn_cast<cir::GlobalViewAttr>(elts[index]);
-            if (!view) continue;
-            // A destructor's slot may name an alias (D1 of D2).
-            auto f = throughAliases(module, symbolIn<cir::FuncOp>(module, view.getSymbol().getValue()));
-            if (!f) continue;
-            // The call's signature, the object aside.
-            auto ft = f.getFunctionType();
-            if (ft.getNumInputs() != args.size()) continue;
-            bool same = true;
-            for (unsigned i = 0; i < args.size(); ++i) same &= i == object || ft.getInput(i) == args[i].getType();
-            if (same && seen.insert(f.getOperation())) out.push_back(f);
+            llvm::ArrayRef<Attribute> entries = elts.getValue();
+            if (function(entries[first])) entries = entries.slice(index, 1);
+            for (Attribute entry : entries) {
+                // A destructor's slot may name an alias (D1 of D2).
+                auto f = throughAliases(module, function(entry));
+                if (!f) continue;
+                // The call's signature, the object aside.
+                auto ft = f.getFunctionType();
+                if (ft.getNumInputs() != args.size()) continue;
+                bool same = true;
+                for (unsigned i = 0; i < args.size(); ++i) same &= i == object || ft.getInput(i) == args[i].getType();
+                if (same && seen.insert(f.getOperation())) out.push_back(f);
+            }
         }
     }
     return answers[key] = out;
