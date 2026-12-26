@@ -1,6 +1,6 @@
-// Two threads and one queue whose elements are held inline in the ring. The
-// consumer only reads each element it pops before its next pop, which is
-// the contract spsc_inline needs. With -DDECLARE_INLINE the program sets
+// Two threads and one queue. The consumer only reads each element it pops,
+// through the variable it popped it into, so with spsc_inline nothing is
+// allocated for it. With -DDECLARE_INLINE the program sets
 // that tag itself; otherwise the compiler decides.
 
 #include "queue.hpp"

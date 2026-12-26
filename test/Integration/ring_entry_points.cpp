@@ -1,7 +1,7 @@
 // A queue proved to run the ring is pushed to and popped from through the
 // shim's entry points for it, inlined where they are called; a queue that
 // is not keeps the shim's push and try_pop. @s is spsc_inline, @c spsc (a
-// std::string cannot be lent), @g mpsc, which has no entry points.
+// std::string has a destructor to run), @g mpsc, which has no entry points.
 //
 // The two operations of `both` act on @d, which declares its tag, and on
 // @u, which is general-purpose and which they reach through a pointer the
@@ -25,7 +25,7 @@
 // CIR: cir.call @_ZN3wtc5queueI6recordE9push_ringERKS1_
 // CIR: cir.call @_ZN3wtc5queueI7messageE9push_ringEOS1_
 // CIR-LABEL: cir.func{{.*}} @_Z7consumev
-// CIR: cir.call @_ZN3wtc5queueI6recordE12try_pop_ringEv
+// CIR: cir.call @_ZN3wtc5queueI6recordE12try_pop_ringERNS2_5frameE
 // CIR: cir.call @_ZN3wtc5queueI7messageE12try_pop_ringERS1_
 // CIR-LABEL: cir.func{{.*}} @_Z4givev
 // CIR: cir.call @_ZN3wtc5queueI5shareE4pushERKS1_

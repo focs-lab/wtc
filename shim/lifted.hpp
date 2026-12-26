@@ -109,15 +109,15 @@ struct lifted {
         else return false;
     }
 
-    // Called by construct exactly when T may be held inline, as
-    // wtc::queue's constructor does, so that the specialisation pass reads
+    // Called by construct exactly when wtc::queue's constructor calls its
+    // own, so that the specialisation pass reads
     // the same mark.
     [[clang::annotate("wtc_queue_inline_ok")]]
     static void inline_ok() {}
 
     [[clang::annotate("wtc_queue_construction"), clang::annotate("wtc_lifted_construct")]]
     static void construct(C* at, topology tag, bool waits) {
-        if constexpr (std::is_trivially_destructible_v<T>) inline_ok();
+        if constexpr (Q::kInlineOk) inline_ok();
         ::new (static_cast<void*>(at)) Q*(new Q(tag, waits ? wait_policy::spin_then_park : wait_policy::spin));
     }
 

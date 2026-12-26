@@ -14,14 +14,14 @@ namespace wtc {
 // argument at the call site as `cir.const #cir.int<0> : !s32i`, and the
 // specialisation pass matches exactly that.
 //
-// spsc_inline is spsc with the elements held inline in the ring, so that a
-// push allocates nothing. It is only correct when every consumer of the
-// object borrows what it pops: it keeps no copy of the returned shared_ptr
-// and no pointer into the element past its next try_pop, because the
-// element is destroyed in place then. The compiler proves that before it
-// writes this tag. An element type that is not trivially destructible runs
-// as spsc instead, since its destructor would otherwise run later than the
-// program expects.
+// spsc_inline is spsc whose try_pop() allocates nothing either, where the
+// compiler proved that the program only borrows what it pops: it keeps no
+// copy of the returned shared_ptr. The element is then moved into the
+// consumer's own frame. The compiler writes this tag when it proved that of
+// every pop of the queue; a program may set it for any queue that is spsc,
+// and a pop without the proof returns an allocated element as with spsc. An
+// element type that is not trivially destructible, or over 1 KiB, runs as
+// spsc (shim/queue.hpp, kInlineOk).
 //
 // mpsc is for any number of producers and one consumer: the same segmented
 // queue with the consumer's side unshared, so that its pop takes no atomic

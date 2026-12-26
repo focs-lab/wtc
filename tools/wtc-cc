@@ -42,8 +42,6 @@
 #                      were concatenated into one translation unit
 #   --force-spsc SYMS  tag these global queues spsc regardless of the verdict
 #                      (negative control; pass a comma-separated list)
-#   --force-inline SYMS  tag these global queues spsc_inline regardless of
-#                      the verdicts (negative control, as above)
 #   --batch-cost MODE  estimate (default): hold a mutex across a WTC_BATCH
 #                      loop's critical sections only where the work between
 #                      them is estimated under the threshold (decisions/0006);
@@ -161,7 +159,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 
 SRCS=()
-KEEP=""; SPECIALIZE=1; LIFT=0; TSAN=0; CENSUS=0; COMPILE_ONLY=0; FORCE=""; FORCE_INLINE=""; TOOLCHAIN=""; OUT="a.out"; SRC=""
+KEEP=""; SPECIALIZE=1; LIFT=0; TSAN=0; CENSUS=0; COMPILE_ONLY=0; FORCE=""; TOOLCHAIN=""; OUT="a.out"; SRC=""
 REPORT_PATHS=(); REPORT_FACTS=0; REPORT_FUSION=0; FUSE=""; FUSE_ELASTIC=0; CHECK_QUEUES=""; BATCH_COST=""; BATCH_HOST=""; BATCH_NS=""; DELEGATE=""; DELEGATE_UNIFORM=0; INFERRED_ERRORS=0
 PASSTHRU=(); LINKARGS=(); OPTARGS=(); UNREAD=()
 while [ $# -gt 0 ]; do
@@ -172,7 +170,6 @@ while [ $# -gt 0 ]; do
     --no-lift) LIFT=0; shift ;;
     --unity) echo "wtc-cc: warning: --unity is ignored: the source files are compiled apart and linked (tools/wtc-link)" >&2; shift ;;
     --force-spsc) FORCE=$2; shift 2 ;;
-    --force-inline) FORCE_INLINE=$2; shift 2 ;;
     --toolchain) TOOLCHAIN=$2; shift 2 ;;
     --batch-cost) BATCH_COST=$2; shift 2 ;;
     --batch-host) BATCH_HOST=$2; shift 2 ;;
@@ -542,7 +539,6 @@ PASSES+=(--wtc-borrow-analysis)
 if (( SPECIALIZE )); then
   OPTS=""
   [ -n "$FORCE" ] && OPTS="force-spsc=$FORCE"
-  [ -n "$FORCE_INLINE" ] && OPTS="${OPTS:+$OPTS }force-inline=$FORCE_INLINE"
   PASSES+=("--wtc-specialize${OPTS:+=$OPTS}")
 else
   PASSES+=(--wtc-specialize=rewrite=false)

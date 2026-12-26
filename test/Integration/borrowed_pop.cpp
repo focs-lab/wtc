@@ -1,8 +1,7 @@
 // The whole pipeline, unmodified source: the compiler proves the queue spsc
 // and its consumer a borrower, chooses inline storage, and the program sees
 // every element once and in order. At -O2 as well as -O0, since the
-// consumer's slot takes a different shape there. Under WTC_CHECK the guard
-// that catches a kept element must stay silent.
+// consumer's slot takes a different shape there.
 //
 // RUN: %wtc_cc %examples/inline_pipeline.cpp -o %t.exe 2>&1 | FileCheck %s --check-prefix=PASSES
 // RUN: %t.exe | FileCheck %s

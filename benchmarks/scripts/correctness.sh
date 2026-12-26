@@ -87,7 +87,7 @@ echo "=== 2. the workloads under ThreadSanitizer, spsc and inline tags ==="
 BT="$OUT/bench-tsan"
 if cmake -S "$ROOT/benchmarks" -B "$BT" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_C_COMPILER="$CC" -DWTC_BENCH_SANITIZE=thread >/dev/null 2>&1 \
    && cmake --build "$BT" -j 8 >/dev/null 2>&1; then
-  for v in shim_spsc shim_spsc_inline ring_sp ring_inline ring_borrowed; do
+  for v in shim_spsc shim_spsc_inline ring_sp ring_inline; do
     for e in 8 64 256; do
       if "${RUN[@]}" timeout 600 "$BT/w1_throughput" --variant "$v" --elem "$e" --n 300000 --json /dev/null \
            >"$OUT/tsan-$v-$e.log" 2>&1 && ! grep -q 'ThreadSanitizer' "$OUT/tsan-$v-$e.log"; then
@@ -189,7 +189,7 @@ if cmake -S "$ROOT/benchmarks" -B "$BC" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_C_CO
 else
   bad "could not build the checked benchmarks"
 fi
-# The guard that catches a kept element, on the compiler's inline builds.
+# The same, on the compiler's inline builds.
 if [ $HAVE_WTC = 1 ]; then
   for spec in "w3-compiler:$W3" "w7-inline-batch:$W7:-DW7_BATCH"; do
     IFS=: read -r name src extra <<<"$spec"

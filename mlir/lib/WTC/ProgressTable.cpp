@@ -187,11 +187,11 @@ ProgressSpec unboundedPop(bool shares, Impl impl, const ThreadCounts &counts) {
     ProgressSpec s;
     switch (impl) {
     case Impl::spsc_inline:
-        // spsc_ring::try_pop, lent: nothing allocated, the element
-        // destroyed in place at the next pop.
+        // spsc_ring::try_pop, into the consumer's frame where the pop
+        // borrows: nothing allocated. A pop that does not is recorded as
+        // spsc (WTCSpecialize.cpp, implOn).
         s = spec(Level::wait_free, ringPop(), Alloc::never(), "");
-        s.element = shares ? element_dtor : element_move_assign | element_dtor;
-        return s;
+        break;
     case Impl::spsc:
         // spsc_ring::try_pop: a bounded slip of at most kSlipPauses +
         // kSlipGapMax pauses, timed with the tick rate measured when the

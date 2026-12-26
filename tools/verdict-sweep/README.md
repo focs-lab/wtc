@@ -39,8 +39,7 @@ them found nothing, and each one alone found everything.
 A program is wrong when it does not end with status 0: it checks its own
 total. A total is lost only when a race goes badly, so each program is also
 built with `WTC_CHECK`, under which a queue aborts as soon as a second
-thread uses a side its implementation has for one, or a lent element is
-still held at the next pop. A thread too many on a side is a wrong verdict
+thread uses a side its implementation has for one. A thread too many on a side is a wrong verdict
 only because the threads of every program overlap: a hand-over from one
 thread to the next, ordered by a join, would be harmless and is not among
 them.

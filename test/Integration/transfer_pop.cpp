@@ -1,7 +1,7 @@
 // The transfer form of pop end to end: a move-only element pushed by
 // moving and popped into the consumer's object. The compiler proves the
-// queue spsc; the pop keeps nothing of the queue's, so the queue is lent
-// inline (the element is trivially destructible), and the consumer's step,
+// queue spsc; no pop shares its element, so the tag is spsc_inline (the
+// element is trivially destructible), and the consumer's step,
 // declared lock-free, passes: on the ring a transfer allocates nothing and
 // waits for nothing. On the general-purpose queue the same step fails,
 // since that pop frees the segments it moves past. Every element arrives

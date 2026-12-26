@@ -74,15 +74,11 @@ class Sweep:
         if self.args.tsan:
             return self.legal(src, exe, extra, other)
         # Under WTC_CHECK a queue aborts when a second thread takes a side
-        # its implementation has for one, or when a lent element is still
-        # held at the next pop: the check does not wait for the race to do
-        # harm. The guard it adds to a queue can change what the borrow
-        # analysis says of one built while an element is held (`destroy`),
-        # so those run as they are, and in a full sweep every program runs
-        # both ways and must get the same tags.
+        # its implementation has for one: the check does not wait for the
+        # race to do harm. In a full sweep every program runs both ways and
+        # must get the same tags.
         checked, plain = "-DWTC_CHECK", ""
-        lends = name.startswith(("destroy/", "ordinary/replaced", "ordinary/answered"))
-        variants = [plain] if lends else [checked] if self.args.quick else [checked, plain]
+        variants = [checked] if self.args.quick else [checked, plain]
         tags = []
         for define in variants:
             cc = [*self.args.wtc_cc, *filter(None, [define]), *self.flags, *extra]

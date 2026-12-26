@@ -526,7 +526,7 @@ private:
     // every such object holds. Whatever reaches the object reaches what the
     // runtime keeps in it, elements included; the object's own address,
     // which the runtime hands to nobody (its memory of `this` is a futex
-    // word, a diagnostic, a guard on a borrowed element), does not mix with
+    // word, a diagnostic), does not mix with
     // the elements in the runtime's memory.
     void standIns(cir::FuncOp g, llvm::SmallVectorImpl<Node> &args);
     llvm::DenseMap<Type, Node> standInOf;

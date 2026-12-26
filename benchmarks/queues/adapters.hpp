@@ -47,6 +47,12 @@
 #include <tbb/concurrent_queue.h>
 #endif
 
+// The entry point the compiler calls for a pop that borrows.
+struct wtc::queue_entry_points {
+    template <class T> struct room { typename queue<T>::frame at; };
+    template <class T> static std::shared_ptr<T> pop(queue<T>& q, room<T>& r) { return q.try_pop_ring(r.at); }
+};
+
 namespace wtc_bench {
 
 // B0: the shim as shipped, tag generic: the segmented queue
@@ -64,19 +70,26 @@ template <class T> struct shim_spsc {
     bool try_pop(T& out) { auto p = q.try_pop(); if (!p) return false; out = *p; return true; }
 };
 
-// hand-inline: the shim with the tag set to spsc_inline, elements held in
-// the ring and each pop borrowed in place. The copy into out is the
-// consumer's own use of the element, as in every other variant.
+// hand-inline: the shim with the tag set to spsc_inline, each pop built as
+// the compiler builds one it proves to borrow, the element moved into this
+// frame. The copy into out is the consumer's own use of the element, as in
+// every other variant. Until 26 Dec 2026 the element was lent in the ring.
 template <class T> struct shim_spsc_inline {
     wtc::queue<T> q{wtc::topology::spsc_inline};
     void push(const T& v) { q.push(v); }
-    bool try_pop(T& out) { auto p = q.try_pop(); if (!p) return false; out = *p; return true; }
+    bool try_pop(T& out) {
+        wtc::queue_entry_points::room<T> room;
+        auto p = wtc::queue_entry_points::pop(q, room);
+        if (!p) return false;
+        out = *p;
+        return true;
+    }
 };
 
 // The same three, popped by transfer: try_pop(T&) moves the element into
 // out, so the consumer allocates nothing either. What a program that owns
-// its elements gets, on the general-purpose queue, the ring and the
-// lending ring (where a transfer copies the element out of its slot).
+// its elements gets, on the general-purpose queue and the ring under either
+// tag.
 template <class T> struct shim_generic_move {
     wtc::queue<T> q;
     void push(const T& v) { q.push(v); }

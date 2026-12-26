@@ -3,7 +3,7 @@
 // what the step does with the element:
 //
 //   wtc-cc progress_consumer.cpp                 passes: the queue is spsc,
-//       its consumer only borrows, so its elements are held inline and the
+//       its consumer only borrows, so it pops them into its own frame and the
 //       pop neither locks nor frees
 //   wtc-cc --no-specialize progress_consumer.cpp fails: the general-purpose
 //       pop takes the queue's mutexes

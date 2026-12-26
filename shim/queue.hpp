@@ -1,7 +1,6 @@
 #pragma once
 
 #include <chrono>
-#include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <new>
@@ -27,6 +26,10 @@ namespace wtc {
 // whose class only moves (tools/wtc-cc, --lift).
 template <class T>
 struct never_copied : std::false_type {};
+
+// What a test or a benchmark defines to call the functions kept for the
+// compiler, which the class makes private.
+struct queue_entry_points;
 
 // How pop_wait waits: spinning, sleeping in the kernel, or spinning for a
 // while and then sleeping (runtime/waiter.hpp). Chosen when the queue is
@@ -61,14 +64,14 @@ using wait_policy = rt::wait_policy;
 //     queue owns and reuses; the allocation and the free are on the same
 //     thread. That is the form every program written against the original
 //     queue uses, and it is what the compiler sees unless it proves more.
-//   - Borrow: with the spsc_inline tag, try_pop() hands the element out in
-//     place through a shared_ptr that owns nothing (the aliasing constructor
-//     over an empty owner). That pointer is valid until the consumer's next
-//     try_pop, which is the contract the compiler proves before choosing
-//     the tag; the element is destroyed in place then, so only a trivially
-//     destructible type may be lent. With WTC_CHECK the pointer shares a
-//     per-queue guard instead, and a try_pop that finds it still referenced
-//     aborts.
+//   - Borrow: where the compiler proves that the returned shared_ptr is
+//     never copied or given away, so that the element ends with the variable
+//     that holds it, it has the element moved into memory of the consumer's
+//     own function, beside that variable (try_pop_ring below), and the
+//     shared_ptr points there and owns nothing. No allocation, and nothing
+//     of the queue's is kept. The spsc_inline tag asks for it; a try_pop()
+//     that is not proved, or that a compiler without the proof builds,
+//     shares on a queue with that tag as on any other.
 //
 // A pop runs the element's move (and, for try_pop(T&), the destructor of
 // the object it moves into) while the queue still holds the cell, so the
@@ -126,13 +129,19 @@ private:
     using ring_impl = rt::spsc_ring<T>;  // spsc and spsc_inline
     using spmc_impl = rt::spmc_queue<T>;
 
-    // Lending needs the element's end to be invisible: it is destroyed in
-    // place at the next pop, not when the last shared_ptr to it goes.
-    static constexpr bool kInlineOk = std::is_trivially_destructible_v<T>;
+public:
+    // Which elements a pop may put into the consumer's frame. Trivially
+    // destructible ones, since the shared_ptr that points there owns nothing
+    // and so destroys nothing. And small ones: the room is taken for as long
+    // as the function runs, once per pop in it and per call of it, on a stack
+    // that may be a few pages, and past this size the allocation it saves is
+    // little next to the copy.
+    static constexpr bool kInlineOk = std::is_trivially_destructible_v<T> && sizeof(T) <= 1024;
 
+private:
     // Called by the constructor only when kInlineOk holds, so that the
     // compiler can tell from the constructor's body whether this element
-    // type may be lent. It is a call rather than an argument of the
+    // type may be popped so. It is a call rather than an argument of the
     // constructor's annotation because ClangIR does not carry annotation
     // arguments yet.
     [[clang::annotate("wtc_queue_inline_ok")]]
@@ -177,20 +186,6 @@ private:
     // Its own lines: a consumer that goes to sleep or wakes writes them,
     // and every publish of a queue that can park reads them.
     alignas(128) rt::waiter wait_;
-#ifdef WTC_CHECK
-    // Shares ownership with every element lent by an spsc_inline queue;
-    // anything above one reference is a consumer still holding one.
-    std::shared_ptr<void> guard_;
-
-    void check_returned(const char* when) const {
-        if (tag_ == topology::spsc_inline && guard_.use_count() != 1) {
-            std::fprintf(stderr,
-                         "wtc: borrowed element still referenced %s on queue %p\n",
-                         when, static_cast<const void*>(this));
-            std::abort();
-        }
-    }
-#endif
 
 public:
     // A producer's run of deferred pushes. Raw storage that batch_begin
@@ -230,13 +225,7 @@ private:
     void construct() {
         switch (tag_) {
         case topology::spsc_inline:
-            if constexpr (kInlineOk) {
-#ifdef WTC_CHECK
-                guard_ = std::shared_ptr<void>(static_cast<void*>(this), [](void*) {});
-#endif
-            } else {
-                tag_ = topology::spsc;
-            }
+            if constexpr (!kInlineOk) tag_ = topology::spsc;
             new (&impl_.ring) ring_impl();
             break;
         case topology::spsc:
@@ -270,11 +259,6 @@ public:
     ~queue() {
         switch (tag_) {
         case topology::spsc_inline:
-#ifdef WTC_CHECK
-            check_returned("when the queue is destroyed");
-#endif
-            impl_.ring.~ring_impl();
-            break;
         case topology::spsc:
             impl_.ring.~ring_impl();
             break;
@@ -346,22 +330,10 @@ private:
 
 public:
 
-    // Share, or borrow under the spsc_inline tag: the oldest element as a
-    // shared_ptr, null when the queue was empty.
+    // Share: the oldest element as a shared_ptr, null when the queue was
+    // empty.
     [[clang::annotate("wtc_queue_try_pop")]]
     std::shared_ptr<T> try_pop() {
-        if (tag_ == topology::spsc_inline) {
-#ifdef WTC_CHECK
-            check_returned("at the next try_pop");
-#endif
-            T* p = impl_.ring.try_pop_borrow();
-            if (!p) return std::shared_ptr<T>();
-#ifdef WTC_CHECK
-            return std::shared_ptr<T>(guard_, p);
-#else
-            return std::shared_ptr<T>(std::shared_ptr<void>(), p);
-#endif
-        }
         // The queues call the taker with the element still in its cell and
         // release the cell afterwards, so the taker must not throw: a
         // failed allocation here ends the program, as it would have in the
@@ -375,9 +347,6 @@ public:
     // empty, and out is then untouched.
     [[clang::annotate("wtc_queue_try_pop_into")]]
     bool try_pop(T& out) {
-#ifdef WTC_CHECK
-        check_returned("at the next try_pop");
-#endif
         return consume([&](T&& e) noexcept { wtc::rt::move_out<T>(out, std::move(e)); });
     }
 
@@ -388,9 +357,6 @@ public:
     // every policy.
     [[clang::annotate("wtc_queue_pop_wait")]]
     bool pop_wait(T& out) {
-#ifdef WTC_CHECK
-        check_returned("at the next try_pop");
-#endif
         return wait_.wait([&]() noexcept { return consume([&](T&& e) noexcept { wtc::rt::move_out<T>(out, std::move(e)); }); });
     }
 
@@ -398,9 +364,6 @@ public:
     // false then too. A timeout of zero or less looks once, as try_pop(T&).
     [[clang::annotate("wtc_queue_pop_wait_for")]]
     bool pop_wait_for(T& out, std::chrono::nanoseconds timeout) {
-#ifdef WTC_CHECK
-        check_returned("at the next try_pop");
-#endif
         return wait_.wait_for([&]() noexcept { return consume([&](T&& e) noexcept { wtc::rt::move_out<T>(out, std::move(e)); }); },
                               timeout);
     }
@@ -536,7 +499,7 @@ private:
     // Private, because the analysis counts the threads that push and pop by
     // the calls it lifts, and these are not lifted. gnu::used for the
     // reason given at batch_begin.
-    friend struct queue_entry_points;  // runtime/test/waiter_test.cpp
+    friend struct queue_entry_points;
 
     // What goes to push or try_pop is a copy, where nobody can tell: handed
     // the caller's own element, a call that is never made would still keep
@@ -588,24 +551,43 @@ private:
         if (__builtin_expect(sleeps, 0)) wait_.notify_one();
     }
 
-    // Borrow. The share form has no entry here: it allocates the element it
-    // returns, next to which the call and the dispatch are little.
+    // Room for one element in the frame of the function that pops it. The
+    // compiler allocates it, by this type's size and alignment, for a pop it
+    // proved to borrow (LowerWTCToCIR.cpp).
+    struct frame {
+        alignas(kInlineOk ? alignof(T) : 1) unsigned char raw[kInlineOk ? sizeof(T) : 1];
+    };
+
+    // A pop into it by whatever implementation the queue runs.
+    [[gnu::noinline]] bool take(frame& room) {
+        return consume([&](T&& e) noexcept { ::new (static_cast<void*>(room.raw)) T(std::move(e)); });
+    }
+
+    // Borrow: the element is moved into room, as try_pop moves it into the
+    // memory it allocates, and the shared_ptr points there and owns nothing.
+    // What the compiler proved is about the pop, so this holds on a queue with
+    // another tag too, which the call may meet. The share form has no entry
+    // here: it allocates the element it returns, next to which the call and
+    // the dispatch are little.
     [[gnu::used, gnu::always_inline, clang::annotate("wtc_impl_spsc_inline_try_pop")]]
-    std::shared_ptr<T> try_pop_ring() {
-        if (__builtin_expect(tag_ != topology::spsc_inline, 0)) {
-            std::shared_ptr<T> other = try_pop();
-            return std::shared_ptr<T>(std::move(other));
+    std::shared_ptr<T> try_pop_ring(frame& room) {
+        if constexpr (kInlineOk) {
+            const auto build = [&room](T&& e) noexcept { ::new (static_cast<void*>(room.raw)) T(std::move(e)); };
+            bool got;
+            if (runs_ring()) {
+                got = impl_.ring.consume(build);
+            } else if constexpr (kCopyUnseen) {
+                frame copy;
+                got = take(copy);
+                if (got) build(std::move(*std::launder(reinterpret_cast<T*>(copy.raw))));
+            } else {
+                got = take(room);
+            }
+            return std::shared_ptr<T>(std::shared_ptr<void>(),
+                                      got ? std::launder(reinterpret_cast<T*>(room.raw)) : nullptr);
+        } else {
+            return try_pop();
         }
-#ifdef WTC_CHECK
-        check_returned("at the next try_pop");
-#endif
-        T* p = impl_.ring.try_pop_borrow();
-        if (!p) return std::shared_ptr<T>();
-#ifdef WTC_CHECK
-        return std::shared_ptr<T>(guard_, p);
-#else
-        return std::shared_ptr<T>(std::shared_ptr<void>(), p);
-#endif
     }
 
     [[gnu::used, gnu::always_inline, clang::annotate("wtc_impl_spsc_try_pop_into"),
@@ -622,9 +604,6 @@ private:
                     return try_pop(out);
                 }
             }
-#ifdef WTC_CHECK
-            check_returned("at the next try_pop");
-#endif
             return impl_.ring.consume([&](T&& e) noexcept { wtc::rt::move_out<T>(out, std::move(e)); });
         } else {
             (void)out;

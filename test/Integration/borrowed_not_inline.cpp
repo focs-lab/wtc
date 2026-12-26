@@ -1,8 +1,7 @@
 // A consumer that only borrows, of a queue whose element type cannot be
-// held inline: destroying a std::string runs code, and held inline it
-// would run at the consumer's next pop instead of when the element is
-// done with, which a program can see. The shim's constructor says which
-// types it can hold inline, and for this one it does not, so the queue is
+// put into its frame: destroying a std::string runs code, and nothing would
+// run it there. The shim's constructor says which
+// types can be, and for this one it does not, so the queue is
 // plain spsc, borrowed or not, and the program's output is unchanged.
 //
 // RUN: %wtc_cc %s -o %t.exe 2>&1 | FileCheck %s --check-prefix=BUILD

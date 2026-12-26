@@ -32,7 +32,7 @@ using namespace mlir::wtc;
 // the one call that constructs it and rewrite the constant it passes as the
 // topology tag from generic (0) to spsc (1), or to spsc_inline (2) when the
 // borrow analysis proved that every pop only borrows its element and the
-// element type may be held inline; for one marked mpsc, to mpsc (3), and
+// consumer's frame may hold the element; for one marked mpsc, to mpsc (3), and
 // for one marked spmc, to spmc (4). An mpmc queue, or one the analysis
 // could not decide, keeps the general-purpose implementation. Nothing else
 // in the program changes: the shim's constructor selects the
@@ -113,12 +113,6 @@ public:
                        "on each operation, the implementation its queue runs as the program "
                        "stands: the build of an unmodified source.")};
 
-    ListOption<std::string> forceInline{
-        *this, "force-inline",
-        llvm::cl::desc("Global queue symbols to tag spsc_inline regardless of the verdicts. "
-                       "For the negative control only: a consumer that keeps what it pops then "
-                       "reads an element that has been destroyed.")};
-
     ListOption<std::string> forceSpsc{
         *this, "force-spsc",
         llvm::cl::desc("Global queue symbols to tag spsc regardless of the verdict. "
@@ -144,7 +138,7 @@ public:
             if (!isa<cir::GlobalOp, cir::AllocaOp>(root) &&
                 !(isa<cir::CallOp>(root) && root->hasAttr(kTopologyAttrName)))
                 return;
-            bool wanted = false, forcedInline = false, forced = false;
+            bool wanted = false, forced = false;
             Topology verdict = Topology::unknown;
             if (auto t = root->getAttrOfType<TopologyAttr>(kTopologyAttrName)) {
                 verdict = t.getValue();
@@ -154,10 +148,8 @@ public:
             if (auto g = dyn_cast<cir::GlobalOp>(root)) {
                 for (const std::string &s : forceSpsc)
                     if (g.getSymName() == s) wanted = forced = true;
-                for (const std::string &s : forceInline)
-                    if (g.getSymName() == s) wanted = forcedInline = true;
             }
-            if (!forced && !forcedInline && verdict != Topology::unknown &&
+            if (!forced && verdict != Topology::unknown &&
                 specialiseAtRunTime(root, verdict, ctorsOf, module)) {
                 ++rewritten;
                 return;
@@ -194,18 +186,16 @@ public:
                                   << tagVal.getSInt() << "); left as declared";
                 return;
             }
-            // Inline storage needs both the borrow proof and an element type
-            // the shim can hold inline, which its constructor says by calling
-            // a marker; without either, plain spsc. Many producers and one
+            // Popping into the consumer's frame needs both the borrow proof
+            // and an element type the shim puts there, which its constructor
+            // says by calling a marker; without either, plain spsc. Many
+            // producers and one
             // consumer is the list without locks, one producer and many
             // consumers the queue whose consumers claim cells, whatever the
             // pops do.
-            const bool manySide = (verdict == Topology::mpsc || verdict == Topology::spmc) &&
-                                  !forced && !forcedInline;
+            const bool manySide = (verdict == Topology::mpsc || verdict == Topology::spmc) && !forced;
             Impl to = !manySide ? Impl::spsc : verdict == Topology::mpsc ? Impl::mpsc : Impl::spmc;
-            if (forcedInline) {
-                to = Impl::spsc_inline;
-            } else if (!manySide && root->hasAttr(kBorrowedAttrName)) {
+            if (!manySide && root->hasAttr(kBorrowedAttrName)) {
                 if (marksInlineOk(lookupCallee(ctor)))
                     to = Impl::spsc_inline;
                 else
@@ -227,6 +217,12 @@ public:
         (void)rewritten;
         if (rewrite) meetRequirements(module, ctorsOf);
         recordImplementations(module, ctorsOf);
+        // The build of the source as it stands: a pop that is proved goes to
+        // the consumer's frame only where the program's own tag asks for it.
+        if (!rewrite)
+            module.walk([](QueuePopOp pop) {
+                if (pop.getImpl() != Impl::spsc_inline) pop.setBorrowed(false);
+            });
     }
 
     // A tag is a constant in the body of the function that builds the queue.
@@ -315,8 +311,17 @@ public:
         for (const Offer &o : runtimeOffers(lookupCallee(ctor)))
             if (o.tag == *tag) return o.impl;
         if (*tag <= static_cast<int64_t>(Impl::spmc))
-            if (auto known = symbolizeImpl(static_cast<uint32_t>(*tag))) return *known;
+            if (auto known = symbolizeImpl(static_cast<uint32_t>(*tag)))
+                // The shim runs it as spsc for any other element type.
+                return *known == Impl::spsc_inline && !marksInlineOk(lookupCallee(ctor)) ? Impl::spsc : *known;
         return Impl::generic;
+    }
+
+    // What an operation runs on a queue that runs `impl`: a pop not proved to
+    // borrow allocates what it returns with spsc_inline too, as with spsc.
+    static Impl implOn(Operation *op, Impl impl) {
+        auto pop = dyn_cast<QueuePopOp>(op);
+        return impl == Impl::spsc_inline && pop && !pop.getTransfer() && !pop.getBorrowed() ? Impl::spsc : impl;
     }
 
     static std::optional<OpForm> formOf(Operation *op) {
@@ -456,7 +461,7 @@ public:
             };
             auto missOf = [&](Impl impl) -> std::optional<Miss> {
                 for (const Need &n : needs) {
-                    const ProgressSpec spec = progressSpecFor(*formOf(n.op), impl, counts);
+                    const ProgressSpec spec = progressSpecFor(*formOf(n.op), implOn(n.op, impl), counts);
                     for (const RequirementRoot *r : n.by)
                         if (auto why = unmet(spec, *r, counts, *formOf(n.op), impl))
                             return Miss{&n, r, "its " + stringifyOpForm(*formOf(n.op)).str() + " " + *why};
@@ -956,7 +961,7 @@ public:
     }
 
     // The shim's constructor calls a function annotated wtc_queue_inline_ok
-    // exactly when its element type may be held inline.
+    // exactly when a pop may put the element into the consumer's frame.
     static bool marksInlineOk(cir::FuncOp ctor) {
         if (!ctor || ctor.getBody().empty()) return false;
         bool found = false;
@@ -989,7 +994,7 @@ public:
         module.walk([&](Operation *op) {
             if (!isa<QueuePushOp, QueuePopOp, QueueBatchBeginOp, QueuePushDeferredOp, QueueBatchEndOp>(op))
                 return;
-            op->setAttr("impl", ImplAttr::get(ctx, implFor(op->getAttrOfType<IntegerAttr>("queue_id"))));
+            op->setAttr("impl", ImplAttr::get(ctx, implOn(op, implFor(op->getAttrOfType<IntegerAttr>("queue_id")))));
         });
     }
 };

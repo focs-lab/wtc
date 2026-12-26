@@ -27,7 +27,9 @@ using namespace mlir::wtc;
 // where the shim has one for the queue's type (EntryPoints below). The
 // shim's push and try_pop are a switch over every implementation, too big
 // to inline, so even a queue proved spsc paid a call for an operation of a
-// few instructions.
+// few instructions. The entry point of a try_pop that only borrows takes, after
+// the call's own arguments, memory to move the element into: an alloca made
+// here, beside the one that holds the shared_ptr.
 //
 // The casts this leaves behind are reconciled by --reconcile-unrealized-casts,
 // which must follow this pass before cir-translate sees the module.
@@ -69,8 +71,37 @@ public:
         });
     }
 
-    // What to call for `op`: the entry point of its implementation, or the
-    // function it was lifted from.
+    // What to call for a try_pop that only borrows, and the type and the
+    // alignment of the memory it moves the element into. Whatever queue it
+    // meets, for what was proved is about the pop: one that serves several has
+    // no single implementation. None where the element's type never goes there,
+    // whose room is of an incomplete type, nor where the shared_ptr's slot is
+    // not in sight: the memory has to be of the same function and to live as
+    // long.
+    struct FramePop {
+        cir::FuncOp entry;
+        cir::AllocaOp slot;
+        IntegerAttr align;
+    };
+    std::optional<FramePop> framePop(QueuePopOp op) const {
+        if (!op.getBorrowed() || op.getTransfer() || !op.getOut()) return std::nullopt;
+        auto slot = op.getOut().getDefiningOp<cir::AllocaOp>();
+        cir::FuncOp original = functions.lookup(op.getFallbackImplAttr().getValue());
+        auto it = entries.find("wtc_impl_spsc_inline_try_pop");
+        if (!slot || !original || it == entries.end()) return std::nullopt;
+        for (cir::FuncOp f : it->second)
+            if (auto align = f.getNumArguments() == 3 ? f.getArgAttrOfType<IntegerAttr>(2, "llvm.align") : IntegerAttr();
+                align && f.getArgumentTypes().drop_back() == original.getArgumentTypes()) {
+                auto room = dyn_cast<cir::PointerType>(f.getArgumentTypes()[2]);
+                auto record = room ? dyn_cast<cir::RecordType>(room.getPointee()) : cir::RecordType();
+                if (!record || record.isIncomplete()) return std::nullopt;
+                return FramePop{f, slot, align};
+            }
+        return std::nullopt;
+    }
+
+    // What to call for any other `op`: the entry point of its implementation,
+    // or the function it was lifted from.
     template <class Op>
     FlatSymbolRefAttr calleeFor(Op op) const {
         FlatSymbolRefAttr fallback = op.getFallbackImplAttr();
@@ -196,6 +227,18 @@ struct LowerQueuePopPattern : public OpConversionPattern<QueuePopOp> {
                                         operands, op.getSourceArgAttrsAttr());
                 if (op.getNumResults()) rewriter.replaceOp(op, call->getResults());
                 else rewriter.eraseOp(op);
+                return success();
+            }
+            if (auto pop = entryPoints.framePop(op)) {
+                OpBuilder::InsertionGuard here(rewriter);
+                rewriter.setInsertionPoint(pop->slot);
+                Value room = cir::AllocaOp::create(rewriter, op.getLoc(),
+                                                   cast<cir::PointerType>(pop->entry.getArgumentTypes()[2]),
+                                                   "wtc.element", pop->align);
+                rewriter.setInsertionPoint(op);
+                rebuildCall(rewriter, op.getLoc(), FlatSymbolRefAttr::get(pop->entry.getSymNameAttr()), Type{},
+                            ValueRange{args.front(), queue, room}, pop->entry.getArgAttrsAttr());
+                rewriter.eraseOp(op);
                 return success();
             }
             rebuildCall(rewriter, op.getLoc(), callee, Type{},

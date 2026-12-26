@@ -7,11 +7,13 @@
 // RUN: %wtc_cc -DWTC_CHECK %s -o %t.exe 2>&1 | FileCheck %s
 // RUN: %t.exe 1 | FileCheck %s --check-prefix=ONE
 // RUN: %t.exe 3 | FileCheck %s --check-prefix=THREE
-// Its pushes and pops ask the queue which it is, not the compiler: none
-// calls an entry point of the ring.
+// Its pushes ask the queue which it is, not the compiler: none calls the
+// ring's entry point. Its pop only borrows, so it has one, whichever the queue
+// is, that moves the element into the consumer's frame.
 // RUN: %wtc_cc --keep %t.dir %s -o %t.keep.exe
 // RUN: grep 'cir.call @_ZN3wtc5queueIiE4push' %t.dir/run_time_count.wtc.cir
-// RUN: not grep -E 'cir.call @_ZN3wtc5queueIiE[0-9]+(push|try_pop)_ring' %t.dir/run_time_count.wtc.cir
+// RUN: grep -E 'cir.call @_ZN3wtc5queueIiE12try_pop_ring' %t.dir/run_time_count.wtc.cir
+// RUN: not grep -E 'cir.call @_ZN3wtc5queueIiE[0-9]+push_ring' %t.dir/run_time_count.wtc.cir
 // RUN: %if tsan %{ %wtc_cc --tsan -O1 -g %s -o %t.tsan.exe %}
 // RUN: %if tsan %{ env TSAN_OPTIONS=halt_on_error=1:symbolize=0 %t.tsan.exe 1 2>&1 | FileCheck %s --check-prefixes=TSAN,ONE %}
 // RUN: %if tsan %{ env TSAN_OPTIONS=halt_on_error=1:symbolize=0 %t.tsan.exe 3 2>&1 | FileCheck %s --check-prefixes=TSAN,THREE %}
