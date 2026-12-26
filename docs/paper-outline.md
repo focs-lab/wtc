@@ -107,7 +107,8 @@ started from a function only another file calls). That table ran before
 
 The tag rewritten on the constructor; the element held in the cell on
 every implementation with the pop deciding the ownership; `spsc_inline`
-where the consumer borrows and the element is trivially destructible; the
+where the consumer borrows and the element is trivially destructible, the
+element then in the consumer's frame; the
 tag computed at construction from a counted loop's bound
 (`decisions/0005`); the declared tag checked against the proved facts,
 with a build error where it is certainly broken. Batching and lock
@@ -153,7 +154,8 @@ lemma now has its test.
   11× the program as written (5.1–27×), 0.84× rigtorp's ring (behind at
   8 bytes), 2.3× moodycamel's ReaderWriterQueue; the topology 6.6× and the
   borrow proof 1.7× of it; moving the element out about equals lending
-  (0.96×) without a proof. On 26 Oct 10.2×, 5.9× and 1.7×: the program as
+  (0.96×) without a proof, and is what the borrowed pop does since 26 Dec
+  (not measured again). On 26 Oct 10.2×, 5.9× and 1.7×: the program as
   written at 8 bytes under glibc is bimodal and fell in its fast mode more
   often then.
 - **Latency under load** (`2026-10-27-eval-w2`): the ring has the

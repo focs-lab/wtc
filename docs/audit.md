@@ -34,7 +34,7 @@ Read "Still open" and the October section before building anything on top of a v
 | A push through a pointer to member (`std::mem_fn`, `std::thread(&Q::push, ...)`) was not counted, and a declared topology it breaks was reported verified (23 Dec) | any use of an operation's symbol other than a call makes its type unknown | `test/Integration/push_through_member_pointer.cpp` |
 | A queue handed to another file from inside `std::make_unique` or by a static's initialiser did not escape (23 Dec) | a call is judged by the function called, not by the name of the one it is in | `test/Integration/escape_in_library_template.cpp` |
 | A queue handed out as a `void *`, or kept in a `std::atomic<void *>` another file names, did not escape under `-c` (23 Dec) | returns, stores through a parameter and globals are judged by whether they carry the address, not by type | `test/Integration/opaque_handle.cpp` |
-| An element was lent although the queue is destroyed while it is in use (23 Dec) | the queue's destructor, and freeing the memory it is in, end the borrow | `test/Integration/queue_destroyed_while_borrowed.cpp` |
+| An element was lent, in the ring's own slot, although the queue is destroyed or popped again while it is in use (23 Dec; found again twice, by another thread's hand, a temporary's, another queue's element, a library's call) | nothing is lent: a pop proved to borrow moves the element into the consumer's frame, and what becomes of the queue does not matter to it (26 Dec) | `test/Integration/borrowed_outlives_the_queue.cpp` |
 | A tag was chosen at run time from a loop bound another file writes after the construction (23 Dec) | a bound another unit may name chooses nothing | `test/Integration/run_time_count_elsewhere.cpp` |
 | A tag was chosen at run time from a loop bound written, after the construction, through an alias of its symbol or by assembly (23 Dec) | a bound chooses only if nothing names its symbol but loads and stores in sight | `test/Integration/bound_through_an_alias.cpp` |
 | A linked file's own function of a library's name (`fputs`) was taken for the library's, which keeps nothing (23 Dec) | a name the linked files define is the program's | `test/Integration/library_name_redefined.cpp` |
@@ -92,22 +92,6 @@ names `dlopen`: what they load by themselves, a character set or a name
 service, knows of none. And the program has no undefined behaviour of its
 own, a data race included. What a later search finds outside these is a
 defect; what it finds inside them is this paragraph's price.
-
-**A thread nobody joins may read what is gone (24 Dec; closed but for one
-case, 25 Dec).** An element is lent where each destruction of the queue is on
-the thread that pops, or comes after a join and before no other join, in its
-function and in the callers, and the program lets no thread go. A queue with
-static storage is destroyed when main has returned, so for it no thread may
-be let go either, nor joined by the destructor of a static object defined
-before it. A thread that is neither joined nor detached may learn by a flag
-that it is done with the queue, and still be reading the element it popped
-last when another deletes the queue. The element is the program's own by
-then; lent, it is gone. So a program that forgets a thread lends nothing: one
-where the `pthread_t` that `pthread_create` wrote is read nowhere, or that
-has no `pthread_join`, or makes a `std::thread` by `new` and joins none
-through a pointer. A handle that is read and then not joined is not seen for
-what it is, nor is a thread kept by a constructor that throws after it has
-started it.
 
 **One module is seen; the rest of the program is assumed, and partly
 checked (29 Oct; several files in main since 23 Nov).** The analysis sees one

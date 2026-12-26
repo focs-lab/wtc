@@ -168,6 +168,12 @@ Assumed: a member that is not in the module is trivial, since the
 runtime's template, instantiated for the element, calls every member that
 is not and so makes it at least a declaration here.
 
+A pop that returns a shared_ptr allocates it, but where the borrow analysis
+proved that the program only borrows the element, on an `spsc_inline` queue:
+the element is then moved into the consumer's own frame. Its level, its bound
+and the element's code it runs are those of the spsc pop, and it allocates
+nothing. Another pop of such a queue is recorded, and counted, as an spsc one.
+
 ## Thread counts
 
 A bound in np or nc can be given a number only where the analysis proves

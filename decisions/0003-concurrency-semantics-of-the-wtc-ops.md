@@ -55,7 +55,8 @@ queue lock-free with a pop that waits for a reserved cell, the spmc
 queue's pop lock-free), and every one allocates a block or a segment
 when it grows. The element itself lives in the cell, on every
 implementation (since 23 Oct 2026): a push copies or moves it there, and a
-pop moves it out, lends it in place, or allocates the `shared_ptr` the
+pop moves it out, into the program's object or, since 26 Dec 2026 instead of
+lending it in place, the consumer's frame, or allocates the `shared_ptr` the
 original API returns on the consumer's side, so that the memory that
 crosses the threads is the queue's own and no allocation does. A program
 cannot observe progress except as deadlock or starvation, and a

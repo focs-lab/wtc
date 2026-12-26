@@ -78,10 +78,10 @@ the producers' loop is in `main`, not in the function that builds the
 queue. That side therefore stays "many", and the choice is made on the
 workers' side alone.
 
-Every pop moves the task out of its cell (`try_pop(T&)`). Nothing is
-lent, so no borrowing proof is needed. The element type,
-`std::function`, is not trivially destructible and could not be lent in
-any case.
+Every pop moves the task out of its cell (`try_pop(T&)`), so no borrowing
+proof is needed. The element type,
+`std::function`, is not trivially destructible and could not be popped into
+the consumer's frame in any case.
 
 ## Building and running
 

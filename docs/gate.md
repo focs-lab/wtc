@@ -323,6 +323,7 @@ the remaining time is, and the third is where the remaining programs are.
 *28 Nov 2026:* the first is done: every implementation holds the element
 by value in its cell since 24 Oct, and `spsc_inline` lends it where the
 borrow analysis proves the consumer keeps nothing past its next pop
-(`decisions/0004`, README "What is there"). The second was built as
+(`decisions/0004`, README "What is there"; since 26 Dec it moves it into the
+consumer's frame instead). The second was built as
 PR #66 and closed unmerged on 23 Nov, out of scope. The third is done
 (above). The fourth has not been built.

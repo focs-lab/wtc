@@ -231,7 +231,9 @@ these supersede its ratios.
   ablation, below); against the expert rings it is within 16%, 0.84×
   rigtorp's (0.49–1.30; behind at 8 B, 0.87–1.30 at 64 and 256 B); the bare
   ring, borrowed from the same way, is 1.45× rigtorp's (1.08–2.54), and the
-  shim keeps 0.59× of it.
+  shim keeps 0.59× of it. Here and below the inline ring lent the element in
+  its slot; since 26 December 2026 it moves it into the consumer's frame,
+  and the legs have not been run again.
   On 26 October (`2026-10-26-eval-w1`) it was 10×, 5.9× and 1.7×; the
   program as written at 8 B under glibc runs at 50 or at 16–21 M/s
   depending on the run (four of five repetitions at 50 then, one now),

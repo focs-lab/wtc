@@ -56,12 +56,15 @@ reversed: the topology is the larger step (6.6× through the shim) and
 lending instead of allocating the smaller (1.7×; README, "What each fact
 buys"). Every implementation now holds the
 element in its cell, and what remains per element is what the pop hands
-out: a `shared_ptr` the consumer allocates for itself (the original API), a
-move into the consumer's object (`try_pop(T&)`), or, best, nothing at all,
-the element lent in place. Lending is only correct if the consumer never
-notices that the element lives in the ring and dies at its next pop. The
-borrow analysis proves that from the consumer's code, and the queue is then
-built to lend.
+out: a `shared_ptr` the consumer allocates for itself (the original API), or
+a move into the consumer's object (`try_pop(T&)`). A program written against
+the original API gets the second as well where the `shared_ptr` it pops never
+leaves the variable that holds it: the element is moved into the consumer's
+frame, beside that variable, and the `shared_ptr` points there and owns
+nothing. The borrow analysis proves that from the consumer's code. (Until 26
+December 2026 the element stayed in the ring's slot, lent in place, which
+also needed a proof that nothing pops or destroys the queue meanwhile; the
+numbers on this page were measured so.)
 
 ```sh
 tools/wtc-cc --toolchain build-llvm examples/inline_pipeline.cpp -o prog
@@ -74,11 +77,11 @@ remark: wtc: specialised: constructor tag rewritten to spsc_inline
 ```
 
 A consumer that keeps a copy (`last = p;`) is refused with that line
-named, and its queue stays plain spsc. With `-DWTC_CHECK` a queue forced
-inline over such a consumer aborts at the next pop instead of reading a
-reused slot (`test/Integration/borrowed_retained.cpp`). On the pipeline
+named, and its queue stays plain spsc; if the program asks for
+`spsc_inline` itself, such a pop allocates all the same
+(`test/Integration/borrowed_retained.cpp`). On the pipeline
 benchmark both queues are borrowed, and the compiler's build is byte for
-byte the build whose source asks for inline storage itself.
+byte the build whose source asks for `spsc_inline` itself.
 
 ## 3. Batching the pushes and the critical sections of a loop
 

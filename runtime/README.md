@@ -50,7 +50,8 @@ should take to fill, from an estimate of that rate, since every poll takes
 the counter's line from the producer. The shim instantiates it, like every
 other implementation, with `Slot = T`: the element lives in its slot, a
 push copies or moves it there, and the consumer takes it by moving it out
-(`try_pop(T&)`), by lending it in place (`spsc_inline`), or as the
+(`try_pop(T&)`; into its own frame, where the compiler proves that a
+`shared_ptr` it pops only borrows, `spsc_inline`), or as the
 `shared_ptr` the original API returns, which the consumer allocates from
 the slot, so that no allocation ever crosses the threads.
 
@@ -389,5 +390,7 @@ observation that the inline ring ran 148 M/s against 3.6 with the
 `shared_ptr` the shim handed back. That ordering of the two costs held for
 the old queue; for the current one, whose element already lives in its
 cell, removing the shared counters is the larger step (6.6× through the
-shim, 8.4× in the ablation) and lending instead of allocating the smaller
-(1.7×; see the README's "What each fact buys").
+shim, 8.4× in the ablation) and not allocating the smaller
+(1.7×; see the README's "What each fact buys"). In all of these the
+`spsc_inline` ring lent the element in its slot; since 26 December 2026 it is
+moved into the consumer's frame, which these legs have not measured.

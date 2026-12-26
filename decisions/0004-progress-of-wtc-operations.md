@@ -35,7 +35,7 @@ blocking. The answers, by the implementation recorded on the operation
 | operation | generic | spsc | spsc_inline | mpsc | jiffy | spmc |
 |---|---|---|---|---|---|---|
 | push | lock-free; allocates a new segment when one fills | wait-free; allocates a new block when one fills | wait-free; allocates a new block when one fills | lock-free: an index past its segment's end moves it to the next segment for another, and other pushes can fill whole segments between its steps; allocates a new segment when one fills | wait-free: one fetch-and-add, at most five reads of the tail each time it protects it (then one store and one more read), then the segments between the tail and its index; allocates a segment when it links one | wait-free; allocates a new segment when one fills |
-| pop | blocks: waits for a push that has taken its cell; frees drained segments | wait-free | wait-free; lends the element, allocates nothing | wait-free: O(h²) in the h cells it has passed and not taken, h at most the cells reserved by pushes in flight, plus one segment retired and the scan that retiring may start, which walks the segments waiting to be freed (a few); frees the segments it moves past, and allocates when it has passed more than 64 such cells | wait-free: O(h²) in the h cells it has passed and not taken, h at most the cells reserved by pushes in flight, plus one segment retired and the scan that retiring may start, which walks the segments waiting to be freed (a few, and while pushes hold their queue's mark the segments retired since the oldest of those marks was published: at most the segments the queue held when that mark's push took its index, kept for as long as the push holds the mark, a bounded stretch of its own steps, which a preemption there stretches in time without bound); frees the segments it moves past, and allocates when it has passed more than 64 such cells | lock-free: its claim fails only to another consumer's; frees the segments it moves past |
+| pop | blocks: waits for a push that has taken its cell; frees drained segments | wait-free | wait-free; where it borrows, moves the element into the consumer's frame and allocates nothing (else as spsc) | wait-free: O(h²) in the h cells it has passed and not taken, h at most the cells reserved by pushes in flight, plus one segment retired and the scan that retiring may start, which walks the segments waiting to be freed (a few); frees the segments it moves past, and allocates when it has passed more than 64 such cells | wait-free: O(h²) in the h cells it has passed and not taken, h at most the cells reserved by pushes in flight, plus one segment retired and the scan that retiring may start, which walks the segments waiting to be freed (a few, and while pushes hold their queue's mark the segments retired since the oldest of those marks was published: at most the segments the queue held when that mark's push took its index, kept for as long as the push holds the mark, a bounded stretch of its own steps, which a preemption there stretches in time without bound); frees the segments it moves past, and allocates when it has passed more than 64 such cells | lock-free: its claim fails only to another consumer's; frees the segments it moves past |
 | waiting pop | blocks: waits for a push or a close; frees drained segments | blocks: waits for a push or a close | blocks: waits for a push or a close | blocks: waits for a push or a close; frees and may allocate as the pop above | blocks: waits for a push or a close; frees and may allocate as the pop above | blocks: waits for a push or a close; frees the segments it moves past |
 | lock, unlock | blocks |  |  |  |  |  |
 
@@ -119,7 +119,7 @@ already make, which keeps every producer from passing anyway.
 Every implementation holds the element itself in its cell, so a push
 allocates only when the queue grows. A pop in the shared_ptr form
 (`try_pop()`) allocates the shared_ptr it returns, on the consumer's side,
-on every implementation but spsc_inline; a pop that moves the element out
+unless it borrows from an spsc_inline queue; a pop that moves the element out
 (`try_pop(T&)`) allocates nothing.
 
 A push to any of these queues can allocate, because they are unbounded; no
@@ -127,7 +127,7 @@ producer passes the check. That is the honest answer, not a defect of the
 check. A pop from an spsc queue is wait-free, but the shared_ptr it returns
 is allocated by the pop itself, from the element in the ring's slot, and its
 release frees it: the check reports the allocation and follows the
-destructor. A pop from an spsc_inline queue returns a shared_ptr that owns
+destructor. A borrowed pop from an spsc_inline queue returns a shared_ptr that owns
 nothing, so its members are not followed.
 
 ## What the check establishes

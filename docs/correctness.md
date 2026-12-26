@@ -63,21 +63,20 @@ any number of times, an unresolved entry as many, a function called from
 no known place as many; a counted spawn loop records the loop instead of
 a count (section 5). The destructor is ordered after every operation: a
 queue is destroyed by its owner after the threads that use it have been
-joined, or it is a global destroyed after `main`. The analysis lends
-only where it sees one of these, but for the thread `docs/audit.md` names
-("A thread nobody joins may read what is gone").
+joined, or it is a global destroyed after `main`.
 
 **Fact O (ownership).** For a queue proved single-consumer, the borrow
 analysis (`WTCBorrowAnalysis.cpp`) proves, for every pop of the object,
-one of: (O-borrow) the program uses the returned `shared_ptr` only through
-`operator bool`, `get`, `*`, `->`, comparison with null and the
-destructor, keeps no pointer into the element past its next pop of the same
-object, and calls nothing in that scope that may pop the object;
+one of: (O-borrow) the `shared_ptr` is returned into a local variable that
+the program uses only through `operator bool`, `get`, `*`, `->`, comparison
+with null and the destructor, no pointer into the element is kept past that
+variable, and the function is not one a `longjmp` may come back to;
 (O-transfer) the pop is `try_pop(T&)`, so the element is moved out and
 nothing of the queue's is kept; (O-share) neither, in which case the
 returned `shared_ptr` owns a copy of the element. `spsc_inline` is chosen
 only when every pop is O-borrow or O-transfer and `T` is trivially
-destructible.
+destructible and at most 1 KiB. The elements one function pops may take 1 KiB
+of its frame together; a pop past that is an O-share.
 
 **Fact R (run-time count).** Where a side's threads are all started by
 one counted loop `for (i = c; i < n; ++i)` that spawns one thread per
@@ -123,21 +122,25 @@ inside the construction of another push's element would find the
 producer's position not yet moved on and build in the same slot, hence
 the last condition (`runtime/own_push.hpp`).
 
-**Lemma 2 (spsc ring, inline).** With `spsc_inline`, `try_pop()` returns
-a `shared_ptr` that owns nothing and points into the slot; the element is
-destroyed in place at the consumer's next pop or at the queue's
-destruction. Under O-borrow the program's observable behaviour is that of
-Lemma 1's queue returning a copy.
+**Lemma 2 (spsc ring, inline).** With `spsc_inline`, a pop under O-borrow
+moves the element into memory in the frame of the function that pops, beside
+the variable that holds the `shared_ptr`, and the `shared_ptr` points there
+and owns nothing. The program's observable behaviour is that of Lemma 1's
+queue returning a `shared_ptr` that owns a copy.
 
-*Sketch.* By O-borrow the program reads the element only between the pop
-and its next pop of the same object, and keeps no pointer past it; in that
-interval the slot is not overwritten (Lemma 1's reuse rule, since the
-consumer has not announced leaving the block) and not destroyed (the ring
-destroys the lent element only at the next pop or with itself, and a use
-past the queue's destruction is not O-borrow either). Every read the program
-makes therefore returns the value the producer wrote, which is the value
-the copy would have held. The difference that remains, when the element's
-destructor runs, is unobservable because `T` is trivially destructible.
+*Sketch.* The pop itself is Lemma 1's, with the same move of the element out
+of the slot; only where it is moved to differs. By O-borrow the variable is
+the one owner the element ever has, so in the original the element lives
+exactly from the pop to the end of the variable, and every use the program
+makes of it lies between. The memory is allocated by the same call of the
+function, at the same place as the variable, and lives at least as long; it
+is written by one pop, which runs again only after the variable it wrote has
+been destroyed. So every use finds the element there, with the value the copy
+would have held. Nothing after the pop refers to the queue, so what other
+operations, threads or destructors do to it does not enter the argument.
+The element's destructor is not run, which is unobservable because `T` is
+trivially destructible; that nothing owns the element is seen only through
+members of `shared_ptr` O-borrow does not allow.
 Under O-transfer the element is moved out, as with any implementation.
 
 **Lemma 3 (spmc queue).** `spmc_queue<T>` is a contract queue whenever
@@ -179,9 +182,8 @@ taker would overwrite it, and the element type's move, copy and destructor
 must therefore not pop from a queue, the rule the general-purpose queue
 already needs for the same reason. When another pop on the same thread
 has written the slot in between, it no longer equals the head and the pop
-publishes again. The element is never lent
-(the shim does not choose `spsc_inline` here), so there is no Lemma 2
-obligation.
+publishes again. The shim does not choose `spsc_inline` here, so there is no
+Lemma 2 obligation.
 
 **Lemma 4 (segmented queue, both forms).** `segment_queue<T, many>` is a
 contract queue with no precondition beyond the destructor's ordering;
@@ -216,11 +218,12 @@ return the element of a push that takes the cell meanwhile, while a
 concurrent pop answers empty); and an empty answer at its load of `enq`
 that found every taken cell already claimed by a pop.
 
-*Tests.* The sketches of this section are exercised on the interleavings
+*Tests.* Lemma 2 has `test/Integration/borrowed_outlives_the_queue.cpp` and
+`borrowed_in_the_frame.cpp`. The other sketches of this section are exercised on the interleavings
 they rely on, with a thread held at a named point (the queues' `Hooks`, a
 move of the element, a pop's taker): `runtime/test/lemma_rings_test.cpp`
-for Lemmas 1 to 3 (a push not yet published, a consumer held inside its
-pop while the producer laps the ring, a borrowed element across laps,
+for Lemmas 1 and 3 (a push not yet published, a consumer held inside its
+pop while the producer laps the ring,
 a consumer of the spmc queue held in its taker while another pops and
 returns, and one held on the last cell of a segment that another drains
 and retires) and `lemma_segment_test.cpp` for
@@ -451,7 +454,7 @@ A reviewer should see each soundness obligation and the lemma it serves.
 - **Ownership is checked per pop, syntactically.** A pointer that leaves
   the scope through a path the checker does not follow (a store the
   checker refuses, a call without a body) makes the pop not borrowed, which
-  is the safe side; a pointer that leaves through a path the checker
+  is the safe side; a second owner made through a path the checker
   wrongly accepts would break Lemma 2.
 - **The destructor is ordered after the uses.** The walk relies on the
   program's joins; a queue destroyed while a thread may still use it is a
@@ -486,9 +489,9 @@ A reviewer should see each soundness obligation and the lemma it serves.
   of pauses whatever the producer does, and since 27 Oct it is taken only
   while the producer streams, plus one bounded probe per up to
   `kProbeMax` catch-ups (`runtime/stream_gate.hpp`).
-- **The element's destructor** runs at a different time under
-  `spsc_inline`; the shim restricts that tag to trivially destructible
-  elements, so the difference is unobservable.
+- **The element's destructor** does not run on an element in the consumer's
+  frame; the shim puts only trivially destructible elements there, so the
+  difference is unobservable.
 - **Ordering across objects** (C5) is promised by no implementation of
   `wtc::queue`, the general-purpose one included since it became the
   segmented queue (22 Oct 2026). A program that rests on it is outside the
@@ -515,7 +518,9 @@ A reviewer should see each soundness obligation and the lemma it serves.
 - **The entry points.** Where the lowering calls `push_ring` or
   `try_pop_ring` in place of `push` or `try_pop` (`LowerWTCToCIR.cpp`), the
   queue is still asked: each tests the tag, runs the ring's code on a queue
-  that runs the ring and hands any other to `push` or `try_pop`. The
+  that runs the ring and hands any other to `push`, to `try_pop` or, for a
+  pop that borrows, whose proof is about the pop and not the queue, to the
+  queue's own pop into the same memory. The
   compiler only says which test comes first, so C1 to C5 hold whatever it
   knew. Without the test they would not: the object carries its tag, but a
   choice made at a call belongs to one copy of the function around it. An
