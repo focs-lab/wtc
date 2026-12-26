@@ -10,6 +10,7 @@
 #include "mlir/Pass/Pass.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/Demangle/Demangle.h"
 
 #include <cstdlib>
@@ -142,6 +143,10 @@ private:
     // Seeded optimistically on entry, so recursion through the same
     // parameter adds nothing; every other use is still checked.
     llvm::DenseMap<std::pair<Operation *, unsigned>, bool> paramMemo;
+    // The local slots whose loads this pop's walk has followed: a pointer
+    // that steps through the element, a range-for's, is stored where it was
+    // loaded from.
+    llvm::DenseSet<Operation *> followed;
 
     std::optional<Refusal> checkSlotUses(Value v, QueuePopOp pop);
     std::optional<Refusal> checkPointer(Value p, unsigned depth);
@@ -202,6 +207,7 @@ std::optional<Refusal> BorrowChecker::checkPointer(Value p, unsigned depth) {
             auto slot = st.getAddr().getDefiningOp<cir::AllocaOp>();
             if (!slot || addressEscapes(slot))
                 return Refusal{user, "a pointer into the element is stored where it may outlive the borrow"};
+            if (!followed.insert(slot).second) continue;
             for (Operation *u : slot.getResult().getUsers())
                 if (auto ld = dyn_cast<cir::LoadOp>(u))
                     if (auto r = checkPointer(ld.getResult(), depth)) return r;
@@ -279,6 +285,7 @@ std::optional<Refusal> BorrowChecker::checkPop(QueuePopOp pop) {
         if (returnsTwice(op)) twice = op;
     });
     if (twice) return Refusal{twice, "a longjmp may come back to the function that holds the element"};
+    followed.clear();
     return checkSlotUses(slot.getResult(), pop);
 }
 

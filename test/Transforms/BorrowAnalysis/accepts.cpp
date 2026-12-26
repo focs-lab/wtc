@@ -25,12 +25,14 @@ void produce(wtc::queue<record>& q) {
     for (std::uint64_t i = 0; i < 100; ++i) q.push(record{i, {i}});
 }
 
-// Members read through ->, and a null test.
+// Members read through ->, one by a pointer that steps through it, and a
+// null test.
 void read_fields() {
     for (int got = 0; got < 100;) {
         auto p = fields.try_pop();
         if (!p) continue;
         sum += p->seq + p->pad[3];
+        for (std::uint64_t v : p->pad) sum += v;
         ++got;
     }
 }
