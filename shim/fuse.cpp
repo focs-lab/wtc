@@ -27,6 +27,9 @@
 //                                 hands runs his consumer. The consumer takes
 //                                 one that knows its owner on its own thread,
 //                                 and waits for any there
+//   wtc_fuse_fcntl, wtc_fuse_timer_create, wtc_fuse_syscall
+//                                 where one of these has a signal sent to one
+//                                 thread, every consumer is on its own first
 //   wtc_fuse_pthread_self, wtc_fuse_gettid, wtc_fuse_sched_...
 //                                 on the coroutine, about the consumer's own
 //                                 thread, whichever runs it
@@ -35,7 +38,10 @@
 
 #include <cstdarg>
 #include <cstdlib>
+#include <csignal>
+#include <ctime>
 #include <err.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/epoll.h>
 #include <sys/select.h>
@@ -173,6 +179,17 @@ int leaves(int r) {
     if (r == 0) Fuse::hold(-1);
     round();
     return r;
+}
+// A signal is about to be sent to one thread, now or whenever.
+void aims() {
+    const int error = errno;
+    go(false);
+    for (auto& c : consumers) c.alone();
+    errno = error;
+}
+bool aims(const sigevent* e) { return e && e->sigev_notify == SIGEV_THREAD_ID; }
+bool aims(int command, const void* with) {
+    return command == F_SETOWN_EX && with && static_cast<const f_owner_ex*>(with)->type == F_OWNER_TID;
 }
 pthread_mutex_t* plain(mtx_t* m) { return reinterpret_cast<pthread_mutex_t*>(m); }  // which it is, in glibc
 
@@ -317,6 +334,30 @@ pthread_t wtc_fuse_pthread_self() {
 pid_t wtc_fuse_gettid() {
     const pid_t own = id();
     return own ? own : static_cast<pid_t>(syscall(SYS_gettid));
+}
+int wtc_fuse_fcntl(int d, int command, ...) {
+    va_list l;
+    va_start(l, command);
+    void* with = va_arg(l, void*);  // or a number, in the same register
+    va_end(l);
+    if (aims(command, with)) aims();
+    return fcntl(d, command, with);
+}
+int wtc_fuse_timer_create(clockid_t c, sigevent* e, timer_t* t) {
+    if (aims(e)) aims();
+    return timer_create(c, e, t);
+}
+long wtc_fuse_syscall(long n, ...) {
+    va_list l;
+    va_start(l, n);
+    long a[6];
+    for (long& x : a) x = va_arg(l, long);
+    va_end(l);
+    if (n == SYS_tkill || n == SYS_tgkill || n == SYS_rt_tgsigqueueinfo || n == SYS_pidfd_send_signal ||
+        (n == SYS_timer_create && aims(reinterpret_cast<const sigevent*>(a[1]))) ||
+        (n == SYS_fcntl && aims(static_cast<int>(a[1]), reinterpret_cast<const void*>(a[2]))))
+        aims();
+    return syscall(n, a[0], a[1], a[2], a[3], a[4], a[5]);
 }
 int wtc_fuse_sched_setaffinity(pid_t t, size_t n, const cpu_set_t* set) {
     return sched_setaffinity(t ? t : id(), n, set);

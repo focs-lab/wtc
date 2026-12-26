@@ -92,6 +92,15 @@ constexpr std::pair<llvm::StringLiteral, llvm::StringLiteral> kRenamed[] = {
     {"sched_getparam", "wtc_fuse_sched_getparam"},
 };
 
+// By their arguments these may have a signal sent to one thread. Unlike those
+// above they are not judged for whether they wait.
+constexpr std::pair<llvm::StringLiteral, llvm::StringLiteral> kMayAim[] = {
+    {"fcntl", "wtc_fuse_fcntl"},
+    {"fcntl64", "wtc_fuse_fcntl"},
+    {"timer_create", "wtc_fuse_timer_create"},
+    {"syscall", "wtc_fuse_syscall"},
+};
+
 // Whether that is a function of the C++ library's that waits for nobody. A
 // stream may read from a pipe, and be opened, by its constructor too, where
 // nobody is at the other end yet.
@@ -387,7 +396,7 @@ public:
             if (!n.contains("join") && !n.contains("cond") && said.insert(n).second)
                 c.emitRemark() << "wtc: fuse: " << llvm::demangle(n.str()) << " may wait; a consumer that comes to it goes to its own thread first";
         });
-        for (auto [from, to] : kRenamed) {
+        for (auto [from, to] : llvm::concat<const std::pair<llvm::StringLiteral, llvm::StringLiteral>>(kRenamed, kMayAim)) {
             auto f = module.lookupSymbol<cir::FuncOp>(from);
             if (!f || !f.getBody().empty()) continue;
             auto callee = declare(to, f.getFunctionType());

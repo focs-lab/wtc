@@ -2,7 +2,7 @@
 //
 // RUN: not %wtc_cc --fuse q --check-queue Ring:push:pop -std=c++17 -O2 %s -o %t.exe 2>&1 | FileCheck %s
 //
-// CHECK: error: wtc: fuse: the consumer of queue @q cannot be fused: the program calls pthread_cancel, which may be meant for the consumer
+// CHECK: error: wtc: fuse: the consumer of queue @q cannot be fused: the program calls pthread_cancel, which may be meant for one thread, the consumer's or its producer's
 
 #include "../../Transforms/FusionReport/Inputs/ring.h"
 #include <pthread.h>

@@ -165,7 +165,7 @@ public:
 #endif
         // It begins here, so that what it does before it comes to the queue is
         // done on its own thread whatever the producer pushes meanwhile.
-        held_.store(true, std::memory_order_relaxed);
+        held_.store(kHere, std::memory_order_relaxed);
         sigset_t held;
         pthread_sigmask(SIG_BLOCK, nullptr, &held);
         for (int s = 1; s <= SIGRTMAX; ++s)
@@ -251,6 +251,10 @@ public:
         // Come to another queue it has not come back to this one.
         beats_.store(beats_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         if (guarded_) return;
+        if (alone_.load(std::memory_order_relaxed) && !visiting_) {
+            goOwn();
+            return;
+        }
         // Its producer may want that lock: from now on it is on its own thread.
         if (locks()) {
             strikes_.n = 3;
@@ -357,7 +361,7 @@ public:
 
     // Around code that may be in the midst of something of its thread's.
     void guard(int by) {
-        if (inside()) guarded_ += by;
+        if (inside()) guarded_.store(guarded_.load(std::memory_order_relaxed) + by, std::memory_order_relaxed);
     }
 
     // Whoever runs here takes a lock, or lets go of one. Out of line: the
@@ -383,6 +387,31 @@ public:
         if (again && strikes_.third()) apart_ = true;
         goOwn();
         return true;
+    }
+
+    // From now on, started or not, it runs on its own thread only: a signal is
+    // about to be sent to one thread, or may be from now on. Returns when it
+    // has left its producer's, for its handler may wait for what the consumer
+    // is in the midst of. That may take as long as its work does: from a wait it
+    // comes away. Only one that cannot, or that the caller has interrupted, is
+    // let be after a second, for it may wait for whoever calls this.
+    void alone() {
+        alone_.store(true, std::memory_order_seq_cst);
+        part();
+        const long from = nanoseconds(CLOCK_MONOTONIC);
+        bool asked = false;
+        while (held_.load(std::memory_order_seq_cst) == kThere && !inside()) {
+            const bool cannot = stays_ || guarded_.load(std::memory_order_relaxed) || by_.load(std::memory_order_relaxed) == thisThread();
+            if (cannot && nanoseconds(CLOCK_MONOTONIC) - from > 1'000'000'000) break;
+            if (!stays_) {
+                asked = true;
+                wanted_.store(1, std::memory_order_relaxed);
+                anyWanted_.store(1, std::memory_order_relaxed);
+            }
+            const timespec t{0, 20'000};
+            nanosleep(&t, nullptr);
+        }
+        if (asked) unwant();
     }
 
     // Before it starts: it is never to be asked to change threads, for it
@@ -660,7 +689,7 @@ private:
             yielded_ = true, handBack(looked_);
             return;
         }
-        if (strikes_.n >= 3 || drags_ >= kDragsMost) return;  // for good
+        if (strikes_.n >= 3 || drags_ >= kDragsMost || alone_.load(std::memory_order_relaxed)) return;  // for good
         if (parted_.load(std::memory_order_relaxed)) parted_.store(false, std::memory_order_relaxed), countCalm();
         timed_ = (++apartTurn_ & 15) == 0;
         if ((apartTurn_ & 15) != 1) return;
@@ -718,8 +747,14 @@ private:
     Left run(bool visiting, bool holding = false) {
         Left left = kDone;
         do {
-            if (!holding && held_.exchange(true, std::memory_order_seq_cst)) return kDone;
+            int nobody = 0;
+            if (!holding && !held_.compare_exchange_strong(nobody, visiting ? kHere : kThere, std::memory_order_seq_cst)) return kDone;
             holding = false;
+            // Either this is seen, or alone() sees who holds it, and waits.
+            if (!visiting && alone_.load(std::memory_order_seq_cst)) {
+                held_.store(0, std::memory_order_seq_cst);
+                return kDone;
+            }
             if (!over_.load(std::memory_order_relaxed)) {
                 visiting_ = visiting;
                 if (visiting && resting_.load(std::memory_order_relaxed)) {
@@ -735,7 +770,7 @@ private:
                 entries_.store(n + 1, std::memory_order_relaxed);
                 left = yielded_ ? kYielded : leaves_ ? kLeft : took_ ? kTook : kDone;
             }
-            held_.store(false, std::memory_order_seq_cst);
+            held_.store(0, std::memory_order_seq_cst);
             if (!visiting && resting_.load(std::memory_order_relaxed)) wake(1);
         } while (left != kYielded && !over_.load(std::memory_order_acquire) &&
                  pushed_.load(std::memory_order_seq_cst) != seen_.load(std::memory_order_seq_cst));
@@ -838,7 +873,7 @@ private:
     Strikes open_;                     // pushes with one of signals_ let in; the producer's
     std::uint64_t signals_ = 0;        // what its own thread holds back; before it starts
     int locks_ = 0;    // it holds, while it is not running
-    int guarded_ = 0;  // it is in code that it is not to be taken from
+    std::atomic<int> guarded_{0};  // it is in code that it is not to be taken from
     bool said_ = false, stays_ = false;
     std::uint64_t lastBeats_ = 0, lastEntries_ = 0;  // what its own thread saw last
     long lookedAt_ = 0, spent_ = 0;
@@ -854,7 +889,9 @@ private:
     std::atomic<bool> started_{false};
     std::atomic<int> over_{0};
     std::atomic<int> bell_{0};  // rung to wake its own thread
-    alignas(64) std::atomic<bool> held_{false};
+    enum Held : int { kHere = 1, kThere = 2 };  // by its own thread, by another
+    alignas(64) std::atomic<int> held_{0};
+    std::atomic<bool> alone_{false};
     // It stays on its own thread. Read at each push, so not beside what the
     // consumer writes there.
     std::atomic<bool> apart_{false};

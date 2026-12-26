@@ -1,4 +1,4 @@
-// A handler for a signal aimed at the producer's thread runs the same code as
+// A handler for a signal that comes to the producer's thread runs the same code as
 // the consumer, and may come in the midst of it. The consumer is not taken to
 // its own thread out of the handler: the signal would stay blocked for the
 // producer's. And a mutex let go of that was not held is not one less.
@@ -16,10 +16,8 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
-#include <ctime>
 #include <pthread.h>
-#include <sys/syscall.h>
-#include <unistd.h>
+#include <sys/time.h>
 Ring<int, 64> q;
 std::atomic<long> ticks{0};
 std::atomic<int> zero{0};
@@ -50,15 +48,10 @@ int main() {
     pthread_mutexattr_init(&a);
     pthread_mutexattr_settype(&a, PTHREAD_MUTEX_ERRORCHECK);
     pthread_mutex_init(&m, &a);
-    std::signal(SIGUSR1, tick);
-    sigevent e{};
-    e.sigev_notify = SIGEV_THREAD_ID;
-    e.sigev_signo = SIGUSR1;
-    e._sigev_un._tid = static_cast<pid_t>(syscall(SYS_gettid));
-    timer_t timer;
-    if (timer_create(CLOCK_MONOTONIC, &e, &timer)) return 1;
-    itimerspec each{{0, 7000000}, {0, 7000000}};
-    timer_settime(timer, 0, &each, nullptr);
+    std::signal(SIGALRM, tick);
+    // The system gives it to the main thread, which lets it in.
+    const itimerval each{{0, 7000}, {0, 7000}};
+    if (setitimer(ITIMER_REAL, &each, nullptr)) return 1;
     std::thread t(eat);
     for (int i = 0; i < 40; ++i) {
         work(500);

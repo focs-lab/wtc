@@ -238,7 +238,9 @@ until a push wakes it took 1.5 cores and 3 to 4 us at a load of 0.1.
   `flockfile`;
 - the address of a part of the queue, a counter say, kept outside it;
 - a consumer not started by one `std::thread` at one place, and a program
-  that calls `pthread_kill` or `pthread_cancel`.
+  that calls, or takes the address of, `pthread_kill`, `pthread_sigqueue`,
+  `pthread_cancel` or `pidfd_send_signal`: the signal would miss the consumer,
+  or its handler find the consumer at work on the thread it is meant for.
 
 ## On your word
 
@@ -252,7 +254,10 @@ What is slow:
   elements;
 - a consumer that asks the queue something in a way that is not seen: through
   a pointer to a member function, or a pointer to the queue's base class that
-  was kept somewhere. It is taken for one that does not come back.
+  was kept somewhere. It is taken for one that does not come back;
+- functions that call themselves or each other and might be a wait: each call
+  asks how much stack is left. A list or a text gone through that way took some
+  four to six times as long.
 
 And what differs:
 
@@ -279,6 +284,16 @@ And what differs:
   there: the handler may wait for what it is in the midst of. The third time
   within a second the two run on a thread each. For a consumer with any
   blocked each push asks the kernel, which takes some 60 ns;
+- `fcntl` with `F_SETOWN_EX`, `timer_create` with `SIGEV_THREAD_ID` and
+  `syscall` with `SYS_tgkill` and the like have a signal sent to one thread too.
+  Which they do is seen when they are called: every consumer goes to its own
+  thread first and stays there, so nothing is gained from then on. The call
+  waits until the consumer is through with what it does on its producer's
+  thread. It waits for a second at most where the consumer cannot be taken away
+  (above), or where a signal's handler that has interrupted it makes the call:
+  the signal may then find it there. Not seen is
+  a signal sent to one thread by assembly, through `dlsym`, or by another
+  object file;
 - a call through a pointer to a member function is not followed, except the
   one the thread is started with, so what is refused above is not found in it;
 - the processor time of the consumer's thread is not the consumer's, and a
@@ -343,8 +358,10 @@ that was not seen, by a lock in assembly, and by reading a mutex's owner. But fo
 the last, which is named above, these are now right or refused. The one after found
 four more kinds: a signal that only the producer's thread lets in,
 `posix_spawn` with a named pipe to open, a stream with character traits of the
-program's own, and a recursion that waits. They are right now, and what mended
-them has not been attacked.
+program's own, and a recursion that waits. The next pass broke two of those
+again, by a signal sent to the producer's thread alone, and by the recursion on
+one processor, and the one after by such a signal sent in ways that a rule for
+the code did not see. They are right now.
 
 The smallest of each kind are in `test/Integration/Fuse`. The
 queues of rigtorp, folly, Boost.Lockfree and moodycamel (`ReaderWriterQueue`)

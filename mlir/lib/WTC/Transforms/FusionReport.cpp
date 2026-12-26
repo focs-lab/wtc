@@ -685,6 +685,15 @@ bool waitsForWord(StringRef callee) {
                      callee == "sigsuspend" || callee.contains("_M_futex_wait_until");  // a std::future
 }
 
+// Sends a signal to one thread. It misses the consumer's, or comes to the
+// producer's in the midst of the consumer, which its handler may wait for. What
+// does so only by its arguments the runtime sees to (wtc_fuse_syscall).
+bool aimsAtThread(StringRef callee) {
+    return llvm::StringSwitch<bool>(callee)
+        .Cases({"pthread_cancel", "pthread_kill", "tgkill", "tkill", "pthread_sigqueue", "pidfd_send_signal"}, true)
+        .Default(false);
+}
+
 // WTC's own runtime, which the consumer is not taken from (answer.guards).
 static bool ofRuntime(cir::FuncOp f) {
     if (!f) return false;
@@ -694,6 +703,13 @@ static bool ofRuntime(cir::FuncOp f) {
 }
 
 void Report::bound(const llvm::DenseSet<Operation *> &all) {
+    const char *const aimed = ", which may be meant for one thread, the consumer's or its producer's, and find the other at work there";
+    module.walk([&](cir::GlobalOp g) {
+        if (auto init = g.getInitialValue())
+            init->walk([&](FlatSymbolRefAttr s) {
+                if (aimsAtThread(s.getValue())) refuse("the program keeps the address of " + s.getValue().str() + aimed, g);
+            });
+    });
     for (cir::FuncOp f : pf.live) {
         if (ofRuntime(f)) continue;
         const bool consumers = all.contains(f);
@@ -701,9 +717,9 @@ void Report::bound(const llvm::DenseSet<Operation *> &all) {
             auto call = dyn_cast<cir::CallOp>(op);
             cir::FuncOp g = call ? lookupCallee(call) : cir::FuncOp();
             const StringRef n = g && g.getBody().empty() ? g.getSymName() : StringRef();
-            // Aimed at the consumer's thread, they miss it.
-            if (n == "pthread_cancel" || n == "pthread_kill" || n == "tgkill")
-                refuse("the program calls " + n.str() + ", which may be meant for the consumer, whichever thread runs it", op);
+            if (aimsAtThread(n)) refuse("the program calls " + n.str() + aimed, op);
+            if (auto gg = dyn_cast<cir::GetGlobalOp>(op); gg && aimsAtThread(gg.getName()))
+                refuse("the program takes the address of " + gg.getName().str() + aimed, op);
             if (n == "flockfile" || n == "ftrylockfile")
                 refuse("the program takes a stream's lock, which printing takes too", op);
             if (!consumers) return;
