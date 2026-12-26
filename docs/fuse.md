@@ -274,7 +274,11 @@ And what differs:
   a library ends the program (`error()`, an `exit()` in another object file)
   that is the producer's thread, whose thread-locals are destroyed;
 - a signal the producer blocks is blocked for the consumer too, and for a
-  process it starts;
+  process it starts. The other way round, where the consumer's thread was
+  started with signals blocked that are open at a push, the consumer is not run
+  there: the handler may wait for what it is in the midst of. The third time
+  within a second the two run on a thread each. For a consumer with any
+  blocked each push asks the kernel, which takes some 60 ns;
 - a call through a pointer to a member function is not followed, except the
   one the thread is started with, so what is refused above is not found in it;
 - the processor time of the consumer's thread is not the consumer's, and a
@@ -333,8 +337,11 @@ programs of theirs that were kept, 221 are taken now and are right in 60 runs
 each, and 20 are refused. The next attacker wrote 294 against that: 26 went
 wrong, by file locks and other calls that wait, by signals held back in a way
 that was not seen, by a lock in assembly, and by reading a mutex's owner. But for
-the last, which is named above, these are now right or refused. What mended them
-has not been attacked.
+the last, which is named above, these are now right or refused. The one after found
+four more kinds: a signal that only the producer's thread lets in,
+`posix_spawn` with a named pipe to open, a stream with character traits of the
+program's own, and a recursion that waits. They are right now, and what mended
+them has not been attacked.
 
 The smallest of each kind are in `test/Integration/Fuse`. The
 queues of rigtorp, folly, Boost.Lockfree and moodycamel (`ReaderWriterQueue`)

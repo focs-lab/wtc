@@ -60,6 +60,7 @@
 #include <atomic>
 #include <cerrno>
 #include <climits>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -165,6 +166,10 @@ public:
         // It begins here, so that what it does before it comes to the queue is
         // done on its own thread whatever the producer pushes meanwhile.
         held_.store(true, std::memory_order_relaxed);
+        sigset_t held;
+        pthread_sigmask(SIG_BLOCK, nullptr, &held);
+        for (int s = 1; s <= SIGRTMAX; ++s)
+            if (s != SIGKILL && s != SIGSTOP && sigismember(&held, s) == 1) signals_ |= std::uint64_t{1} << (s - 1);
         started_.store(true, std::memory_order_release);
         visit(true);
 
@@ -223,6 +228,12 @@ public:
         }
         if (started_.load(std::memory_order_acquire) && !resting_.load(std::memory_order_relaxed) &&
             !apart_.load(std::memory_order_relaxed)) {
+            // A signal it holds back would find it at work here.
+            if (signals_ && !holdsBack(signals_)) {
+                if (open_.third()) part();
+                else if (!held_.load(std::memory_order_seq_cst)) wake(1);
+                return;
+            }
             by_.store(thisThread(), std::memory_order_relaxed);
             if (kElastic) runTimed(within);
             else run(false);
@@ -515,6 +526,14 @@ private:
         return in;
     }
 
+    // Whether this thread holds back all of these signals. Asked at each push:
+    // the program may change them in more ways than are seen.
+    static bool holdsBack(std::uint64_t signals) {
+        std::uint64_t now = 0;
+        syscall(SYS_rt_sigprocmask, SIG_BLOCK, nullptr, &now, sizeof now);
+        return !(signals & ~now);
+    }
+
     // Its own thread is to run it next.
     void goOwn() {
         resting_.store(true, std::memory_order_relaxed);
@@ -797,6 +816,8 @@ private:
     std::uint64_t timedAt_ = 0, debt_ = 0;
     Strikes strikes_;                  // times it was taken away, in a row
     Strikes locked_;                   // pushes with a lock held; the producer's
+    Strikes open_;                     // pushes with one of signals_ let in; the producer's
+    std::uint64_t signals_ = 0;        // what its own thread holds back; before it starts
     int locks_ = 0;    // it holds, while it is not running
     int guarded_ = 0;  // it is in code that it is not to be taken from
     bool said_ = false, stays_ = false;
