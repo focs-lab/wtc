@@ -681,7 +681,7 @@ bool waitsForWord(StringRef callee) {
            : callee.starts_with("_ZNSt18condition_variable") || callee.starts_with("_ZNSt3_V222condition_variable_any")
                ? callee.contains("wait")
                : callee == "pthread_barrier_wait" || callee == "sigwait" || callee == "sigwaitinfo" || callee == "pause" ||
-                     callee == "sigsuspend";
+                     callee == "sigsuspend" || callee.contains("_M_futex_wait_until");  // a std::future
 }
 
 // WTC's own runtime, which the consumer is not taken from (answer.guards).

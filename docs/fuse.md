@@ -202,7 +202,7 @@ until a push wakes it took 1.5 cores and 3 to 4 us at a load of 0.1.
   `errno` is asked for again, and is each side's own, but its address may not
   be kept;
 - a consumer that waits to be told: a condition variable, a semaphore, a
-  barrier, the end of a thread;
+  barrier, a future, the end of a thread;
 - a loop in the consumer that plainly waits for another thread, since it would
   only be taken away each time: one that does not come to the queue and asks
   an atomic, a `volatile` or a lock whether to go on. Let be is one that
