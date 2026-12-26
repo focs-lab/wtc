@@ -269,27 +269,6 @@ private:
     // Which argument is a member function's object (its `this`), or none.
     llvm::DenseMap<Operation *, std::optional<unsigned>> thisArgs;
     std::optional<unsigned> thisArg(cir::FuncOp g);
-    // The class a filter passes, by name: one class may be several record
-    // types in a module that wtc-link joined. The name is the front end's,
-    // less the suffixes added to it: the layout of a base subobject whose
-    // tail padding a derived class reuses is the record "<class>.base", and
-    // wtc-link renames a unit's own record "<name>.u<N>" (a class of an
-    // anonymous namespace, or one another unit defines otherwise), the
-    // class and its ".base" record each on its own grounds. Both suffixes
-    // are stripped, in any order and as often as they occur; that can only
-    // make more records one class, so the filter passes more.
-    static std::string classKey(cir::RecordType r) {
-        StringRef n = recordName(r);
-        for (bool more = true; more;) {
-            more = n.consume_back(".base");
-            size_t dot = n.rfind(".u");
-            if (dot != StringRef::npos && dot + 2 < n.size() && llvm::all_of(n.drop_front(dot + 2), llvm::isDigit)) {
-                n = n.take_front(dot);
-                more = true;
-            }
-        }
-        return squashSpaces(n);
-    }
     // Whether a record is the class: the same type, or one of the same name.
     static bool sameClass(Type t, cir::RecordType c) {
         auto r = dyn_cast_or_null<cir::RecordType>(t);

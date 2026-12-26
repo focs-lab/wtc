@@ -127,6 +127,19 @@ private:
 
 std::string mlir::wtc::squashSpaces(StringRef x) { return Speller(x).run(); }
 
+std::string mlir::wtc::classKey(cir::RecordType r) {
+    StringRef n = recordName(r);
+    for (bool more = true; more;) {
+        more = n.consume_back(".base");
+        size_t dot = n.rfind(".u");
+        if (dot != StringRef::npos && dot + 2 < n.size() && llvm::all_of(n.drop_front(dot + 2), llvm::isDigit)) {
+            n = n.take_front(dot);
+            more = true;
+        }
+    }
+    return squashSpaces(n);
+}
+
 bool mlir::wtc::spelledApart(StringRef d) {
     for (size_t i = 0; i + 1 < d.size(); ++i) {
         // (Enum)1 -- not (char)97, which squashSpaces makes of 'a'.

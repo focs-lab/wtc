@@ -1,6 +1,7 @@
 #include "WTC/Transforms/Utils.h"
 #include "WTC/AssemblyNames.h"
 #include "WTC/Transforms/LibraryModels.h"
+#include "WTC/Transforms/LiftNames.h"
 #include "WTC/WTCAttrs.h"
 
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
@@ -85,8 +86,15 @@ bool holdsByValue(mlir::Type t, mlir::Type of) {
     // Memoised within the question: the system's headers' types share much
     // of their structure, which a plain walk would visit once per path.
     llvm::DenseMap<mlir::Type, bool> memo;
+    // A base whose tail padding the derived class reuses is laid out as a
+    // record of its own, "<class>.base".
+    auto cls = mlir::dyn_cast_or_null<cir::RecordType>(of);
+    auto asBase = [&](mlir::Type x) {
+        auto r = mlir::dyn_cast<cir::RecordType>(x);
+        return r && cls && recordName(r).contains(".base") && classKey(r) == classKey(cls);
+    };
     std::function<bool(mlir::Type)> walk = [&](mlir::Type x) -> bool {
-        if (x == of) return true;
+        if (x == of || asBase(x)) return true;
         if (auto it = memo.find(x); it != memo.end()) return it->second;
         bool r = false;
         if (auto a = mlir::dyn_cast<cir::ArrayType>(x)) r = walk(a.getElementType());

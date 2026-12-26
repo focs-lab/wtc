@@ -69,6 +69,16 @@ inline std::string shortName(cir::FuncOp f) {
 // value stay as each spells them (spelledApart).
 std::string squashSpaces(llvm::StringRef x);
 
+// The class a record is of, by name: one class may be several record types
+// in a module that wtc-link joined. The name is the front end's, less the
+// suffixes added to it: the layout of a base subobject whose tail padding a
+// derived class reuses is the record "<class>.base", and wtc-link renames a
+// unit's own record "<name>.u<N>" (a class of an anonymous namespace, or one
+// another unit defines otherwise), the class and its ".base" record each on
+// its own grounds. Both suffixes are stripped, in any order and as often as
+// they occur; that can only make more records one class.
+std::string classKey(cir::RecordType r);
+
 // Whether a demangled name has an argument the two spell differently, so
 // that no comparison of names can say what it is not.
 bool spelledApart(llvm::StringRef demangled);

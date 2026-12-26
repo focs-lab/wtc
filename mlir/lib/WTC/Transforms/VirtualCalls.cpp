@@ -71,7 +71,7 @@ llvm::SmallVector<cir::FuncOp, 4> VirtualCallees::resolve(cir::CallOp call, bool
     auto self = dyn_cast<cir::PointerType>(args[object].getType());
     auto cls = self ? dyn_cast<cir::RecordType>(self.getPointee()) : cir::RecordType();
     if (!cls || !cls.getName()) return answers[key] = out;
-    const std::string T = squashSpaces(cls.getName().getValue());
+    const std::string T = classKey(cls);
     // The classes of the system's libraries that are abstract: an object
     // of theirs is always of a derived class, whose vtable a program that
     // makes it has. std::thread::_State declares _M_run pure;
@@ -140,16 +140,15 @@ bool VirtualCallees::mayDerive(const VTable &vt, const std::string &T) {
             auto r = ptr ? dyn_cast<cir::RecordType>(ptr.getPointee()) : cir::RecordType();
             if (!r || !r.getName()) continue;
             known = true;
-            std::string n = squashSpaces(r.getName().getValue());
-            if (n == T || holdsRec(r, T)) return true;
+            if (classKey(r) == T || holdsRec(r, T)) return true;
         }
     }
     return !known;
 }
 
-// Whether the record named `outer` holds the record named `inner`, at any
-// depth (squashed names); true when `outer` is not among the module's
-// records, which cannot be read.
+// Whether the record named `outer` (squashed) holds a record of the class
+// `inner` (classKey), at any depth; true when `outer` is not among the
+// module's records, which cannot be read.
 bool VirtualCallees::holds(const std::string &outer, const std::string &inner) {
     auto rec = records.find(outer);
     if (rec == records.end()) return true;
@@ -166,7 +165,7 @@ bool VirtualCallees::holdsRec(cir::RecordType r, const std::string &inner) {
         while (auto arr = dyn_cast<cir::ArrayType>(m)) m = arr.getElementType();
         auto mr = dyn_cast<cir::RecordType>(m);
         if (!mr) continue;
-        if ((mr.getName() && squashSpaces(mr.getName().getValue()) == inner) || holdsRec(mr, inner)) {
+        if ((mr.getName() && classKey(mr) == inner) || holdsRec(mr, inner)) {
             found = true;
             break;
         }
