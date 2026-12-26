@@ -646,7 +646,10 @@ bool ThreadInstanceWalk::hasIndirectCall(cir::FuncOp f) {
 // A call that may return more than once: setjmp and its kind, vfork.
 // Whatever follows it in the function may run again after a longjmp, so the
 // function's control flow is not what its regions show.
-static bool returnsTwice(cir::CallOp call) {
+bool mlir::wtc::returnsTwice(Operation *op) {
+    if (isa<cir::EhSetjmpOp>(op)) return true;   // __builtin_setjmp
+    auto call = dyn_cast<cir::CallOp>(op);
+    if (!call) return false;
     if (call->hasAttr("returns_twice")) return true;
     cir::FuncOp f = lookupCallee(call);
     if (!f) return false;
@@ -664,8 +667,7 @@ bool ThreadInstanceWalk::isUnstructured(cir::FuncOp f) const {
         if (isa<cir::GotoOp, cir::LabelOp, cir::BrOp, cir::BrCondOp,
                 cir::IndirectBrOp, cir::SwitchFlatOp>(op))
             found = true;
-        if (isa<cir::EhSetjmpOp>(op)) found = true;   // __builtin_setjmp
-        if (auto call = dyn_cast<cir::CallOp>(op); call && returnsTwice(call)) found = true;
+        if (returnsTwice(op)) found = true;
     });
     unstructuredCache_[f.getOperation()] = found;
     return found;

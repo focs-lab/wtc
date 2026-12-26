@@ -18,7 +18,7 @@ struct record {
     std::uint64_t first() const { return pad[0]; }
 };
 
-wtc::queue<record> fields, member_call, reference, forward_a, forward_b;
+wtc::queue<record> fields, member_call, reference, forward_a, forward_b, again;
 std::uint64_t sum = 0;
 
 void produce(wtc::queue<record>& q) {
@@ -77,17 +77,29 @@ void drain_b() {
     }
 }
 
+// The queue popped again, here and in a function called, while the element is
+// in use: it is not the queue's any more.
+void drain_again() { again.try_pop(); }
+void pop_again() {
+    auto a = again.try_pop();
+    auto b = again.try_pop();
+    drain_again();
+    if (a && b) sum += a->seq + b->seq;
+}
+
 void p_fields() { produce(fields); }
 void p_member() { produce(member_call); }
 void p_reference() { produce(reference); }
 void p_forward() { produce(forward_a); }
+void p_again() { produce(again); }
 
 int main() {
     std::thread t[] = {wtc::spawn(p_fields),    wtc::spawn(read_fields),
                        wtc::spawn(p_member),    wtc::spawn(call_member),
                        wtc::spawn(p_reference), wtc::spawn(through_reference),
                        wtc::spawn(p_forward),   wtc::spawn(forward),
-                       wtc::spawn(drain_b)};
+                       wtc::spawn(drain_b),
+                       wtc::spawn(p_again),     wtc::spawn(pop_again)};
     for (auto& x : t) x.join();
     return static_cast<int>(sum & 1);
 }
@@ -97,3 +109,4 @@ int main() {
 // CHECK-DAG: queue @reference: every pop only borrows its element (1 pop)
 // CHECK-DAG: queue @forward_a: every pop only borrows its element (1 pop)
 // CHECK-DAG: queue @forward_b: every pop only borrows its element (1 pop)
+// CHECK-DAG: queue @again: every pop only borrows its element (3 pops)

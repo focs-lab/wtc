@@ -647,4 +647,9 @@ private:
     llvm::DenseSet<Operation *> remarkedAt_;
 };
 
+// Whether the operation is a call that may return more than once: setjmp and
+// its kind, vfork. After it the function's control flow is not what its
+// regions show.
+bool returnsTwice(Operation *op);
+
 } // namespace mlir::wtc

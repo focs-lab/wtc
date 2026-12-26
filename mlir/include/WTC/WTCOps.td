@@ -161,7 +161,8 @@ def QueuePopOp : WTC_ObjectOp<"queue_pop"> {
 
         `borrowed` says the program only borrows what this pop returns: it
         keeps no copy of the shared_ptr and no pointer into the element past
-        the consumer's next pop of the same queue (WTCBorrowAnalysis.cpp).
+        the variable that holds it, so that the element may live in the
+        consumer's frame (WTCBorrowAnalysis.cpp).
         `bounded` marks a pop of a queue with a capacity, as on queue_push.
         `batch` marks a waiting transfer of a run of elements into a ring of
         the calling thread's (shim/c_queue.h, the substitute for dedup's
