@@ -741,6 +741,8 @@ private:
     Option<std::string> fuseQueue{*this, "fuse", llvm::cl::init(""),
                                   llvm::cl::desc("Mark the queue whose name in the fusion report has this in it for "
                                                  "--wtc-fuse, or say why its consumer cannot be fused")};
+    Option<bool> fuseLinked{*this, "fuse-linked", llvm::cl::init(false),
+                            llvm::cl::desc("The program is linked with code that is neither the module's nor the C or C++ library's")};
     // The queues as the fusion report reads them, while the walk lives.
     // False where --fuse asks for what cannot be done.
     bool reportFusions(const llvm::DenseMap<Key, Topology> &verdictOf);
@@ -2564,7 +2566,7 @@ bool QueueOwnershipAnalysisPass::reportFusions(const llvm::DenseMap<Key, Topolog
         const auto *at = llvm::find(fused, i);
         const bool it = at != fused.end();
         if (!fusionReport && !it) continue;
-        const FusionAnswer a = reportFusion(module, queues, i, fields, it);
+        const FusionAnswer a = reportFusion(module, queues, i, fields, it, fuseLinked);
         if (it && !markFused(queues[i], a, static_cast<unsigned>(at - fused.begin()))) return false;
     }
     return true;

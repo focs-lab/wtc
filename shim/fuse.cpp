@@ -16,10 +16,17 @@
 //   wtc_fuse_stays(which)         the consumer is never asked to change threads
 //   wtc_fuse_go                   in a round of a loop that may be a wait, once
 //                                 wtc_fuse_wanted is set
-//   wtc_fuse_guard(1), (-1)       around what the consumer does to other queues
-//                                 of WTC's own: it stays on its thread
-//   wtc_fuse_mutex_..., rwlock_...  locks: who holds one that knows its owner
-//                                 stays on his thread
+//   wtc_fuse_deep                 as a function begins that may be a wait by
+//                                 calling itself: whether the stack will do
+//   wtc_fuse_outside              ahead of a call of a library's that may wait:
+//                                 the consumer makes it on its own thread
+//   wtc_fuse_guard(1), (-1)       around what the consumer does to queues of
+//                                 WTC's own: it stays on its thread
+//   wtc_fuse_mutex_..., rwlock_..., spin_..., mtx_..., static_...
+//                                 locks, all counted: nobody with one in his
+//                                 hands runs his consumer. The consumer takes
+//                                 one that knows its owner on its own thread,
+//                                 and waits for any there
 //   wtc_fuse_pthread_self, wtc_fuse_gettid, wtc_fuse_sched_...
 //                                 on the coroutine, about the consumer's own
 //                                 thread, whichever runs it
@@ -34,6 +41,7 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+#include <threads.h>
 
 // std::thread::_State, which is private: what a thread runs, and how it is
 // destroyed, in the order of its virtual functions. Not in the unnamed
@@ -95,15 +103,12 @@ struct Fused final : State {
 };
 
 // For the consumer whose code calls this, if one does.
-void owns(int by) {
-    if (auto* c = current()) c->owns(by);
+void go(bool again = true) {
+    if (auto* c = current()) c->go(again);
 }
 bool rest(bool longer) {
     auto* c = current();
     return c && c->rest(longer);
-}
-void beforeInput() {
-    if (auto* c = current()) c->beforeInput(true);
 }
 // Of a descriptor it can be asked whether something has come: a consumer that
 // reads one byte for each element, as from a semaphore, waits as well when it
@@ -115,7 +120,7 @@ void beforeInput(int d) {
     pollfd f{d, POLLIN, 0};
     const bool waits = poll(&f, 1, 0) == 0;
     errno = error;
-    c->beforeInput(waits, true);
+    c->beforeInput(waits);
 }
 void round() {
     if (auto* c = current()) c->round();
@@ -128,6 +133,48 @@ pid_t id() {
     auto* c = current();
     return c ? c->id() : 0;
 }
+
+using wtc::rt::Fuse;
+
+// A lock that knows its owner is to be let go by the thread that took it. A
+// plain mutex of the C library does not look who comes.
+bool knowsOwner(const pthread_mutex_t* m) {
+    const int kind = m->__data.__kind & 127;
+    return kind != PTHREAD_MUTEX_TIMED_NP && kind != PTHREAD_MUTEX_ADAPTIVE_NP;
+}
+// Counted before it is there: a signal's handler may push in between.
+template <class Call> int attempt(Call call) {
+    Fuse::hold(1);
+    const int r = call();
+    if (r && r != EOWNERDEAD) Fuse::hold(-1);  // of one who died, but taken
+    return r;
+}
+template <class Call> int tries(bool owned, Call call) {
+    if (owned) go();
+    return attempt(call);
+}
+// Who holds it may wait for the thread the consumer is on. So there it waits in
+// rounds, and in one of them goes to its own, where it waits as written. It has
+// the lock on neither side of that. A time to wait till may pass meanwhile: it
+// is told so then, somewhat late.
+template <class Try, class Wait> int takes(bool owned, Try call, Wait wait) {
+    if (owned) go();
+    for (int i = 0; movable(); ++i) {
+        const int r = attempt(call);
+        if (r != EBUSY) return r;
+        round();
+        if (i < 1000) __builtin_ia32_pause();
+        else sched_yield();
+    }
+    return attempt(wait);
+}
+// It may have been in a round of a wait that is not seen to be a loop.
+int leaves(int r) {
+    if (r == 0) Fuse::hold(-1);
+    round();
+    return r;
+}
+pthread_mutex_t* plain(mtx_t* m) { return reinterpret_cast<pthread_mutex_t*>(m); }  // which it is, in glibc
 
 }  // namespace
 
@@ -171,67 +218,78 @@ void wtc_fuse_found(int pop, const void* queue, int what) {
 }
 void wtc_fuse_stays(int which) { consumers[which].stay(); }
 void wtc_fuse_go() { round(); }
-void wtc_fuse_guard(int by) { owns(by); }
+void wtc_fuse_deep() {
+    if (auto* c = current()) c->deep();
+}
+void wtc_fuse_outside() { go(); }
+void wtc_fuse_guard(int by) {
+    if (auto* c = current()) c->guard(by);
+}
 int* wtc_fuse_errno() { return &errno; }
 int wtc_fuse_errno_now() { return errno; }
 void wtc_fuse_errno_set(int e) { errno = e; }
 
-// A lock that knows its owner is to be let go by the thread that took it; the
-// consumer is not taken to another while it has one. A plain mutex does not
-// look who comes.
-static bool knowsOwner(const pthread_mutex_t* m) {
-    const int kind = m->__data.__kind & 127;
-    return kind != PTHREAD_MUTEX_TIMED_NP && kind != PTHREAD_MUTEX_ADAPTIVE_NP;
-}
-// Who holds it may wait for the thread the consumer is on. So it waits in
-// rounds there, and lets others run where there are more threads than
-// processors.
 int wtc_fuse_mutex_lock(pthread_mutex_t* m) {
-    if (knowsOwner(m)) {
-        owns(1);
-        return pthread_mutex_lock(m);
-    }
-    for (int i = 0; movable(); ++i) {
-        const int r = pthread_mutex_trylock(m);
-        if (r != EBUSY) return r;
-        round();
-        if (i < 1000) __builtin_ia32_pause();
-        else sched_yield();
-    }
-    return pthread_mutex_lock(m);
+    return takes(knowsOwner(m), [=] { return pthread_mutex_trylock(m); }, [=] { return pthread_mutex_lock(m); });
+}
+int wtc_fuse_mutex_timedlock(pthread_mutex_t* m, const timespec* t) {
+    return takes(knowsOwner(m), [=] { return pthread_mutex_trylock(m); }, [=] { return pthread_mutex_timedlock(m, t); });
+}
+int wtc_fuse_mutex_clocklock(pthread_mutex_t* m, clockid_t c, const timespec* t) {
+    return takes(knowsOwner(m), [=] { return pthread_mutex_trylock(m); }, [=] { return pthread_mutex_clocklock(m, c, t); });
 }
 int wtc_fuse_mutex_trylock(pthread_mutex_t* m) {
-    if (!knowsOwner(m)) return pthread_mutex_trylock(m);
-    owns(1);
-    const int r = pthread_mutex_trylock(m);
-    if (r) owns(-1);
-    return r;
+    return tries(knowsOwner(m), [=] { return pthread_mutex_trylock(m); });
 }
-int wtc_fuse_mutex_unlock(pthread_mutex_t* m) {
-    const bool knows = knowsOwner(m);
-    const int r = pthread_mutex_unlock(m);
-    if (knows && r == 0) owns(-1);
-    round();
-    return r;
+int wtc_fuse_mutex_unlock(pthread_mutex_t* m) { return leaves(pthread_mutex_unlock(m)); }
+
+int wtc_fuse_mtx_lock(mtx_t* m) { return wtc_fuse_mutex_lock(plain(m)) ? thrd_error : thrd_success; }
+int wtc_fuse_mtx_timedlock(mtx_t* m, const timespec* t) {
+    const int r = wtc_fuse_mutex_timedlock(plain(m), t);
+    return r == ETIMEDOUT ? thrd_timedout : r ? thrd_error : thrd_success;
 }
-#define WTC_FUSE_RWLOCK(what)                                 \
-    int wtc_fuse_rwlock_##what(pthread_rwlock_t* l) {         \
-        owns(1);                                     \
-        const int r = pthread_rwlock_##what(l);               \
-        if (r) owns(-1);                             \
-        return r;                                             \
+int wtc_fuse_mtx_trylock(mtx_t* m) {
+    const int r = wtc_fuse_mutex_trylock(plain(m));
+    return r == EBUSY ? thrd_busy : r ? thrd_error : thrd_success;
+}
+int wtc_fuse_mtx_unlock(mtx_t* m) { return wtc_fuse_mutex_unlock(plain(m)) ? thrd_error : thrd_success; }
+
+int wtc_fuse_spin_lock(pthread_spinlock_t* l) {
+    return takes(false, [=] { return pthread_spin_trylock(l); }, [=] { return pthread_spin_lock(l); });
+}
+int wtc_fuse_spin_trylock(pthread_spinlock_t* l) {
+    return tries(false, [=] { return pthread_spin_trylock(l); });
+}
+int wtc_fuse_spin_unlock(pthread_spinlock_t* l) { return leaves(pthread_spin_unlock(l)); }
+
+#define WTC_FUSE_RWLOCK(kind)                                                                 \
+    int wtc_fuse_rwlock_##kind(pthread_rwlock_t* l) {                                         \
+        return tries(true, [=] { return pthread_rwlock_##kind(l); });                         \
+    }                                                                                         \
+    int wtc_fuse_rwlock_try##kind(pthread_rwlock_t* l) {                                      \
+        return tries(true, [=] { return pthread_rwlock_try##kind(l); });                      \
+    }                                                                                         \
+    int wtc_fuse_rwlock_timed##kind(pthread_rwlock_t* l, const timespec* t) {                 \
+        return tries(true, [=] { return pthread_rwlock_timed##kind(l, t); });                 \
+    }                                                                                         \
+    int wtc_fuse_rwlock_clock##kind(pthread_rwlock_t* l, clockid_t c, const timespec* t) {    \
+        return tries(true, [=] { return pthread_rwlock_clock##kind(l, c, t); });              \
     }
 WTC_FUSE_RWLOCK(rdlock)
-WTC_FUSE_RWLOCK(tryrdlock)
 WTC_FUSE_RWLOCK(wrlock)
-WTC_FUSE_RWLOCK(trywrlock)
 #undef WTC_FUSE_RWLOCK
-int wtc_fuse_rwlock_unlock(pthread_rwlock_t* l) {
-    const int r = pthread_rwlock_unlock(l);
-    owns(-1);
-    round();
-    return r;
+int wtc_fuse_rwlock_unlock(pthread_rwlock_t* l) { return leaves(pthread_rwlock_unlock(l)); }
+
+// A static of a function's: who comes while another makes it waits for him.
+int wtc_fuse_static_acquire(__cxxabiv1::__guard* g) {
+    go(false);
+    Fuse::hold(1);
+    const int make = __cxxabiv1::__cxa_guard_acquire(g);
+    if (!make) Fuse::hold(-1);
+    return make;
 }
+void wtc_fuse_static_release(__cxxabiv1::__guard* g) { __cxxabiv1::__cxa_guard_release(g), Fuse::hold(-1); }
+void wtc_fuse_static_abort(__cxxabiv1::__guard* g) { __cxxabiv1::__cxa_guard_abort(g), Fuse::hold(-1); }
 
 // What is destroyed at the end may wait for the producer, so the consumer ends
 // the program on its own thread.
@@ -250,13 +308,6 @@ void wtc_fuse_errx(int status, const char* format, ...) {
     va_list l;
     va_start(l, format);
     verrx(status, format, l);
-}
-
-int wtc_fuse_pthread_sigmask(int how, const sigset_t* set, sigset_t* old) {
-    return wtc::rt::Fuse::masking([&] { return pthread_sigmask(how, set, old); });
-}
-int wtc_fuse_sigprocmask(int how, const sigset_t* set, sigset_t* old) {
-    return wtc::rt::Fuse::masking([&] { return sigprocmask(how, set, old); });
 }
 
 pthread_t wtc_fuse_pthread_self() {
@@ -305,14 +356,6 @@ ssize_t wtc_fuse_recvfrom(int d, void* b, size_t n, int f, sockaddr* a, socklen_
 ssize_t wtc_fuse_recvmsg(int d, msghdr* m, int f) { return beforeInput(d), recvmsg(d, m, f); }
 int wtc_fuse_accept(int d, sockaddr* a, socklen_t* l) { return beforeInput(d), accept(d, a, l); }
 int wtc_fuse_accept4(int d, sockaddr* a, socklen_t* l, int f) { return beforeInput(d), accept4(d, a, l, f); }
-char* wtc_fuse_fgets(char* b, int n, FILE* f) { return beforeInput(), fgets(b, n, f); }
-ssize_t wtc_fuse_getline(char** b, size_t* n, FILE* f) { return beforeInput(), getline(b, n, f); }
-size_t wtc_fuse_fread(void* b, size_t s, size_t n, FILE* f) { return beforeInput(), fread(b, s, n, f); }
-// What getline() is with optimisation, in glibc's headers.
-ssize_t wtc_fuse_getdelim(char** b, size_t* n, int c, FILE* f) { return beforeInput(), getdelim(b, n, c, f); }
-int wtc_fuse_fgetc(FILE* f) { return beforeInput(), fgetc(f); }
-int wtc_fuse_getc(FILE* f) { return beforeInput(), getc(f); }
-int wtc_fuse_getchar() { return beforeInput(), getchar(); }
 
 int wtc_fuse_sched_getscheduler(pid_t t) { return sched_getscheduler(t ? t : id()); }
 int wtc_fuse_sched_getparam(pid_t t, sched_param* p) { return sched_getparam(t ? t : id(), p); }

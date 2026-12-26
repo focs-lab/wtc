@@ -31,19 +31,23 @@
 //
 // What belongs to a thread and is changed by calls the program does not
 // see is kept apart at each switch: errno, the exceptions being handled, the
-// rounding modes. What the program itself names of its thread the compiler
-// refuses, or asks here (self, id).
+// rounding modes, and how many locks are held. What the program itself names of
+// its thread the compiler refuses, or asks here (self, id).
 //
 // Facts it rests on, and what breaks if one is false:
 //   - one thread pushes, one pops (pushed_ has one writer);
 //   - the consumer waits for nothing that the producer does after the push:
-//     the producer would wait for itself. A lock it holds at the push is one.
-//     This is not known, so it is looked after: in each round of a loop that
-//     may be such a wait the consumer asks whether to go to its own thread
-//     (round), which wants it where it does not come back (look). What waits
-//     in a library asks nothing, and is only told of;
-//   - the consumer holds no lock at a point: it might be let go by another
-//     thread than took it;
+//     the producer would wait for itself. This is not known, so it is looked
+//     after: in each round of a loop that may be such a wait the consumer asks
+//     whether to go to its own thread (round), which wants it where it does not
+//     come back (look). What waits in a library asks nothing, and is only told
+//     of;
+//   - every lock either side takes is counted (hold; shim/fuse.cpp). Its
+//     producer enters it with none in its hands, so the consumer never waits
+//     for one of its producer's; and with one in its own hands it leaves the
+//     producer's thread for its own only, and its own for nobody. A lock that
+//     knows its owner it takes on its own thread (go), a plain one anywhere: no
+//     plain one of the C library's looks who lets it go;
 //   - it names no thread-local variable: the compiler keeps the address of
 //     one across the switch.
 
@@ -56,11 +60,11 @@
 #include <atomic>
 #include <cerrno>
 #include <climits>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <csignal>
 #include <cstring>
 #include <ctime>
 #include <cxxabi.h>
@@ -70,6 +74,7 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include <unwind.h>
 
 #if defined(__SANITIZE_THREAD__)
 #define WTC_FUSE_TSAN 1
@@ -161,6 +166,10 @@ public:
         // It begins here, so that what it does before it comes to the queue is
         // done on its own thread whatever the producer pushes meanwhile.
         held_.store(true, std::memory_order_relaxed);
+        sigset_t held;
+        pthread_sigmask(SIG_BLOCK, nullptr, &held);
+        for (int s = 1; s <= SIGRTMAX; ++s)
+            if (s != SIGKILL && s != SIGSTOP && sigismember(&held, s) == 1) signals_ |= std::uint64_t{1} << (s - 1);
         started_.store(true, std::memory_order_release);
         visit(true);
 
@@ -210,11 +219,22 @@ public:
             return;
         }
         pushed_.store(pushed_.load(std::memory_order_relaxed) + 1, std::memory_order_seq_cst);
+        // The consumer may wait for that lock, and gets the element on its own
+        // thread. A producer that always pushes so is better off without it.
+        if (locks()) {
+            if (locked_.third()) part();
+            else if (!held_.load(std::memory_order_seq_cst)) wake(1);
+            return;
+        }
         if (started_.load(std::memory_order_acquire) && !resting_.load(std::memory_order_relaxed) &&
             !apart_.load(std::memory_order_relaxed)) {
-            const Who& me = who();
-            by_.store(me.tid, std::memory_order_relaxed);
-            blocks_ = &me.blocks;
+            // A signal it holds back would find it at work here.
+            if (signals_ && !holdsBack(signals_)) {
+                if (open_.third()) part();
+                else if (!held_.load(std::memory_order_seq_cst)) wake(1);
+                return;
+            }
+            by_.store(thisThread(), std::memory_order_relaxed);
             if (kElastic) runTimed(within);
             else run(false);
         }
@@ -230,6 +250,14 @@ public:
         else if (queue_ != queue) return;
         // Come to another queue it has not come back to this one.
         beats_.store(beats_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        if (guarded_) return;
+        // Its producer may want that lock: from now on it is on its own thread.
+        if (locks()) {
+            strikes_.n = 3;
+            apart_.store(true, std::memory_order_relaxed);
+            if (!visiting_) goOwn();
+            return;
+        }
         if (apart_.load(std::memory_order_relaxed)) {
             asked_at_ = 0;  // that was asked elsewhere
             if (kElastic) pointApart();
@@ -249,14 +277,12 @@ public:
             ((idle_ || asked_) && since(visiting_ ? kVisit : kBrief))) {
             // A pop that tries for long before it says that there is nothing:
             // each push would pay for that. Two threads are better then.
-            if (drags_ >= kDragsMost && !visiting_ && !owned_) {
+            if (drags_ >= kDragsMost && !visiting_) {
                 apart_.store(true, std::memory_order_relaxed);
                 resting_.store(true, std::memory_order_relaxed);
                 yielded_ = true;
             }
-            // With a lock that knows its owner it goes when that is let go.
-            if (owned_) due_ = true;
-            else handBack(looked_);
+            handBack(looked_);
         }
         looked_ = pushed_.load(std::memory_order_seq_cst);
         // How long a question takes is measured now and then. A push has two
@@ -275,13 +301,15 @@ public:
     // one that comes again and again is a wait, and its own thread's too.
     // Returns whether it has yielded.
     bool rest(bool longer) {
-        if (!inside() || visiting_ || owned_) return false;
+        if (!inside() || visiting_ || guarded_) return false;
+        if (locks()) return go();  // its producer may want that one
         beats_.store(beats_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         if (!longer && !idle_) {
             if (!since(kBrief)) return true;
             longer = true;
         }
         if (longer) {
+            if (inHandler()) return false;
             resting_.store(true, std::memory_order_relaxed);
             yielded_ = true;
         }
@@ -293,8 +321,8 @@ public:
     // Before a call that waits for what comes from outside, which may be what
     // its producer sends after the push. `waits` where nothing has come, or
     // that is not known: then, having found an element, it goes on.
-    void beforeInput(bool waits, bool known = false) {
-        if (waits && (known || idle_) && inside() && !visiting_) rest(true);
+    void beforeInput(bool waits) {
+        if (waits && inside() && !visiting_) rest(true);
     }
 
     // What that came to.
@@ -327,11 +355,34 @@ public:
         }
     }
 
-    // The consumer takes or lets go of a lock that knows its owner.
-    void owns(int by) {
-        if (!inside()) return;
-        owned_ += by;
-        if (owned_ == 0 && due_) handBack(looked_);
+    // Around code that may be in the midst of something of its thread's.
+    void guard(int by) {
+        if (inside()) guarded_ += by;
+    }
+
+    // Whoever runs here takes a lock, or lets go of one. Out of line: the
+    // thread may be another than a moment ago, and its variable elsewhere. One
+    // let go of that another took counts for nothing.
+    static __attribute__((noinline)) void hold(int by) {
+        __asm__ volatile("" : : : "memory");
+        int& n = locks();
+        n = n + by > 0 ? n + by : 0;
+    }
+
+    // Before the consumer does what only its own thread may, or what may wait
+    // for its producer. `again` counts it: the third time in a row it stays
+    // there for good. Whether it went. Not in the midst of a signal's handler
+    // that runs the same code: what it interrupted is that thread's.
+    bool go(bool again = true) {
+        if (!inside() || guarded_ || visiting_) return false;
+        if (inHandler()) {
+            // Asked again in a millisecond, not in the handler's every round.
+            unwant();
+            return false;
+        }
+        if (again && strikes_.third()) apart_ = true;
+        goOwn();
+        return true;
     }
 
     // Before it starts: it is never to be asked to change threads, for it
@@ -340,23 +391,20 @@ public:
 
     // In each round of a loop that may be a wait, and after a lock is let go.
     void round() {
-        if (wanted_.load(std::memory_order_relaxed)) give();
+        if (wanted_.load(std::memory_order_relaxed)) go();
+    }
+
+    // As a function begins that may be a wait by calling itself. If that takes
+    // stack, there is more of it to take in the time until the consumer is
+    // wanted than there is stack. So half is for its producer's thread, and
+    // what it has left on its own is a thread's.
+    void deep() {
+        if (inside() && !visiting_ && static_cast<const char*>(__builtin_frame_address(0)) < stack_ + kGuard + kThread) go();
     }
 
     // Whether it would come away in a round, so that it is to wait in rounds
     // and not in the kernel.
-    bool movable() const { return inside() && !visiting_ && !stays_ && !owned_; }
-
-    // Around a call by which a thread changes the signals it holds back. In a
-    // signal's handler they are not what they were at its pushes, nor will be.
-    template <class Call>
-    static auto masking(Call call) {
-        Who& me = who();
-        const bool plain = blocked() == me.blocks;
-        const auto r = call();
-        if (plain) me.blocks = blocked();
-        return r;
-    }
+    bool movable() const { return inside() && !visiting_ && !stays_ && !guarded_; }
 
     // In the child of a fork, where the consumer's thread is not.
     void forked() {
@@ -379,7 +427,8 @@ public:
     pid_t id() const { return inside() ? tid_ : 0; }
 
 private:
-    static constexpr std::size_t kStack = std::size_t{8} << 20;  // a thread's default; touched pages only
+    static constexpr std::size_t kThread = std::size_t{8} << 20;  // a thread's default
+    static constexpr std::size_t kStack = 2 * kThread;             // touched pages only; see deep()
     static constexpr std::size_t kGuard = 4096;
     // How long it stays, in points, in questions with no answer, and in
     // ticks of the time-stamp counter once it finds nothing: microseconds on
@@ -405,7 +454,6 @@ private:
 
     void handBack(std::uint64_t known) {
         unwant();
-        due_ = false;
         seen_.store(known, std::memory_order_seq_cst);
         leave();
         idle_ = popped_ = false, asides_ = 0;
@@ -423,6 +471,16 @@ private:
     static constexpr long kMuchTooLong = 100'000'000;  // of anybody's: it may nap in there
     static constexpr long kSayAfter = 1'000'000'000;
     static constexpr long kInARow = 1'000'000'000;
+    struct Strikes {
+        int n = 0;
+        long last = 0;
+        bool third() {
+            const long now = nanoseconds(CLOCK_MONOTONIC);
+            n = now - last < kInARow ? n + 1 : 1;
+            last = now;
+            return n >= 3;
+        }
+    };
 
     static long nanoseconds(clockid_t c) {
         timespec t{};
@@ -455,38 +513,41 @@ private:
         }
     }
 
-    // Who pushes, and the signals held back there.
-    struct Who {
-        pid_t tid = static_cast<pid_t>(syscall(SYS_gettid));
-        std::uint64_t blocks = blocked();
-    };
-    static Who& who() {
-        static thread_local Who me;
-        return me;
-    }
-    static std::uint64_t blocked() {
-        std::uint64_t mask = 0;  // the kernel's, which is all there is to it
-        syscall(SYS_rt_sigprocmask, SIG_BLOCK, nullptr, &mask, sizeof mask);
-        return mask;
+    static pid_t thisThread() {
+        static thread_local const pid_t tid = static_cast<pid_t>(syscall(SYS_gettid));
+        return tid;
     }
 
-    // Whether it was given up. Not in the midst of a signal's handler that
-    // runs the same code: what it interrupted is that thread's.
-    bool give() {
-        if (!inside() || owned_ || visiting_) return false;
-        if (blocked() != *blocks_) {
-            // Asked again in a millisecond, not in the handler's every round.
-            unwant();
-            return false;
-        }
-        const long now = nanoseconds(CLOCK_MONOTONIC);
-        strikes_ = now - lastStrike_ < kInARow ? strikes_ + 1 : 1;
-        lastStrike_ = now;
-        if (strikes_ >= 3) apart_ = true;
+    // Whether a signal's handler is at work here: the frame that the kernel
+    // made for it is on the stack then. The signals held back do not say, for
+    // the program may change them in more ways than are seen.
+    static bool inHandler() {
+        bool in = false;
+        _Unwind_Backtrace(
+            [](_Unwind_Context* at, void* in) {
+                int interrupted = 0;
+                _Unwind_GetIPInfo(at, &interrupted);
+                if (!interrupted) return _URC_NO_REASON;
+                *static_cast<bool*>(in) = true;
+                return _URC_END_OF_STACK;
+            },
+            &in);
+        return in;
+    }
+
+    // Whether this thread holds back all of these signals. Asked at each push:
+    // the program may change them in more ways than are seen.
+    static bool holdsBack(std::uint64_t signals) {
+        std::uint64_t now = 0;
+        syscall(SYS_rt_sigprocmask, SIG_BLOCK, nullptr, &now, sizeof now);
+        return !(signals & ~now);
+    }
+
+    // Its own thread is to run it next.
+    void goOwn() {
         resting_.store(true, std::memory_order_relaxed);
         yielded_ = true;
         handBack(pushed_.load(std::memory_order_seq_cst));
-        return true;
     }
     // As many cores as the load needs (--fuse-elastic). A consumer that takes
     // much of its producer's time is better off on its own thread, and there
@@ -531,6 +592,10 @@ private:
         inDebt_ = debt_ ? inDebt_ + 1 : 0;
         if (debt_ < kOver || inDebt_ < kInDebt || apart_.load(std::memory_order_relaxed) || !worthATry()) return;
         debt_ = inDebt_ = 0;
+        part();
+    }
+    // The producer has its consumer go apart.
+    void part() {
         parted_.store(true, std::memory_order_relaxed);
         apart_.store(true, std::memory_order_seq_cst);
         wake(1);
@@ -582,10 +647,10 @@ private:
     // The consumer comes to its queue, apart.
     void pointApart() {
         if (!visiting_) {  // that was decided just now, and it is still here
-            if (!owned_) yielded_ = true, handBack(looked_);
+            yielded_ = true, handBack(looked_);
             return;
         }
-        if (strikes_ >= 3 || drags_ >= kDragsMost) return;  // for good
+        if (strikes_.n >= 3 || drags_ >= kDragsMost) return;  // for good
         if (parted_.load(std::memory_order_relaxed)) parted_.store(false, std::memory_order_relaxed), countCalm();
         timed_ = (++apartTurn_ & 15) == 0;
         if ((apartTurn_ & 15) != 1) return;
@@ -598,7 +663,6 @@ private:
         busyOfLate_ += (static_cast<std::int64_t>(1024 * busy_ / (now - calmAt_)) - busyOfLate_) / 8;
         calm_ = busyOfLate_ < 256 ? calm_ + 1 : calm_ > kOnce ? calm_ - kOnce : 0;
         calmAt_ = now, busy_ = 0;
-        if (owned_) return;
         if (starved()) {
             notBefore_.store(now + again_, std::memory_order_relaxed);
             again_ = again_ * 4 < kAgainMost ? again_ * 4 : kAgainMost;
@@ -680,6 +744,8 @@ private:
         const int error = errno;
         auto* e = reinterpret_cast<Exceptions*>(abi::__cxa_get_globals());
         const Exceptions callers = *e;
+        const int callersLocks = locks();
+        locks() = locks_;
         *e = exceptions_;
 #ifdef WTC_FUSE_TSAN
         caller_ = __tsan_get_current_fiber();
@@ -690,6 +756,8 @@ private:
         error_ = errno;
         exceptions_ = *e;
         *e = callers;
+        locks_ = locks();
+        locks() = callersLocks;
         errno = error;
     }
     __attribute__((noinline)) void leave() {
@@ -697,6 +765,12 @@ private:
         __tsan_switch_to_fiber(caller_, 0);
 #endif
         wtc_fuse_switch(&own_, callers_);
+    }
+    // Of whoever runs on this thread: the consumer's own are in locks_ while it
+    // does not.
+    static int& locks() {
+        static thread_local int n = 0;
+        return n;
     }
     // Read once, by entry(), on the thread that wrote it.
     static Fuse*& entering() {
@@ -749,18 +823,18 @@ private:
     unsigned pushTurn_ = 0;              // the producer's
     unsigned inDebt_ = 0;
     std::uint64_t timedAt_ = 0, debt_ = 0;
-    int strikes_ = 0;                  // times it was taken away, in a row
-    long lastStrike_ = 0;
-    const std::uint64_t* blocks_ = nullptr;
-    int owned_ = 0;  // locks it holds that know their owner
-    bool due_ = false;  // to leave, once it holds none
+    Strikes strikes_;                  // times it was taken away, in a row
+    Strikes locked_;                   // pushes with a lock held; the producer's
+    Strikes open_;                     // pushes with one of signals_ let in; the producer's
+    std::uint64_t signals_ = 0;        // what its own thread holds back; before it starts
+    int locks_ = 0;    // it holds, while it is not running
+    int guarded_ = 0;  // it is in code that it is not to be taken from
     bool said_ = false, stays_ = false;
     std::uint64_t lastBeats_ = 0, lastEntries_ = 0;  // what its own thread saw last
     long lookedAt_ = 0, spent_ = 0;
     std::atomic<std::uint64_t> beats_{0};  // times it came to its queue, or yielded
     std::atomic<int> wanted_{0};           // it is to go to its own thread
     std::atomic<int>& anyWanted_;
-    std::atomic<bool> apart_{false};       // it stays on its own thread
     std::atomic<pid_t> by_{0};
     bool kept_ = false;                // there since it yielded or slept in its work
     bool yielded_ = false, took_ = false, leaves_ = false, child_ = false;
@@ -771,6 +845,9 @@ private:
     std::atomic<int> over_{0};
     std::atomic<int> bell_{0};  // rung to wake its own thread
     alignas(64) std::atomic<bool> held_{false};
+    // It stays on its own thread. Read at each push, so not beside what the
+    // consumer writes there.
+    std::atomic<bool> apart_{false};
     std::atomic<bool> resting_{false};       // it sleeps next, on its own thread
     std::atomic<std::uint64_t> seen_{0};     // pushes known of when it last left
     std::atomic<std::uint64_t> entries_{0};  // written by whoever holds it

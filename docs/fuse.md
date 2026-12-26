@@ -53,27 +53,23 @@ the program looks after itself:
 - The consumer's own thread sees that the consumer has been on the producer's
   for two milliseconds of its processor time without coming back to the
   queue, and wants it. The consumer changes over at its next round, or when it
-  lets go of a mutex, and goes on on its own thread as in the program as
+  lets go of a lock, and goes on on its own thread as in the program as
   written.
 - Where the pop itself tries for a tenth of a millisecond or more before it
   says that there is nothing, each push would pay for that. After some of
   those the two run on a thread each as well.
 - It comes back when it has caught up. The third time within a second it does
   not: from then on the two run on a thread each, as written.
-- It stays where it is while it holds a lock that knows its owner (a recursive
-  or an error-checking mutex, a reader-writer lock), and in the code of a
-  `wtc::queue`.
+- It stays where it is in the code of a `wtc::queue`.
 - Where it does not come back for a second, the program says so on standard
   error, once, and aborts if `WTC_FUSE_ABORT` is set.
 
 So a wait that is in the consumer's own code costs some milliseconds and no
 more. Not helped, only told of:
 
-- a consumer that waits while it holds a lock that knows its owner;
-- a consumer that waits inside a library or another object file. Ahead of
-  `read`, `recv` and `accept` it goes to its own thread if nothing has come,
-  and ahead of `fgets`, `getline` and the like if it has found nothing in its
-  queue; ahead of others, a stream's `>>` say, it does not;
+- a consumer that waits inside another object file, in output (`write`, `send`
+  or `printf` into what is full, until its producer empties it), or in a call of
+  the C library's through a pointer;
 - one that waits by a `longjmp` back;
 - any consumer in a program that is linked with other libraries or objects
   than the C and C++ ones: their code may keep things of the thread it was
@@ -82,8 +78,81 @@ more. Not helped, only told of:
   memory resource under a pool, a stream's buffer, a function given to
   `dl_iterate_phdr` or `fopencookie`.
 
-Nor is it moved out of a signal's handler that runs the same code, as long as
-the handler has its signal blocked (no `SA_NODEFER`).
+Nor is it moved out of a signal's handler that runs the same code. The handler
+is told by its frame on the stack, not by the signals held back, which a program
+may change as it likes; what the handler itself calls needs unwind tables for
+that, which it has unless it was built without them.
+
+## Calls that wait
+
+Ahead of `read`, `recv` and `accept` the consumer goes to its own thread if
+nothing has come, and ahead of `poll`, `select`, `epoll_wait` and of any sleep
+where a time is given. Ahead of every other call of the C and C++ libraries
+that is not known not to wait it goes there first, and the third time within a
+second it stays: `fcntl` with `F_SETLKW` or `F_OFD_SETLKW`, `flock`, `lockf`,
+`semop`, `msgrcv`, `mq_receive`, `eventfd_read`, `waitpid`, `system`, `popen`,
+`connect`, `open`, `getaddrinfo`, `fgets`, `getline`, `scanf`, a stream's `>>`,
+a file stream's constructor, a stream buffer's `sgetc`,
+`posix_spawn` (it returns when the child has opened its files), `close` (of a
+socket that lingers).
+It is those that do not wait that are listed (`mayWait`, WTCFuse.cpp), so a name
+that is missing there costs the gain and not the program; the compiler says
+which it met. What a library in the system's directories has counts as well.
+Refused are the waits below, for which there is no gain at all.
+
+## Locks
+
+Who holds a lock is known when the program runs, so nothing is asked of the
+code. Each call by which the program's source file takes or lets go of a lock
+goes to the runtime, which counts what each side holds: `pthread_mutex_`,
+`pthread_rwlock_`, `pthread_spin_` and `mtx_` with all their kinds of `lock`,
+and so everything `<mutex>` and `<shared_mutex>` have but `call_once`; and the
+making of a function's static object, which others wait for.
+
+- **The producer pushes with a lock in its hands.** The consumer is not run
+  there; its own thread gets the element. The third time within a second the
+  two run on a thread each from then on, as written. So a consumer never waits
+  for its own producer's lock, nor gets a recursive one a second time.
+- **The consumer takes a lock that knows its owner**: a recursive, an
+  error-checking or a robust mutex, one that inherits a priority or has a
+  ceiling, a reader-writer lock. The mutex itself says which it is. The consumer
+  goes to its own thread first and takes it there. The third time within a
+  second it stays there.
+- **It takes a plain mutex or a spin lock.** It tries where it is, and if it has
+  to wait long it goes to its own thread and waits there. It may change over
+  with one in its hands: to the C library any thread may let go of such a one.
+- **It comes to the queue with a lock held**: it does so on its own thread, for
+  good. **It yields or sleeps with one**: on its own thread, and it goes on
+  there until it holds none.
+- A file's lock is not counted, for no thread owns it: it is a call that waits.
+
+A lock handed from one thread to another, taken by the one and let go of by the
+other, counts as held by the first for ever, which only costs the fusion. The
+language and POSIX forbid it for all of these.
+
+Refused is a lock where the consumer cannot be taken to its own thread:
+
+- anywhere in the consumer, or perhaps there, if the program is linked with
+  other libraries or objects than the C and C++ ones, is compiled with `-c`, or
+  has its functions called by a library (above). A call through a pointer that
+  may lead anywhere counts, if there is a lock in the source file at all;
+- in what an element's own copy, move or destructor does, for any
+  `wtc::queue` of the program, if the consumer uses one.
+
+**Not seen**, and on your word: a lock that is taken inside a library or another
+object file, or through an address from `dlsym`. If the producer holds
+one at the push and the consumer waits for it, the program hangs; if it is a
+recursive one, the consumer gets it as well. If the consumer comes to the queue
+with one, another thread may let go of it. If the consumer waits for one whose
+holder waits for the producer, it hangs. The standard library has such locks: a
+stream's own, that of `std::atomic_load` of a `shared_ptr`. A lock made of a
+`sem_t` or of an atomic is no lock here; the first is refused in the
+consumer, for the second see below. Nor is one written in assembly: a consumer
+with a jump within an asm statement is refused, since it may wait there.
+
+To the C library the holder of a plain mutex is the thread that took it, which
+may be the producer's. A program that looks into the mutex for it
+(`m.__data.__owner == gettid()`) is told wrongly.
 
 ## Whether to
 
@@ -156,22 +225,17 @@ until a push wakes it took 1.5 cores and 3 to 4 us at a load of 0.1.
   `errno` is asked for again, and is each side's own, but its address may not
   be kept;
 - a consumer that waits to be told: a condition variable, a semaphore, a
-  barrier, the end of a thread;
+  barrier, a future, the end of a thread, by any of the functions for it;
 - a loop in the consumer that plainly waits for another thread, since it would
   only be taken away each time: one that does not come to the queue and asks
   an atomic, a `volatile` or a lock whether to go on. Let be is one that
   counts its rounds up to something fixed, that comes to yield or sleep (also
   `poll`, `select` and `epoll_wait`), or that is ahead of the first look at
   the queue;
-- a consumer that comes to the queue, yields or sleeps with a lock held, or
-  takes one that is not seen to be let go before: a guard that is a local is, a lock class of
-  the program's own is not;
 - several queues that go round in a ring, request and reply say: each push
   would run on top of the other. Either of them alone is taken;
-- a consumer that may take a lock anywhere, or the consumers of the fused
-  queues it pushes to in turn, where the producer holds one at
-  the push or takes one that is not seen to be let go before; a program that
-  calls `flockfile`;
+- a lock where the consumer cannot be moved (above), and a program that calls
+  `flockfile`;
 - the address of a part of the queue, a counter say, kept outside it;
 - a consumer not started by one `std::thread` at one place, and a program
   that calls `pthread_kill` or `pthread_cancel`.
@@ -179,7 +243,7 @@ until a push wakes it took 1.5 cores and 3 to 4 us at a load of 0.1.
 ## On your word
 
 The rest of what the report says to look at. What hangs, and is told of: the
-two waits above that are not helped.
+waits above that are not helped.
 
 What is slow:
 
@@ -210,14 +274,19 @@ And what differs:
   a library ends the program (`error()`, an `exit()` in another object file)
   that is the producer's thread, whose thread-locals are destroyed;
 - a signal the producer blocks is blocked for the consumer too, and for a
-  process it starts;
+  process it starts. The other way round, where the consumer's thread was
+  started with signals blocked that are open at a push, the consumer is not run
+  there: the handler may wait for what it is in the midst of. The third time
+  within a second the two run on a thread each. For a consumer with any
+  blocked each push asks the kernel, which takes some 60 ns;
 - a call through a pointer to a member function is not followed, except the
   one the thread is started with, so what is refused above is not found in it;
 - the processor time of the consumer's thread is not the consumer's, and a
   thread the consumer starts inherits the processors its producer may use;
-- the stack is 8 MB, whatever the thread's was. x86-64 Linux with libstdc++
-  only; eight consumers in a program at most. AddressSanitizer is not told of the
-  stacks; ThreadSanitizer is.
+- the stack is 16 MB, whatever the thread's was: a consumer that calls itself
+  leaves its producer's thread when half of it is taken. x86-64 Linux with
+  libstdc++ only; eight consumers in a program at most. AddressSanitizer is not
+  told of the stacks; ThreadSanitizer is.
 
 ## Tried on
 
@@ -260,7 +329,20 @@ otherwise on a busy machine and alike on a calmer one. An eighth
 wrote 102 against several queues at once: 13 went wrong, by a lock held at a
 push and taken two consumers on, by a mutex whose holder waits for the
 producer, and by a producer that changes its signal mask. These are now right
-or refused. What mended them has not been attacked.
+or refused.
+
+Locks were told from the code at first, by rules, and two more attackers broke
+those: of 131 programs with locks that were taken 69 hung, or lost the lock
+without a word. Since 26 December 2026 the runtime counts them. Of the 241
+programs of theirs that were kept, 221 are taken now and are right in 60 runs
+each, and 20 are refused. The next attacker wrote 294 against that: 26 went
+wrong, by file locks and other calls that wait, by signals held back in a way
+that was not seen, by a lock in assembly, and by reading a mutex's owner. But for
+the last, which is named above, these are now right or refused. The one after found
+four more kinds: a signal that only the producer's thread lets in,
+`posix_spawn` with a named pipe to open, a stream with character traits of the
+program's own, and a recursion that waits. They are right now, and what mended
+them has not been attacked.
 
 The smallest of each kind are in `test/Integration/Fuse`. The
 queues of rigtorp, folly, Boost.Lockfree and moodycamel (`ReaderWriterQueue`)

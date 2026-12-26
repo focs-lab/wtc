@@ -62,8 +62,8 @@ struct FusionQueue {
 struct FusionAnswer {
     unsigned inTheWay = 0;
     // What the runtime cannot make good, in words, and where: the consumer
-    // names what belongs to its thread, holds a lock where it may change
-    // threads, or takes one the producer may hold (runtime/fuse.hpp).
+    // names what belongs to its thread, or may take a lock where it cannot be
+    // taken to its own (runtime/fuse.hpp).
     std::string refused;
     Operation *refusedAt = nullptr;
     // What else the consumer does to the queue: asks whether it is empty,
@@ -72,8 +72,8 @@ struct FusionAnswer {
     // The consumer's loops that may be waits, and the labels and functions it
     // comes back to: there it may be asked to go to its own thread.
     llvm::SmallVector<Operation *> rounds;
-    // It calls code of another object, which may keep things of the thread it
-    // is called on: it is not asked to.
+    // It calls code of another object, or is linked with some, which may keep
+    // things of the thread it is called on: it is not asked to.
     bool stays = false;
     // What it does to other queues of WTC's own. Their code may be in the
     // midst of something of its thread's.
@@ -103,7 +103,8 @@ Value ownQueue(Operation *op);
 
 // Reports on queues[i], and with `fuse` answers what --fuse asks beyond
 // inTheWay; the others are what the producer's thread may be
-// the consumer of.
-FusionAnswer reportFusion(ModuleOp module, llvm::ArrayRef<FusionQueue> queues, size_t i, PathFields &fields, bool fuse);
+// the consumer of. `linked`: with code that is not the languages' own.
+FusionAnswer reportFusion(ModuleOp module, llvm::ArrayRef<FusionQueue> queues, size_t i, PathFields &fields, bool fuse,
+                          bool linked);
 
 }  // namespace mlir::wtc
