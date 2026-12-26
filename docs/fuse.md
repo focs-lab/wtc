@@ -147,7 +147,8 @@ with one, another thread may let go of it. If the consumer waits for one whose
 holder waits for the producer, it hangs. The standard library has such locks: a
 stream's own, that of `std::atomic_load` of a `shared_ptr`. A lock made of a
 `sem_t` or of an atomic is no lock here; the first is refused in the
-consumer, for the second see below.
+consumer, for the second see below. Nor is one written in assembly: a consumer
+with a jump within an asm statement is refused, since it may wait there.
 
 To the C library the holder of a plain mutex is the thread that took it, which
 may be the producer's. A program that looks into the mutex for it
@@ -224,7 +225,7 @@ until a push wakes it took 1.5 cores and 3 to 4 us at a load of 0.1.
   `errno` is asked for again, and is each side's own, but its address may not
   be kept;
 - a consumer that waits to be told: a condition variable, a semaphore, a
-  barrier, a future, the end of a thread;
+  barrier, a future, the end of a thread, by any of the functions for it;
 - a loop in the consumer that plainly waits for another thread, since it would
   only be taken away each time: one that does not come to the queue and asks
   an atomic, a `volatile` or a lock whether to go on. Let be is one that
@@ -329,7 +330,11 @@ Locks were told from the code at first, by rules, and two more attackers broke
 those: of 131 programs with locks that were taken 69 hung, or lost the lock
 without a word. Since 26 December 2026 the runtime counts them. Of the 241
 programs of theirs that were kept, 221 are taken now and are right in 60 runs
-each, and 20 are refused. The new way has not been attacked.
+each, and 20 are refused. The next attacker wrote 294 against that: 26 went
+wrong, by file locks and other calls that wait, by signals held back in a way
+that was not seen, by a lock in assembly, and by reading a mutex's owner. But for
+the last, which is named above, these are now right or refused. What mended them
+has not been attacked.
 
 The smallest of each kind are in `test/Integration/Fuse`. The
 queues of rigtorp, folly, Boost.Lockfree and moodycamel (`ReaderWriterQueue`)

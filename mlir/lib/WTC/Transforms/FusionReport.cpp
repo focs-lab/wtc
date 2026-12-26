@@ -11,6 +11,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Demangle/Demangle.h"
+#include "llvm/Support/Regex.h"
 
 using namespace mlir;
 
@@ -710,12 +711,15 @@ void Report::bound(const llvm::DenseSet<Operation *> &all) {
                 refuse("its consumer names the thread-local variable " + llvm::demangle(gg.getName().str()), op);
             if (auto a = dyn_cast<cir::InlineAsmOp>(op); a && a.getAsmString().contains("%fs"))
                 refuse("its consumer has assembly that asks which thread it is on", op);
+            // A jump in it is a wait, for a lock say, or a system call is.
+            if (auto a = dyn_cast<cir::InlineAsmOp>(op); a && llvm::Regex("(^|[^a-z_.])(j[a-z]+|loop[a-z]*|syscall)[[:space:]]").match(a.getAsmString().str() + "\n"))
+                refuse("its consumer has assembly that may wait in itself, for its producer perhaps", op);
             // Each thread's own; good until the other side asks for its.
             if (n == "__errno_location" || n == "strerror" || n == "strsignal" || n == "inet_ntoa")
                 for (Operation *u : op->getUsers())
                     if (auto st = dyn_cast<cir::StoreOp>(u); st && !isSystemFunction(f) && st.getValue() == op->getResult(0))
                         refuse("its consumer keeps what " + n.str() + " returned, which is its thread's", op);
-            if (n == "pthread_join" || n == "_ZNSt6thread4joinEv")
+            if (n == "_ZNSt6thread4joinEv" || n == "thrd_join" || (n.starts_with("pthread_") && n.contains("join") && !n.contains("tryjoin")))
                 refuse("its consumer joins a thread, its producer perhaps", op);
             if (bindsToThread(n))
                 refuse("its consumer calls " + llvm::demangle(n.str()) + ", which is about the thread it is on", op);
