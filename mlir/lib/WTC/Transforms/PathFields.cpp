@@ -207,7 +207,7 @@ void PathFields::follow(Value addr, Access &a, unsigned depth) {
             // Through `this` of a const member function, only reads.
             cir::FuncOp g = lookupCallee(call);
             const std::string n = g ? demangledName(g) : "";
-            const bool reads = use.getOperandNumber() == 0 && StringRef(n).ends_with(" const");
+            const bool reads = use.getOperandNumber() == firstRealOperand(call) && StringRef(n).ends_with(" const");
             const bool keeps = StringRef(n).contains("std::ref<") || StringRef(n).contains("std::cref<") ||
                                StringRef(n).starts_with("std::reference_wrapper<");
             add(keeps ? kRead | kWrite | kKept : reads ? kRead : kRead | kWrite, u);

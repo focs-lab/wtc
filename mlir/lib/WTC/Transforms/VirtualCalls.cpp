@@ -44,8 +44,9 @@ bool VirtualCallees::isVirtual(cir::CallOp call) {
 }
 
 std::optional<std::string> VirtualCallees::receiver(cir::CallOp call) {
-    if (!isVirtual(call) || call.getArgOperands().empty()) return std::nullopt;
-    auto self = dyn_cast<cir::PointerType>(call.getArgOperands()[0].getType());
+    const unsigned object = firstRealOperand(call);
+    if (!isVirtual(call) || call.getArgOperands().size() <= object) return std::nullopt;
+    auto self = dyn_cast<cir::PointerType>(call.getArgOperands()[object].getType());
     llvm::StringRef n = self ? recordName(self.getPointee()) : llvm::StringRef();
     return n.empty() ? std::string("an object") : n.str();
 }
@@ -63,8 +64,10 @@ llvm::SmallVector<cir::FuncOp, 4> VirtualCallees::resolve(cir::CallOp call, bool
     auto load = traceToLocalRoot(call->getOperand(0)).getDefiningOp<cir::LoadOp>();
     auto slot = load.getAddr().getDefiningOp<cir::VTableGetVirtualFnAddrOp>();
     auto args = call.getArgOperands();
-    if (args.empty()) return answers[key] = out;
-    auto self = dyn_cast<cir::PointerType>(args[0].getType());
+    // A result returned through memory is ahead of the object.
+    const unsigned object = firstRealOperand(call);
+    if (args.size() <= object) return answers[key] = out;
+    auto self = dyn_cast<cir::PointerType>(args[object].getType());
     auto cls = self ? dyn_cast<cir::RecordType>(self.getPointee()) : cir::RecordType();
     if (!cls || !cls.getName()) return answers[key] = out;
     const std::string T = squashSpaces(cls.getName().getValue());
@@ -104,7 +107,7 @@ llvm::SmallVector<cir::FuncOp, 4> VirtualCallees::resolve(cir::CallOp call, bool
             auto ft = f.getFunctionType();
             if (ft.getNumInputs() != args.size()) continue;
             bool same = true;
-            for (unsigned i = 1; i < args.size(); ++i) same &= ft.getInput(i) == args[i].getType();
+            for (unsigned i = 0; i < args.size(); ++i) same &= i == object || ft.getInput(i) == args[i].getType();
             if (same && seen.insert(f.getOperation())) out.push_back(f);
         }
     }
@@ -130,7 +133,8 @@ bool VirtualCallees::mayDerive(const VTable &vt, const std::string &T) {
             auto view = dyn_cast<cir::GlobalViewAttr>(e);
             auto f = view ? symbolIn<cir::FuncOp>(module, view.getSymbol().getValue()) : cir::FuncOp();
             if (!f || f.getFunctionType().getNumInputs() == 0) continue;
-            auto ptr = dyn_cast<cir::PointerType>(f.getFunctionType().getInput(0));
+            const unsigned object = f.getNumArguments() >= 2 && f.getArgAttr(0, "llvm.sret") ? 1 : 0;
+            auto ptr = dyn_cast<cir::PointerType>(f.getFunctionType().getInput(object));
             auto r = ptr ? dyn_cast<cir::RecordType>(ptr.getPointee()) : cir::RecordType();
             if (!r || !r.getName()) continue;
             known = true;

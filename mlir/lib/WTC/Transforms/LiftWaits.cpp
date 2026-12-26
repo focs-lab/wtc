@@ -1065,11 +1065,12 @@ private:
     llvm::DenseMap<Operation *, llvm::SmallVector<Operation *, 4>> callbacks;
 
     // A call through a pointer on an object of a class of libstdc++'s (its
-    // first argument), whose overriders are libstdc++'s when none of the
-    // module's fits.
+    // first argument, a return slot aside), whose overriders are
+    // libstdc++'s when none of the module's fits.
     static bool libraryObject(cir::CallOp call) {
-        if (call.getArgOperands().empty()) return false;
-        auto pt = dyn_cast<cir::PointerType>(call.getArgOperands().front().getType());
+        const unsigned object = firstRealOperand(call);
+        if (call.getArgOperands().size() <= object) return false;
+        auto pt = dyn_cast<cir::PointerType>(call.getArgOperands()[object].getType());
         StringRef n = pt ? recordName(pt.getPointee()) : StringRef();
         return n.starts_with("std::") || n.starts_with("__gnu_cxx::");
     }
