@@ -18,8 +18,9 @@
 //                                 wtc_fuse_wanted is set
 //   wtc_fuse_guard(1), (-1)       around what the consumer does to other queues
 //                                 of WTC's own: it stays on its thread
-//   wtc_fuse_mutex_..., rwlock_...  locks: who holds one that knows its owner
-//                                 stays on his thread
+//   wtc_fuse_mutex_..., rwlock_...  locks: who waits for one goes to his own
+//                                 thread, and who holds one that knows its
+//                                 owner stays where he is
 //   wtc_fuse_pthread_self, wtc_fuse_gettid, wtc_fuse_sched_...
 //                                 on the coroutine, about the consumer's own
 //                                 thread, whichever runs it
@@ -129,6 +130,47 @@ pid_t id() {
     return c ? c->id() : 0;
 }
 
+
+// A lock that knows its owner is to be let go by the thread that took it; the
+// consumer is not taken to another while it has one. A plain mutex does not
+// look who comes.
+bool knowsOwner(const pthread_mutex_t* m) {
+    const int kind = m->__data.__kind & 127;
+    return kind != PTHREAD_MUTEX_TIMED_NP && kind != PTHREAD_MUTEX_ADAPTIVE_NP;
+}
+// Who holds it may wait for the thread the consumer is on. So it waits in
+// rounds there, trying, and in one of them goes to its own thread, where it
+// may sleep. It has the lock on neither side of that, so whoever the lock
+// takes for its owner is the thread that comes to let it go. With one that
+// knows its owner in its hands it cannot go: the pass refuses it where it may
+// wait then.
+bool taken(int r) { return r == 0 || r == EOWNERDEAD; }  // of one who died, but taken
+template <class Try>
+int attempt(bool owned, Try call) {
+    // Counted before it is there: a signal's handler may run the same code.
+    if (owned) owns(1);
+    const int r = call();
+    if (owned && !taken(r)) owns(-1);
+    return r;
+}
+template <class Try, class Wait>
+int take(bool owned, Try tries, Wait waits, clockid_t clock = CLOCK_REALTIME, const timespec* until = nullptr) {
+    for (int i = 0; movable(); ++i) {
+        const int r = attempt(owned, tries);
+        if (r != EBUSY) return r;
+        if (until) {  // what has passed, or is no time, is said by the call itself
+            timespec now;
+            if (until->tv_nsec < 0 || until->tv_nsec >= 1'000'000'000 || clock_gettime(clock, &now) || now.tv_sec > until->tv_sec ||
+                (now.tv_sec == until->tv_sec && now.tv_nsec >= until->tv_nsec))
+                break;
+        }
+        round();
+        if (i < 1000) __builtin_ia32_pause();
+        else sched_yield();
+    }
+    return attempt(owned, waits);
+}
+
 }  // namespace
 
 extern "C" {
@@ -176,36 +218,17 @@ int* wtc_fuse_errno() { return &errno; }
 int wtc_fuse_errno_now() { return errno; }
 void wtc_fuse_errno_set(int e) { errno = e; }
 
-// A lock that knows its owner is to be let go by the thread that took it; the
-// consumer is not taken to another while it has one. A plain mutex does not
-// look who comes.
-static bool knowsOwner(const pthread_mutex_t* m) {
-    const int kind = m->__data.__kind & 127;
-    return kind != PTHREAD_MUTEX_TIMED_NP && kind != PTHREAD_MUTEX_ADAPTIVE_NP;
-}
-// Who holds it may wait for the thread the consumer is on. So it waits in
-// rounds there, and lets others run where there are more threads than
-// processors.
 int wtc_fuse_mutex_lock(pthread_mutex_t* m) {
-    if (knowsOwner(m)) {
-        owns(1);
-        return pthread_mutex_lock(m);
-    }
-    for (int i = 0; movable(); ++i) {
-        const int r = pthread_mutex_trylock(m);
-        if (r != EBUSY) return r;
-        round();
-        if (i < 1000) __builtin_ia32_pause();
-        else sched_yield();
-    }
-    return pthread_mutex_lock(m);
+    return take(knowsOwner(m), [=] { return pthread_mutex_trylock(m); }, [=] { return pthread_mutex_lock(m); });
+}
+int wtc_fuse_mutex_timedlock(pthread_mutex_t* m, const timespec* t) {
+    return take(knowsOwner(m), [=] { return pthread_mutex_trylock(m); }, [=] { return pthread_mutex_timedlock(m, t); }, CLOCK_REALTIME, t);
+}
+int wtc_fuse_mutex_clocklock(pthread_mutex_t* m, clockid_t c, const timespec* t) {
+    return take(knowsOwner(m), [=] { return pthread_mutex_trylock(m); }, [=] { return pthread_mutex_clocklock(m, c, t); }, c, t);
 }
 int wtc_fuse_mutex_trylock(pthread_mutex_t* m) {
-    if (!knowsOwner(m)) return pthread_mutex_trylock(m);
-    owns(1);
-    const int r = pthread_mutex_trylock(m);
-    if (r) owns(-1);
-    return r;
+    return attempt(knowsOwner(m), [=] { return pthread_mutex_trylock(m); });
 }
 int wtc_fuse_mutex_unlock(pthread_mutex_t* m) {
     const bool knows = knowsOwner(m);
@@ -214,17 +237,23 @@ int wtc_fuse_mutex_unlock(pthread_mutex_t* m) {
     round();
     return r;
 }
-#define WTC_FUSE_RWLOCK(what)                                 \
-    int wtc_fuse_rwlock_##what(pthread_rwlock_t* l) {         \
-        owns(1);                                     \
-        const int r = pthread_rwlock_##what(l);               \
-        if (r) owns(-1);                             \
-        return r;                                             \
+#define WTC_FUSE_RWLOCK(kind)                                                                                                  \
+    int wtc_fuse_rwlock_##kind(pthread_rwlock_t* l) {                                                                          \
+        return take(true, [=] { return pthread_rwlock_try##kind(l); }, [=] { return pthread_rwlock_##kind(l); });              \
+    }                                                                                                                          \
+    int wtc_fuse_rwlock_try##kind(pthread_rwlock_t* l) {                                                                       \
+        return attempt(true, [=] { return pthread_rwlock_try##kind(l); });                                                     \
+    }                                                                                                                          \
+    int wtc_fuse_rwlock_timed##kind(pthread_rwlock_t* l, const timespec* t) {                                                  \
+        return take(true, [=] { return pthread_rwlock_try##kind(l); }, [=] { return pthread_rwlock_timed##kind(l, t); },       \
+                    CLOCK_REALTIME, t);                                                                                        \
+    }                                                                                                                          \
+    int wtc_fuse_rwlock_clock##kind(pthread_rwlock_t* l, clockid_t c, const timespec* t) {                                     \
+        return take(true, [=] { return pthread_rwlock_try##kind(l); }, [=] { return pthread_rwlock_clock##kind(l, c, t); }, c, \
+                    t);                                                                                                        \
     }
 WTC_FUSE_RWLOCK(rdlock)
-WTC_FUSE_RWLOCK(tryrdlock)
 WTC_FUSE_RWLOCK(wrlock)
-WTC_FUSE_RWLOCK(trywrlock)
 #undef WTC_FUSE_RWLOCK
 int wtc_fuse_rwlock_unlock(pthread_rwlock_t* l) {
     const int r = pthread_rwlock_unlock(l);

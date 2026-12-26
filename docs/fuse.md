@@ -58,9 +58,15 @@ the program looks after itself:
   those the two run on a thread each as well.
 - It comes back when it has caught up. The third time within a second it does
   not: from then on the two run on a thread each, as written.
-- It stays where it is while it holds a lock that knows its owner (a recursive
-  or an error-checking mutex, a reader-writer lock), and in the code of a
-  `wtc::queue`.
+- A lock it does not sleep for on the producer's thread, since the holder may
+  be waiting for the producer. It tries, asks in each round whether it is
+  wanted elsewhere, and once on its own thread waits as written. It changes
+  over with the lock not yet taken, so a lock that knows its owner (a
+  recursive, an error-checking or a robust mutex, one that inherits a
+  priority, a reader-writer lock) is let go by the thread that took it. A wait
+  with an end keeps it.
+- It stays where it is while it holds a lock that knows its owner, and in the
+  code of a `wtc::queue`.
 - Where it does not come back for a second, the program says so on standard
   error, once, and aborts if `WTC_FUSE_ABORT` is set.
 
@@ -256,7 +262,8 @@ otherwise on a busy machine and alike on a calmer one. An eighth
 wrote 102 against several queues at once: 13 went wrong, by a lock held at a
 push and taken two consumers on, by a mutex whose holder waits for the
 producer, and by a producer that changes its signal mask. These are now right
-or refused. What mended them has not been attacked.
+or refused. The second was mended for a plain mutex only until 26 December:
+with a recursive or a shared one the program hung.
 
 The smallest of each kind are in `test/Integration/Fuse`. The
 queues of rigtorp, folly, Boost.Lockfree and moodycamel (`ReaderWriterQueue`)
