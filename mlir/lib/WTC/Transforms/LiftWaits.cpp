@@ -1138,9 +1138,13 @@ private:
             if (!f.getBody().empty() && n.ok && n.context.empty() && StringRef(n.base).starts_with("operator delete"))
                 allocators.push_back(f);
         }
-        // The destructors of what the program throws: the third argument
-        // of __cxa_throw and of __cxa_init_primary_exception (which
-        // std::make_exception_ptr calls).
+        // The destructors of what the program throws: a throw's, and the
+        // third argument of __cxa_throw and of __cxa_init_primary_exception
+        // (which std::make_exception_ptr calls).
+        module.walk([&](cir::ThrowOp t) {
+            if (auto dtor = t.getDtorAttr())
+                if (auto f = function(dtor.getValue())) destructors.push_back(f);
+        });
         module.walk([&](cir::CallOp c) {
             cir::FuncOp g = lookupCallee(c);
             if (!g || (g.getSymName() != "__cxa_throw" && g.getSymName() != "__cxa_init_primary_exception") ||

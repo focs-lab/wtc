@@ -130,6 +130,13 @@ void PathFields::graph() {
                 called.insert(g);
             }
         });
+        // What is thrown is destroyed where it is caught, or, kept, later
+        // and by any thread: it stays an entry point of its own too.
+        f.walk([&](cir::ThrowOp t) {
+            auto dtor = t.getDtorAttr();
+            auto g = dtor ? throughAliases(module, symbolIn<cir::FuncOp>(module, dtor.getValue())) : cir::FuncOp();
+            if (g && !g.getBody().empty()) callees[f].insert(g);
+        });
     }
 }
 
