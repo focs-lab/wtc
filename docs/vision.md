@@ -11,7 +11,10 @@ the worst case, because the library cannot know anything else. A queue must
 assume many producers and many consumers, so it pays for compare-and-swap loops
 and memory barriers that a particular program may not need at all. Using a
 multi-producer, multi-consumer queue for a flow that has exactly one producer
-and one consumer is the canonical example, and it is extremely common.
+and one consumer is the canonical example. How common it is has not been
+shown: in unported code the census finds far more mutexes than library queues
+(`corpus.md`), and in one audit of 33 declared rings one was more general than
+it had to be.
 
 The second is hand-tuning: writing the lock-free structure yourself, choosing
 the padding, pinning the allocation to the right memory node. This gets the
@@ -39,8 +42,8 @@ Four layers:
 **A shim library.** Header-only C++ providing `wtc::mutex`, `wtc::queue<T>` and
 so on. Its job is not to implement anything clever. Its job is to be a
 *recognisable* surface: a vocabulary the compiler can identify. Without the WTC
-passes it compiles down to the ordinary standard-library primitives, so a
-program that uses it stays portable and keeps working.
+passes a queue is this project's general-purpose one and a mutex is
+`std::mutex`, so a program that uses it stays portable and keeps working.
 
 **Lifting through ClangIR.** Clang builds CIR, an MLIR-based representation
 that still has the shape of the source in it. A pass recognises calls into the
@@ -228,9 +231,8 @@ through the whole pipeline and run it.
 
 The unsound cases `audit.md` first listed are closed, each with a test that
 would fail if it came back, and so are those a review found first on 23 Dec
-2026. Others it found are open: in some valid programs the analysis still
-misses an escape or a write, and the wrong queue is substituted. It does
-not yet always give up safely. It was first one
+2026 and later that month. The analysis is not proved, though, and each search
+so far has found more; what is open is in `audit.md`. It was first one
 translation unit, with a queue reached through a member or the heap
 `unknown`; a queue that is a member of a struct or a heap object is now
 resolved (README, "What is there"), and in main since 23 Nov several source files

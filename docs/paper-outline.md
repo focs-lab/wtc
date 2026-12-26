@@ -180,8 +180,8 @@ lemma now has its test.
   configurations; the topology's share 1.02×, 0.98× at one logging thread
   and 1.04× at eight, the runtime's queue 2.53×), ferret and dedup as
   the coarse-grained controls (within 2%, as the grain model predicts).
-- **Reach and precision** (RQ1), **cost** (RQ5: 1.65× clang, under 0.4%
-  code), **safety** (RQ6: every positive test and the three applications
+- **Reach and precision** (RQ1), **cost** (RQ5: 1.65× clang and under 0.4%
+  code in October, 2.2–2.9× and 1.0–2.1% on 26 December, to be timed again), **safety** (RQ6: every positive test and the three applications
   under ThreadSanitizer, `2026-10-28-tsan-apps`, no report from a
   substituted queue, ferret's one report PARSEC's own race; the planted
   violations; the declared-topology check's recall on wrong declarations

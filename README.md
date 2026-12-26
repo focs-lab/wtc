@@ -27,11 +27,11 @@ granted, and the kinds of valid programs it is known to get wrong, are in
 
 | | |
 |:--|:--|
-| **11×** | the queue the compiler picks for one producer and one consumer, its tag set by hand in this benchmark, against the program as written, geometric mean over sizes and allocators (5–27×); within 16% of the expert rings ([W1](#the-queue-alone)) |
+| **11×** | the queue the compiler picks for one producer and one consumer, its tag set by hand in this benchmark, against the program as written, geometric mean over sizes and allocators (5–27×); within 16% of the expert rings, which taken by hand give 13×. Both sides are this project's queues. In whole programs most of the gain is the faster queue and not the proof: of spdlog's 2.46×, the topology is 1.02× ([W1](#the-queue-alone), [applications](#applications)) |
 | **6.6× · 1.7×** | what each fact buys through the shim: the topology 6.6× (one producer and one consumer instead of the general queue), and on top of it the proof that the consumer only borrows 1.7× in code written against the `shared_ptr` API (a loss at 256 bytes); 6.6 × 1.7 ≈ the 11× above ([W1](#the-queue-alone), [ablation](#what-each-fact-buys)) |
 | **= by hand** | on a pipeline the compiler's build is byte for byte the hand-tagged one, 1.8–1.9× the program as written ([W3](#a-pipeline)) |
 | **0 of 48 wrong** | verdicts in the table of 30 Oct 2026, over 18 distinct queues of the examples, the workloads and two PARSEC programs in several builds; from before files were linked as CIR modules (`wtc-link`, 23 Nov) and before the points-to closed world (30 Nov), and not rerun. It does not show the analysis sound: a review on 23 Dec found valid programs it got wrong ([reach](#reach)) |
-| **1.65×** | compile time against the same clang on the workloads, for code at most 0.4% larger ([cost](#cost-and-safety)) |
+| **2.2× · 2.9×** | compile time against the same clang on W7 and W3 (26 Dec 2026, a busy machine), for code 1.0% and 2.1% larger ([cost](#cost-and-safety)) |
 
 ## Why
 
@@ -111,6 +111,11 @@ critical sections that holds its mutex across them, and two checks that
 fail the build: a topology the program declares and its threads break, and
 a function marked `WTC_LOCK_FREE` that can reach a blocking operation.
 [`docs/mvp.md`](docs/mvp.md) walks through each with the command to run.
+For a queue the build names, `wtc-cc --fuse` runs the consumer on its
+producer's thread, with the program's own code unchanged, and lets it go to
+its own thread where it must wait ([`docs/fuse.md`](docs/fuse.md)). It pays
+where cores are short or far apart, and costs time where the consumer does
+much for each element.
 For a hot mutex the build names, the compiler also runs the critical
 sections it proves cannot tell which thread runs them on a server thread
 for the mutex while it is contended, and leaves the others as written
@@ -203,9 +208,8 @@ of the 36 exact verdicts are many to many, which an analysis that always
 answered "many" would get right too. The table bounds nothing outside it:
 on 23 December a review found valid programs whose queues the compiler
 specialised wrongly, so that they hung, crashed or lost elements. They are
-fixed, but for a thread that is neither joined nor detached and reads its
-last element after the queue is gone ([`docs/audit.md`](docs/audit.md),
-"Known wrong"), and a sweep of 366 generated programs now looks for more
+fixed, and what is still open, in the lifting above all, is in
+[`docs/audit.md`](docs/audit.md) ("Still open"). A sweep of 366 generated programs now looks for more
 (`tools/verdict-sweep`). None of them is in the table, nor are spdlog, CTPL,
 g3log and the thread pools.
 
@@ -683,9 +687,9 @@ the change
 
 | | |
 |:--|:--|
-| Compile time | 1.65× the same clang on the workloads, 1.9–2.5× on the small examples; of `wtc-cc`'s 4.9 s, emitting ClangIR takes 2.2 and `wtc-opt` 1.0 |
-| Code size | `.text` 0–175 bytes larger than the general build on the workloads, at most 0.4% |
-| Tests | 664 lit tests (23 Dec 2026), passing at every commit, among them the lifting's findings of 1 Nov 2026, each closed ([`docs/lifting.md`](docs/lifting.md)); the runtime's own tests in CI, plain, under ThreadSanitizer and with the contract checks |
+| Compile time | 2.9× the same clang on W3 and 2.2× on W7 (26 Dec 2026, five builds each on a busy machine, so rough); it was 1.65× on 21 October, and what grew is `wtc-opt`, from 1.0 s to 3.2–4.5 s |
+| Code size | `.text` 2.1% larger than the general build on W3 and 1.0% on W7 (26 Dec 2026) |
+| Tests | 876 lit tests (26 Dec 2026), passing at every commit, among them the lifting's findings of 1 Nov 2026, each closed ([`docs/lifting.md`](docs/lifting.md)); the runtime's own tests in CI, plain, under ThreadSanitizer and with the contract checks |
 | Races | ThreadSanitizer on the compiler's own output, every positive test, the W3 and W7 builds, and on the current runtime dedup, ferret and spdlog, 30 runs of each configuration ([`2026-10-28-tsan-apps`](benchmarks/results/2026-10-28-tsan-apps/NOTE.md)): no report from a substituted queue (inline rings, the single-consumer queue with up to eight producers, the lock-free queue for one producer with up to four consumers), every output the original's; ferret's one report is PARSEC's own race on a progress counter, which its own build shows too; the ports of ThreadPool and BS::thread_pool, 30 runs of each of 16 configurations on spsc, the lock-free queue for one producer, the single-consumer queue and the general queue, no report and every check passed ([`2026-10-28-pool-libs`](benchmarks/results/2026-10-28-pool-libs/NOTE.md)); planted races are reported |
 | Output | ferret and dedup as PARSEC's own build computes them, at 1, 2 and 4 threads a stage |
 | Contracts | seven planted violations, each caught: a second producer on the spsc ring and on the spmc queue, a second consumer on the single-consumer queue (each under `WTC_CHECK` and ThreadSanitizer), spsc forced on a queue with two producers and two consumers, and a plain race |

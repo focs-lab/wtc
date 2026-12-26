@@ -125,8 +125,8 @@ in several builds, and 11 of the 36 exact verdicts are many to many, which
 an analysis that always answered "many" would give too. The table predates
 the linking of files (23 Nov) and the points-to closed world (30 Nov) and
 was not rerun; and "none wrong" holds for these queues only: a review on 23
-Dec found valid programs the analysis gets wrong (`docs/audit.md`, "Still
-open"). The
+Dec found valid programs the analysis got wrong, since mended
+(`docs/audit.md`). The
 census of the corpus finds, besides, far more mutexes than library queues
 in unported code: 518 lines naming `pthread_mutex_t` and 3571 naming a
 `std::mutex` type, against six lines using a library queue outside DPDK's
@@ -137,7 +137,10 @@ costs 1.65 times the same clang on the compiler-built workloads and 1.9
 to 2.5 times on the small examples; most of the difference is ClangIR's
 own CIR emission, and the ownership analysis takes 0.2 seconds a
 workload. The specialised build's code is under 0.4% larger than the
-general build's on the workloads.
+general build's on the workloads. Both have grown since: run again on 26
+December, on a busy machine, the same script gives 2.9 times on W3 and 2.2
+on W7, `wtc-opt` having gone from 1.0 s to 3.2-4.5 s, and code 2.1% and
+1.0% larger.
 
 **RQ6** (`benchmarks/results/2026-10-28-tsan-apps`, on the current
 runtime; `benchmarks/scripts/tsan_apps.sh`). The compiler's builds of

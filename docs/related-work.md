@@ -127,7 +127,8 @@ the pipeline; the questions were partition, placement and the number of
 threads per stage. WTC takes the program's threads and queues as written
 and asks a narrower question about each queue. Placement and stage fusion
 were measured here and set aside: the placement effect disappears once the
-element is in the cell, and fusion only pays for stages under about 30 ns.
+element is in the cell, and fusing stages into one loop only pays below about 18 ns of work
+a stage (README, W12). Running a consumer on its producer's thread is section 12.
 
 | Technique | Where | What WTC does differently |
 |---|---|---|
@@ -224,6 +225,26 @@ done:
 | Composed operations that are not atomic found, or repaired | Testing Atomicity of Composed Concurrent Operations (OOPSLA 2011); CHECK-THEN-ACT Misuse of Java Concurrent Collections (ICST 2013), which has the emptiness test before a pop among its idioms; Flint (OOPSLA 2014, abstract), for maps | the second reports cases its developers called safe because only one thread writes, which is the fact WTC's analysis computes |
 | Operations of nonblocking structures composed into transactions at run time | Transactional Composition of Nonblocking Data Structures (SPAA 2023) | about 2.2× the cost of the operations done one after the other |
 
+## 12. Running a consumer on its producer's thread
+
+That two threads which hand each other work are better run as one is old, and
+so is changing between the two while the program runs. What was found takes a
+program written for it, or fixes at compile time what `--fuse` lets change.
+
+| Technique | Where | What WTC does differently |
+|---|---|---|
+| A producer that meets a full queue makes a task of the consumer and switches to it on the same core | BLQ (CC 2024), in a stream runtime derived from RaftLib | the nearest to `--fuse`; the program is written for the runtime, here it is `std::thread` code that stays as it is |
+| A thread runs the operators downstream of it until it meets a queue, and the number of threads follows the load | Low-synchronization elastic scheduling in IBM Streams (PLDI 2017) | a stream language and its runtime; `--fuse-elastic` does it for a C++ program's own threads |
+| Threads fused by a compiler pass, rare parts left to coroutines | Software Simultaneous Multithreading Through Compilation (thesis, Delaware 2018), on LLVM | aims at a core's idle units, not at the hand-over |
+| Communicating processes fused into one, statically | SHIM (LCTES 2006), up to 12x | a language whose processes are deterministic; no way back to two threads |
+| Agents on three threads, two or one, by a setting | Aeron's `ThreadingMode` | the program is built for it: this is what is done in practice, by hand |
+| Cores added by utilisation and given back with some slack | Arachne (OSDI 2018) | the program uses its threads; the question is that of `--fuse-elastic` |
+
+Written by hand, the fusion is faster: in `tick_to_trade` a direct call in
+place of the push took about 20 ns where `--fuse` takes 50 (26 Dec 2026, a busy
+machine, a clock that steps by 10 ns). What the compiler offers is that nobody
+has to change the program, or prove that it may be changed.
+
 ## What is open
 
 Claims for which the searches of 23 Oct and 23 Dec found no prior work:
@@ -259,9 +280,10 @@ difference stated is from the abstract.
   and checked, and .NET's `SingleReader` that it can be declared; the
   answer is that C++ has no such type and the flag is checked by nothing,
   and that neither decides where the element lives.
-- The proof this file compares favourably with a flag or a profile is not
-  sound yet: a review on 23 Dec found valid programs in several files, and
-  some in one, whose queues are specialised wrongly (`audit.md`).
+- The analysis this file compares favourably with a flag or a profile is not
+  itself proved sound: reviews in December found valid programs whose queues were
+  specialised wrongly. Those are mended (`audit.md`); that no more are left
+  is not shown.
 - Kotlin's channels and the LPRQ family show that a general-purpose queue
   can be fast. The ablation answers part of it: with the element already in
   the cell, the topology (synchronisation for one producer and one
@@ -397,3 +419,12 @@ read.
 - CHECK-THEN-ACT Misuse of Java Concurrent Collections. ICST 2013. <http://dig.cs.illinois.edu/papers/checkThenAct.pdf>
 - Flint: Fixing Linearizability Violations. OOPSLA 2014. Abstract. <https://doi.org/10.1145/2660193.2660217>
 - Transactional Composition of Nonblocking Data Structures. SPAA 2023. <https://arxiv.org/abs/2301.00996>
+
+Section 12, checked on 26 Dec 2026:
+
+- BLQ: Light-Weight Locality-Aware Runtime for Blocking-Less Queuing. CC 2024. <https://utw10244.utweb.utexas.edu/pubs/CC_2024_BLQ.pdf>
+- Low-Synchronization, Mostly Lock-Free, Elastic Scheduling for Streaming Runtimes. PLDI 2017. <https://www.scott-a-s.com/files/pldi2017_lf_elastic_scheduling.pdf>
+- Software Simultaneous Multithreading Through Compilation. Thesis, University of Delaware, 2018 (abstract and the start of chapter 5 read). <https://udspace.udel.edu/server/api/core/bitstreams/ea73a852-da53-4e44-93e6-828d55136328/content>
+- Efficient Code Generation from SHIM Models. LCTES 2006 (introduction read). <https://www.cs.columbia.edu/~sedwards/papers/edwards2006efficient.pdf>
+- Aeron `ThreadingMode`. <https://github.com/aeron-io/aeron/blob/master/aeron-driver/src/main/java/io/aeron/driver/ThreadingMode.java>
+- Arachne: Core-Aware Thread Management. OSDI 2018. <https://www.usenix.org/system/files/osdi18-qin.pdf>

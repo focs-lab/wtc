@@ -19,8 +19,10 @@ thread enters it after each push; it comes back when it has found nothing,
 done what it does then, and is about to look again, and where it yields or
 sleeps. Its loop, its locals, the way it ends and what it does when it finds
 the queue empty stay as written, and so does the queue. For the program this
-is a schedule its two threads could have had, so nothing has to be shown
-about the memory model.
+is a schedule its two threads could have had. That one thread may stand for
+two is not so in C++11's memory model as written, and is in RC11, which is
+taken for granted here as in the fusion report (`fusion-report.md`, "The memory
+model").
 
 The consumer's thread stays, to be joined, pinned and named, and ends when
 the consumer does. What the consumer does before it first comes to the queue
@@ -239,6 +241,12 @@ it sends are the same. Where cores are short a `sched_yield` in the loop that
 polls helps little, for the producer spins till its next tick is due as well.
 `MarketMicrostructureEngine` handles a million events as fast as they are made:
 0.5 to 0.8 s in place of 0.6 to 1.1.
+
+Two things to weigh against it. A push replaced by hand with a call of the
+consumer's body took about 20 ns in `tick_to_trade`, where `--fuse` takes 50.
+And where the consumer does much for each element it gets slower: the trading
+system of Packt's book, with a logger that does not hold it up, went from 5065
+to 7055 ns (both 26 December, on a busy machine).
 
 Seven attackers, one after the other, wrote 806 programs to break it. Of them
 514 do what the original does, eight of those more than ten times slower; 284
