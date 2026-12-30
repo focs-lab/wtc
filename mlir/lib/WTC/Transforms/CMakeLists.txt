@@ -1,4 +1,5 @@
 add_mlir_library(MLIRWTCTransforms
+  AllocationKinds.cpp
   Blocking.cpp
   ClosedWorld.cpp
   CriticalSections.cpp
